@@ -6,6 +6,8 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.data.model.AlertSettings
+import com.example.data.model.AlertSoundProfile
 import com.example.data.model.MapLayersConfig
 import com.example.data.model.RadarSettings
 import kotlinx.coroutines.flow.Flow
@@ -28,9 +30,23 @@ class RadarSettingsStore(private val context: Context) {
         val LAYER_SWEEP = booleanPreferencesKey("layer_sweep")
         val LAYER_VECTORS = booleanPreferencesKey("layer_vectors")
         val LAYER_ALERT_FILLS = booleanPreferencesKey("layer_alert_fills")
+
+        val ALERT_SOUND_ENABLED = booleanPreferencesKey("alert_sound_enabled")
+        val ALERT_SOUND_PROFILE = stringPreferencesKey("alert_sound_profile")
+        val ALERT_VOLUME_PCT = intPreferencesKey("alert_volume_pct")
+        val ALERT_NOTIF_ENABLED = booleanPreferencesKey("alert_notif_enabled")
+        val ALERT_WATCHLIST_ONLY = booleanPreferencesKey("alert_watchlist_only")
+        val ALERT_BALLISTIC_MISSILE = booleanPreferencesKey("alert_ballistic_missile")
+        val ALERT_UAV_CAB = booleanPreferencesKey("alert_uav_cab")
+        val ALERT_ALL_CLEAR = booleanPreferencesKey("alert_all_clear")
+        val ALERT_RESPECT_SILENT = booleanPreferencesKey("alert_respect_silent")
     }
 
     val settingsFlow: Flow<RadarSettings> = context.radarDataStore.data.map { prefs ->
+        val profile = prefs[Keys.ALERT_SOUND_PROFILE]?.let { raw ->
+            runCatching { AlertSoundProfile.valueOf(raw) }.getOrNull()
+        } ?: AlertSoundProfile.TACTICAL_BEEP
+
         RadarSettings(
             radarTitle = prefs[Keys.RADAR_TITLE]?.takeIf { it.isNotBlank() } ?: "SKYRADAR",
             refreshIntervalSeconds = prefs[Keys.REFRESH_INTERVAL] ?: 30,
@@ -45,6 +61,17 @@ class RadarSettingsStore(private val context: Context) {
                 showRadarSweep = prefs[Keys.LAYER_SWEEP] ?: true,
                 showTrajectoryVectors = prefs[Keys.LAYER_VECTORS] ?: true,
                 showAlertFills = prefs[Keys.LAYER_ALERT_FILLS] ?: true
+            ),
+            alerts = AlertSettings(
+                soundAlertsEnabled = prefs[Keys.ALERT_SOUND_ENABLED] ?: true,
+                soundProfile = profile,
+                alertVolumePercent = (prefs[Keys.ALERT_VOLUME_PCT] ?: 80).coerceIn(20, 100),
+                notificationsEnabled = prefs[Keys.ALERT_NOTIF_ENABLED] ?: true,
+                notifyScopeWatchlistOnly = prefs[Keys.ALERT_WATCHLIST_ONLY] ?: false,
+                notifyOnBallisticAndMissiles = prefs[Keys.ALERT_BALLISTIC_MISSILE] ?: true,
+                notifyOnUavAndCab = prefs[Keys.ALERT_UAV_CAB] ?: true,
+                notifyOnAllClear = prefs[Keys.ALERT_ALL_CLEAR] ?: true,
+                respectSilentMode = prefs[Keys.ALERT_RESPECT_SILENT] ?: true
             )
         )
     }
@@ -88,6 +115,35 @@ class RadarSettingsStore(private val context: Context) {
             prefs[Keys.LAYER_SWEEP] = next.showRadarSweep
             prefs[Keys.LAYER_VECTORS] = next.showTrajectoryVectors
             prefs[Keys.LAYER_ALERT_FILLS] = next.showAlertFills
+        }
+    }
+
+    suspend fun updateAlertSettings(transform: (AlertSettings) -> AlertSettings) {
+        context.radarDataStore.edit { prefs ->
+            val profile = prefs[Keys.ALERT_SOUND_PROFILE]?.let { raw ->
+                runCatching { AlertSoundProfile.valueOf(raw) }.getOrNull()
+            } ?: AlertSoundProfile.TACTICAL_BEEP
+            val current = AlertSettings(
+                soundAlertsEnabled = prefs[Keys.ALERT_SOUND_ENABLED] ?: true,
+                soundProfile = profile,
+                alertVolumePercent = (prefs[Keys.ALERT_VOLUME_PCT] ?: 80).coerceIn(20, 100),
+                notificationsEnabled = prefs[Keys.ALERT_NOTIF_ENABLED] ?: true,
+                notifyScopeWatchlistOnly = prefs[Keys.ALERT_WATCHLIST_ONLY] ?: false,
+                notifyOnBallisticAndMissiles = prefs[Keys.ALERT_BALLISTIC_MISSILE] ?: true,
+                notifyOnUavAndCab = prefs[Keys.ALERT_UAV_CAB] ?: true,
+                notifyOnAllClear = prefs[Keys.ALERT_ALL_CLEAR] ?: true,
+                respectSilentMode = prefs[Keys.ALERT_RESPECT_SILENT] ?: true
+            )
+            val next = transform(current)
+            prefs[Keys.ALERT_SOUND_ENABLED] = next.soundAlertsEnabled
+            prefs[Keys.ALERT_SOUND_PROFILE] = next.soundProfile.name
+            prefs[Keys.ALERT_VOLUME_PCT] = next.alertVolumePercent.coerceIn(20, 100)
+            prefs[Keys.ALERT_NOTIF_ENABLED] = next.notificationsEnabled
+            prefs[Keys.ALERT_WATCHLIST_ONLY] = next.notifyScopeWatchlistOnly
+            prefs[Keys.ALERT_BALLISTIC_MISSILE] = next.notifyOnBallisticAndMissiles
+            prefs[Keys.ALERT_UAV_CAB] = next.notifyOnUavAndCab
+            prefs[Keys.ALERT_ALL_CLEAR] = next.notifyOnAllClear
+            prefs[Keys.ALERT_RESPECT_SILENT] = next.respectSilentMode
         }
     }
 }

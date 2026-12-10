@@ -217,6 +217,8 @@ class RadarRepository(context: Context) {
     suspend fun updateVibrateWatchlist(enabled: Boolean) = settingsStore.updateVibrateWatchlist(enabled)
     suspend fun updateDemoMode(enabled: Boolean) = settingsStore.updateDemoMode(enabled)
     suspend fun updateLayers(transform: (MapLayersConfig) -> MapLayersConfig) = settingsStore.updateLayers(transform)
+    suspend fun updateAlertSettings(transform: (com.example.data.model.AlertSettings) -> com.example.data.model.AlertSettings) =
+        settingsStore.updateAlertSettings(transform)
 
     fun parseCachedPosts(
         posts: List<CachedPostEntity>,

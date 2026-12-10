@@ -1,0 +1,177 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global hardened helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUserRadarConfig(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.radarTitle is string &&
+             data.radarTitle.size() >= 1 &&
+             data.radarTitle.size() <= 40 &&
+             data.refreshIntervalSeconds is int &&
+             data.refreshIntervalSeconds >= 0 &&
+             data.refreshIntervalSeconds <= 3600 &&
+             data.targetRetentionMinutes is int &&
+             data.targetRetentionMinutes >= 5 &&
+             data.targetRetentionMinutes <= 180 &&
+             data.vibrateOnWatchlistThreat is bool &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidWatchlistItem(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.kind in ['city', 'oblast'] &&
+             data.refId is string &&
+             data.refId.size() >= 1 &&
+             data.refId.size() <= 64 &&
+             data.refId.matches('^[a-z0-9_\\-]+$') &&
+             data.displayName is string &&
+             data.displayName.size() >= 1 &&
+             data.displayName.size() <= 80 &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidChannelItem(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.username is string &&
+             data.username.size() >= 3 &&
+             data.username.size() <= 40 &&
+             data.username.matches('^[a-z0-9_]+$') &&
+             data.title is string &&
+             data.title.size() >= 1 &&
+             data.title.size() <= 80 &&
+             data.category in ['NATIONAL', 'UAV_MISSILE', 'REGIONAL', 'CUSTOM'] &&
+             data.enabled is bool &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    // Per-user cloud radar configuration
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'radarTitle', 'refreshIntervalSeconds',
+                         'targetRetentionMinutes', 'vibrateOnWatchlistThreat',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'radarTitle', 'refreshIntervalSeconds',
+                         'targetRetentionMinutes', 'vibrateOnWatchlistThreat',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidUserRadarConfig(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidUserRadarConfig(incoming(), userId) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'radarTitle', 'refreshIntervalSeconds',
+                         'targetRetentionMinutes', 'vibrateOnWatchlistThreat',
+                         'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // User watchlist locations
+      match /watchlist/{watchId} {
+        allow get: if isOwner(userId) && isValidId(watchId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(watchId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'kind', 'refId', 'displayName',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'kind', 'refId', 'displayName',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidWatchlistItem(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(watchId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidWatchlistItem(incoming(), userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'displayName', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(watchId);
+      }
+
+      // User custom Telegram channels
+      match /channels/{channelId} {
+        allow get: if isOwner(userId) && isValidId(channelId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(channelId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'username', 'title', 'category',
+                           'enabled', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'username', 'title', 'category',
+                           'enabled', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidChannelItem(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(channelId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().username == existing().username &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidChannelItem(incoming(), userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'category', 'enabled', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(channelId);
+      }
+    }
+  }
+}

@@ -129,11 +129,31 @@ data class MapLayersConfig(
     val showAlertFills: Boolean = true
 )
 
+enum class AlertSoundProfile(val labelRu: String) {
+    TACTICAL_BEEP("Тактический пинг"),
+    AIR_SIREN("Сирена тревоги"),
+    SYSTEM_ALARM("Системный звук"),
+    SILENT("Без звука")
+}
+
+data class AlertSettings(
+    val soundAlertsEnabled: Boolean = true,
+    val soundProfile: AlertSoundProfile = AlertSoundProfile.TACTICAL_BEEP,
+    val alertVolumePercent: Int = 80,
+    val notificationsEnabled: Boolean = true,
+    val notifyScopeWatchlistOnly: Boolean = false,
+    val notifyOnBallisticAndMissiles: Boolean = true,
+    val notifyOnUavAndCab: Boolean = true,
+    val notifyOnAllClear: Boolean = true,
+    val respectSilentMode: Boolean = true
+)
+
 data class RadarSettings(
     val radarTitle: String = "SKYRADAR",
     val refreshIntervalSeconds: Int = 30,
     val targetRetentionMinutes: Int = 35,
     val vibrateOnWatchlistThreat: Boolean = true,
     val isDemoMode: Boolean = false,
-    val layers: MapLayersConfig = MapLayersConfig()
+    val layers: MapLayersConfig = MapLayersConfig(),
+    val alerts: AlertSettings = AlertSettings()
 )

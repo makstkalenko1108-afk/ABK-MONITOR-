@@ -8,12 +8,14 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.alerts.RadarAlertEngine
 import com.example.data.geo.CityBoundary
 import com.example.data.geo.CityGazetteerData
 import com.example.data.geo.LatLon
 import com.example.data.geo.OblastBoundary
 import com.example.data.geo.OblastPolygonsData
 import com.example.data.local.WatchlistEntity
+import com.example.data.model.AlertSettings
 import com.example.data.model.MapLayersConfig
 import com.example.data.model.ParsedTelegramMessage
 import com.example.data.model.RadarSettings
@@ -72,6 +74,7 @@ data class RadarUiState(
 class RadarViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = RadarRepository(application)
+    private val alertEngine = RadarAlertEngine(application)
 
     private val syncState = MutableStateFlow(SyncUiMeta())
     private val filterState = MutableStateFlow<ThreatType?>(null)
@@ -79,7 +82,10 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     private val focusState = MutableStateFlow<MapFocusRequest?>(null)
     private val bannerState = MutableStateFlow<String?>(null)
 
+    private var hasBaselineSnapshot = false
     private var lastAlertedTargetIds = emptySet<String>()
+    private var previousTargetIds = emptySet<String>()
+    private var previousRegionStates = emptyMap<String, RegionAlertState>()
 
     private data class SyncUiMeta(
         val isSyncing: Boolean = false,
@@ -165,6 +171,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         val resolvedOblast = extras.selection.oblastId?.let { OblastPolygonsData.findOblastById(it) }
 
         checkWatchlistVibration(core)
+        evaluateAudioAndNotificationTriggers(core)
 
         RadarUiState(
             isSyncing = extras.sync.isSyncing,
@@ -325,6 +332,27 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { repository.updateLayers(transform) }
     }
 
+    fun updateAlertSettings(transform: (AlertSettings) -> AlertSettings) {
+        viewModelScope.launch { repository.updateAlertSettings(transform) }
+    }
+
+    fun testAudioAlert() {
+        val alerts = uiState.value.settings.alerts
+        alertEngine.playPreview(alerts.soundProfile, alerts.alertVolumePercent)
+        showBanner("Тест звука: ${alerts.soundProfile.labelRu} (${alerts.alertVolumePercent}%)")
+    }
+
+    fun testNotification() {
+        if (!alertEngine.hasNotificationPermission()) {
+            showBanner("Разрешите уведомления в системном запросе Android")
+            return
+        }
+        alertEngine.sendTestNotification(uiState.value.settings.radarTitle)
+        showBanner("Тестовое уведомление отправлено")
+    }
+
+    fun hasNotificationPermission(): Boolean = alertEngine.hasNotificationPermission()
+
     suspend fun exportChannelsJson(): String = repository.exportChannelsJson()
 
     fun importChannelsJson(raw: String) {
@@ -363,6 +391,68 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             triggerVibration()
         } else if (lastAlertedTargetIds.isEmpty() && core.targets.isNotEmpty()) {
             lastAlertedTargetIds = core.targets.map { it.id }.toSet()
+        }
+    }
+
+    private fun evaluateAudioAndNotificationTriggers(core: CoreSnapshot) {
+        val currentIds = core.targets.map { it.id }.toSet()
+        val currentRegions = core.regionStatuses.mapValues { it.value.alertState }
+
+        if (!hasBaselineSnapshot) {
+            hasBaselineSnapshot = true
+            previousTargetIds = currentIds
+            previousRegionStates = currentRegions
+            return
+        }
+
+        val alertCfg = core.settings.alerts
+        val watchOblasts = core.watchlist.filter { it.kind == "oblast" }.map { it.refId }.toSet()
+        val watchCities = core.watchlist.filter { it.kind == "city" }.map { it.refId }.toSet()
+
+        val newTargets = core.targets.filter { target ->
+            if (target.id in previousTargetIds) return@filter false
+            val typeAllowed = when (target.threatType) {
+                ThreatType.BALLISTIC, ThreatType.CRUISE_MISSILE, ThreatType.AVIATION ->
+                    alertCfg.notifyOnBallisticAndMissiles
+                ThreatType.UAV, ThreatType.CAB_GLIDE_BOMB, ThreatType.RECON_DRONE ->
+                    alertCfg.notifyOnUavAndCab
+                else -> false
+            }
+            if (!typeAllowed) return@filter false
+
+            if (alertCfg.notifyScopeWatchlistOnly) {
+                (target.oblastId != null && target.oblastId in watchOblasts) ||
+                    (target.cityId != null && target.cityId in watchCities)
+            } else {
+                true
+            }
+        }
+
+        val clearedRegions = if (alertCfg.notifyOnAllClear) {
+            currentRegions.entries.mapNotNull { (oblastId, state) ->
+                val prev = previousRegionStates[oblastId]
+                val wasActive = prev == RegionAlertState.WARNING || prev == RegionAlertState.CRITICAL
+                val scopeOk = !alertCfg.notifyScopeWatchlistOnly || oblastId in watchOblasts
+                if (wasActive && state == RegionAlertState.CLEAR && scopeOk) {
+                    OblastPolygonsData.findOblastById(oblastId)?.nameRu
+                } else {
+                    null
+                }
+            }
+        } else {
+            emptyList()
+        }
+
+        previousTargetIds = currentIds
+        previousRegionStates = currentRegions
+
+        if (newTargets.isNotEmpty() || clearedRegions.isNotEmpty()) {
+            alertEngine.dispatchTargetAlerts(
+                newTargets = newTargets,
+                clearedRegions = clearedRegions,
+                settings = alertCfg,
+                radarTitle = core.settings.radarTitle
+            )
         }
     }
 

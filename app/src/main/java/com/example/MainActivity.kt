@@ -266,6 +266,9 @@ fun SkyRadarApp(viewModel: RadarViewModel = viewModel()) {
                                 onUpdateRetentionMinutes = { viewModel.updateRetentionMinutes(it) },
                                 onUpdateVibrateWatchlist = { viewModel.updateVibrateWatchlist(it) },
                                 onUpdateDemoMode = { viewModel.updateDemoMode(it) },
+                                onUpdateAlertSettings = { viewModel.updateAlertSettings(it) },
+                                onTestAudioAlert = { viewModel.testAudioAlert() },
+                                onTestNotification = { viewModel.testNotification() },
                                 onExportChannelsJson = { viewModel.exportChannelsJson() },
                                 onImportChannelsJson = { viewModel.importChannelsJson(it) }
                             )

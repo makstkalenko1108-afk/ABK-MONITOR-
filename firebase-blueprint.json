@@ -1,0 +1,153 @@
+{
+  "entities": {
+    "UserRadarConfig": {
+      "title": "UserRadarConfig",
+      "description": "User-owned cloud radar settings and branding configuration",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated user UID"
+        },
+        "radarTitle": {
+          "type": "string",
+          "description": "Custom HUD radar title"
+        },
+        "refreshIntervalSeconds": {
+          "type": "integer",
+          "description": "Auto-refresh interval in seconds"
+        },
+        "targetRetentionMinutes": {
+          "type": "integer",
+          "description": "Target retention window in minutes"
+        },
+        "vibrateOnWatchlistThreat": {
+          "type": "boolean",
+          "description": "Whether to vibrate when a watchlist location has threats"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on creation (FieldValue.serverTimestamp())"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on update (FieldValue.serverTimestamp())"
+        }
+      },
+      "required": [
+        "userId",
+        "radarTitle",
+        "refreshIntervalSeconds",
+        "targetRetentionMinutes",
+        "vibrateOnWatchlistThreat",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WatchlistCloudItem": {
+      "title": "WatchlistCloudItem",
+      "description": "User watchlist city or oblast monitored for priority alerts",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated user UID"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["city", "oblast"],
+          "description": "Location type"
+        },
+        "refId": {
+          "type": "string",
+          "description": "Geographic city or oblast identifier"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Human-readable location label"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on creation (FieldValue.serverTimestamp())"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on update (FieldValue.serverTimestamp())"
+        }
+      },
+      "required": [
+        "userId",
+        "kind",
+        "refId",
+        "displayName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudChannelItem": {
+      "title": "CloudChannelItem",
+      "description": "User custom Telegram monitoring channel synced to the cloud",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated user UID"
+        },
+        "username": {
+          "type": "string",
+          "description": "Telegram channel username without @"
+        },
+        "title": {
+          "type": "string",
+          "description": "Display title of the channel"
+        },
+        "category": {
+          "type": "string",
+          "enum": ["NATIONAL", "UAV_MISSILE", "REGIONAL", "CUSTOM"],
+          "description": "Channel category"
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Whether channel polling is enabled"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on creation (FieldValue.serverTimestamp())"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on update (FieldValue.serverTimestamp())"
+        }
+      },
+      "required": [
+        "userId",
+        "username",
+        "title",
+        "category",
+        "enabled",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserRadarConfig" },
+      "description": "Per-user cloud radar configuration"
+    },
+    "/users/{userId}/watchlist/{watchId}": {
+      "schema": { "$ref": "#/entities/WatchlistCloudItem" },
+      "description": "Per-user monitored cities and oblasts"
+    },
+    "/users/{userId}/channels/{channelId}": {
+      "schema": { "$ref": "#/entities/CloudChannelItem" },
+      "description": "Per-user custom Telegram channels"
+    }
+  }
+}
