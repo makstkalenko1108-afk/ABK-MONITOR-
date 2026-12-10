@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">SkyRadar</string>
+    <string name="nav_radar">Радар</string>
+    <string name="nav_feed">Лента</string>
+    <string name="nav_channels">Каналы</string>
+    <string name="nav_regions">Регионы</string>
+    <string name="nav_settings">Настройки</string>
+    <string name="action_refresh">Обновить данные радара</string>
+    <string name="action_center_map">Центрировать карту</string>
+    <string name="action_zoom_in">Приблизить карту</string>
+    <string name="action_zoom_out">Отдалить карту</string>
+    <string name="action_layers">Настройка слоёв карты</string>
+    <string name="action_add_channel">Добавить Telegram канал</string>
+    <string name="action_close">Закрыть</string>
+    <string name="action_locate_on_map">Показать на радаре</string>
+</resources>

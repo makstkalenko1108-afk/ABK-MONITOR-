@@ -1,0 +1,6 @@
+{
+  "name": "SkyRadar",
+  "description": "Тактический радар воздушных целей с детальными границами областей и городов и агрегатором Telegram-каналов мониторинга.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

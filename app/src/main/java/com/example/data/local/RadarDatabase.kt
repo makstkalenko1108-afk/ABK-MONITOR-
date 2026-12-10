@@ -1,0 +1,149 @@
+package com.example.data.local
+
+import android.content.Context
+import androidx.room.Dao
+import androidx.room.Database
+import androidx.room.Entity
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import com.example.data.model.ChannelCategory
+import com.example.data.model.ChannelSyncStatus
+import com.example.data.model.TelegramChannelInfo
+import kotlinx.coroutines.flow.Flow
+
+@Entity(tableName = "telegram_channels")
+data class TelegramChannelEntity(
+    @PrimaryKey val username: String,
+    val title: String,
+    val category: String,
+    val regionHint: String?,
+    val reliabilityWeight: Float,
+    val isEnabled: Boolean,
+    val isBuiltIn: Boolean,
+    val syncStatus: String,
+    val lastSyncMillis: Long,
+    val lastPostMillis: Long,
+    val parsedMessagesCount: Int,
+    val latencyMs: Long
+) {
+    fun toDomain(): TelegramChannelInfo = TelegramChannelInfo(
+        username = username,
+        title = title,
+        category = runCatching { ChannelCategory.valueOf(category) }.getOrDefault(ChannelCategory.CUSTOM),
+        regionHint = regionHint,
+        reliabilityWeight = reliabilityWeight,
+        isEnabled = isEnabled,
+        isBuiltIn = isBuiltIn,
+        syncStatus = runCatching { ChannelSyncStatus.valueOf(syncStatus) }.getOrDefault(ChannelSyncStatus.IDLE),
+        lastSyncMillis = lastSyncMillis,
+        lastPostMillis = lastPostMillis,
+        parsedMessagesCount = parsedMessagesCount,
+        latencyMs = latencyMs
+    )
+}
+
+@Entity(tableName = "watchlist_locations")
+data class WatchlistEntity(
+    @PrimaryKey val key: String, // e.g., "oblast:kyiv_oblast" or "city:odesa"
+    val kind: String, // "oblast" or "city"
+    val refId: String,
+    val displayName: String,
+    val addedAtMillis: Long
+)
+
+@Entity(tableName = "cached_telegram_posts")
+data class CachedPostEntity(
+    @PrimaryKey val id: String,
+    val channelUsername: String,
+    val channelTitle: String,
+    val rawText: String,
+    val timestampMillis: Long
+)
+
+@Dao
+interface ChannelDao {
+    @Query("SELECT * FROM telegram_channels ORDER BY isBuiltIn ASC, reliabilityWeight DESC, title ASC")
+    fun observeAll(): Flow<List<TelegramChannelEntity>>
+
+    @Query("SELECT * FROM telegram_channels WHERE isEnabled = 1")
+    suspend fun getEnabledChannels(): List<TelegramChannelEntity>
+
+    @Query("SELECT * FROM telegram_channels")
+    suspend fun getAllOnce(): List<TelegramChannelEntity>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAllIgnore(channels: List<TelegramChannelEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(channel: TelegramChannelEntity)
+
+    @Query("UPDATE telegram_channels SET isEnabled = :enabled WHERE username = :username")
+    suspend fun setEnabled(username: String, enabled: Boolean)
+
+    @Query("UPDATE telegram_channels SET syncStatus = :status, lastSyncMillis = :syncMillis, lastPostMillis = :postMillis, parsedMessagesCount = :count, latencyMs = :latency WHERE username = :username")
+    suspend fun updateSyncStats(
+        username: String,
+        status: String,
+        syncMillis: Long,
+        postMillis: Long,
+        count: Int,
+        latency: Long
+    )
+
+    @Query("DELETE FROM telegram_channels WHERE username = :username AND isBuiltIn = 0")
+    suspend fun deleteCustom(username: String)
+}
+
+@Dao
+interface WatchlistDao {
+    @Query("SELECT * FROM watchlist_locations ORDER BY addedAtMillis DESC")
+    fun observeAll(): Flow<List<WatchlistEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(item: WatchlistEntity)
+
+    @Query("DELETE FROM watchlist_locations WHERE `key` = :key")
+    suspend fun deleteByKey(key: String)
+}
+
+@Dao
+interface CachedPostDao {
+    @Query("SELECT * FROM cached_telegram_posts ORDER BY timestampMillis DESC LIMIT 350")
+    fun observeRecent(): Flow<List<CachedPostEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(posts: List<CachedPostEntity>)
+
+    @Query("DELETE FROM cached_telegram_posts WHERE timestampMillis < :cutoffMillis")
+    suspend fun pruneOlderThan(cutoffMillis: Long)
+}
+
+@Database(
+    entities = [TelegramChannelEntity::class, WatchlistEntity::class, CachedPostEntity::class],
+    version = 1,
+    exportSchema = false
+)
+abstract class RadarDatabase : RoomDatabase() {
+    abstract fun channelDao(): ChannelDao
+    abstract fun watchlistDao(): WatchlistDao
+    abstract fun cachedPostDao(): CachedPostDao
+
+    companion object {
+        @Volatile
+        private var INSTANCE: RadarDatabase? = null
+
+        fun getInstance(context: Context): RadarDatabase {
+            return INSTANCE ?: synchronized(this) {
+                INSTANCE ?: Room.databaseBuilder(
+                    context.applicationContext,
+                    RadarDatabase::class.java,
+                    "skyradar_local.db"
+                ).build().also { INSTANCE = it }
+            }
+        }
+    }
+}

@@ -1,0 +1,246 @@
+package com.example.data.repository
+
+import android.content.Context
+import com.example.data.local.CachedPostEntity
+import com.example.data.local.RadarDatabase
+import com.example.data.local.RadarSettingsStore
+import com.example.data.local.TelegramChannelEntity
+import com.example.data.local.WatchlistEntity
+import com.example.data.model.ChannelCategory
+import com.example.data.model.ChannelExportDto
+import com.example.data.model.ChannelSyncStatus
+import com.example.data.model.MapLayersConfig
+import com.example.data.model.ParsedTelegramMessage
+import com.example.data.model.RadarSettings
+import com.example.data.model.TelegramChannelInfo
+import com.example.data.telegram.DefaultChannelsCatalog
+import com.example.data.telegram.TargetGeoParser
+import com.example.data.telegram.TelegramChannelScraper
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+class RadarRepository(context: Context) {
+
+    private val db = RadarDatabase.getInstance(context)
+    private val channelDao = db.channelDao()
+    private val watchlistDao = db.watchlistDao()
+    private val postDao = db.cachedPostDao()
+    private val scraper = TelegramChannelScraper()
+    private val settingsStore = RadarSettingsStore(context)
+    private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
+
+    val settingsFlow: Flow<RadarSettings> = settingsStore.settingsFlow
+
+    val channelsFlow: Flow<List<TelegramChannelInfo>> = channelDao.observeAll().map { list ->
+        list.map { it.toDomain() }
+    }
+
+    val watchlistFlow: Flow<List<WatchlistEntity>> = watchlistDao.observeAll()
+
+    val cachedPostsFlow: Flow<List<CachedPostEntity>> = postDao.observeRecent()
+
+    suspend fun ensureInitialized() {
+        channelDao.insertAllIgnore(DefaultChannelsCatalog.builtInChannels)
+    }
+
+    suspend fun syncEnabledChannels(): SyncSummary {
+        ensureInitialized()
+        val enabled = channelDao.getEnabledChannels().map { it.toDomain() }
+        if (enabled.isEmpty()) {
+            return SyncSummary(totalChannels = 0, onlineChannels = 0, fetchedPosts = 0)
+        }
+        val results = scraper.scrapeChannels(enabled)
+        val now = System.currentTimeMillis()
+        val allNewPosts = mutableListOf<CachedPostEntity>()
+        var onlineCount = 0
+
+        for (result in results) {
+            if (result.status == ChannelSyncStatus.ONLINE || result.status == ChannelSyncStatus.QUIET) {
+                onlineCount++
+            }
+            val latestPost = result.posts.maxOfOrNull { it.timestampMillis } ?: 0L
+            channelDao.updateSyncStats(
+                username = result.username,
+                status = result.status.name,
+                syncMillis = now,
+                postMillis = latestPost,
+                count = result.posts.size,
+                latency = result.latencyMs
+            )
+            result.posts.forEach { post ->
+                allNewPosts.add(
+                    CachedPostEntity(
+                        id = post.id,
+                        channelUsername = post.channelUsername,
+                        channelTitle = post.channelTitle,
+                        rawText = post.text,
+                        timestampMillis = post.timestampMillis
+                    )
+                )
+            }
+        }
+
+        if (allNewPosts.isNotEmpty()) {
+            postDao.insertAll(allNewPosts)
+        }
+        // Keep last 24h of cached posts
+        postDao.pruneOlderThan(now - 24 * 60 * 60_000L)
+
+        return SyncSummary(
+            totalChannels = enabled.size,
+            onlineChannels = onlineCount,
+            fetchedPosts = allNewPosts.size
+        )
+    }
+
+    suspend fun addCustomChannel(rawInput: String, customTitle: String? = null): Result<TelegramChannelInfo> {
+        val clean = rawInput.trim()
+            .removePrefix("https://")
+            .removePrefix("http://")
+            .removePrefix("t.me/s/")
+            .removePrefix("t.me/")
+            .removePrefix("@")
+            .substringBefore("/")
+            .substringBefore("?")
+            .lowercase()
+
+        if (clean.length < 3 || !clean.matches(Regex("^[a-z0-9_]{3,40}$"))) {
+            return Result.failure(IllegalArgumentException("Некорректный формат канала. Пример: @kpszsu или t.me/kpszsu"))
+        }
+
+        val probe = TelegramChannelInfo(
+            username = clean,
+            title = customTitle?.takeIf { it.isNotBlank() } ?: "@$clean",
+            category = ChannelCategory.CUSTOM,
+            isBuiltIn = false
+        )
+        val result = scraper.scrapeSingle(probe)
+        val resolvedTitle = result.posts.firstOrNull()?.channelTitle ?: probe.title
+        val entity = TelegramChannelEntity(
+            username = clean,
+            title = resolvedTitle,
+            category = ChannelCategory.CUSTOM.name,
+            regionHint = null,
+            reliabilityWeight = 1.15f,
+            isEnabled = true,
+            isBuiltIn = false,
+            syncStatus = result.status.name,
+            lastSyncMillis = System.currentTimeMillis(),
+            lastPostMillis = result.posts.maxOfOrNull { it.timestampMillis } ?: 0L,
+            parsedMessagesCount = result.posts.size,
+            latencyMs = result.latencyMs
+        )
+        channelDao.upsert(entity)
+        if (result.posts.isNotEmpty()) {
+            postDao.insertAll(
+                result.posts.map { p ->
+                    CachedPostEntity(p.id, p.channelUsername, p.channelTitle, p.text, p.timestampMillis)
+                }
+            )
+        }
+        return Result.success(entity.toDomain())
+    }
+
+    suspend fun toggleChannel(username: String, enabled: Boolean) {
+        channelDao.setEnabled(username, enabled)
+    }
+
+    suspend fun removeCustomChannel(username: String) {
+        channelDao.deleteCustom(username)
+    }
+
+    suspend fun toggleWatchlist(kind: String, refId: String, displayName: String, currentlyInList: Boolean) {
+        val key = "$kind:$refId"
+        if (currentlyInList) {
+            watchlistDao.deleteByKey(key)
+        } else {
+            watchlistDao.insert(
+                WatchlistEntity(
+                    key = key,
+                    kind = kind,
+                    refId = refId,
+                    displayName = displayName,
+                    addedAtMillis = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    suspend fun exportChannelsJson(): String {
+        val all = channelDao.getAllOnce().map {
+            ChannelExportDto(
+                username = it.username,
+                title = it.title,
+                category = it.category,
+                regionHint = it.regionHint,
+                isEnabled = it.isEnabled
+            )
+        }
+        return json.encodeToString(all)
+    }
+
+    suspend fun importChannelsJson(rawJson: String): Result<Int> {
+        return runCatching {
+            val dtos = json.decodeFromString<List<ChannelExportDto>>(rawJson)
+            var imported = 0
+            for (dto in dtos) {
+                val clean = dto.username.lowercase().removePrefix("@").trim()
+                if (clean.length >= 3) {
+                    channelDao.upsert(
+                        TelegramChannelEntity(
+                            username = clean,
+                            title = dto.title.ifBlank { "@$clean" },
+                            category = dto.category,
+                            regionHint = dto.regionHint,
+                            reliabilityWeight = 1.1f,
+                            isEnabled = dto.isEnabled,
+                            isBuiltIn = false,
+                            syncStatus = ChannelSyncStatus.IDLE.name,
+                            lastSyncMillis = 0L,
+                            lastPostMillis = 0L,
+                            parsedMessagesCount = 0,
+                            latencyMs = 0L
+                        )
+                    )
+                    imported++
+                }
+            }
+            imported
+        }
+    }
+
+    suspend fun updateTitle(title: String) = settingsStore.updateTitle(title)
+    suspend fun updateRefreshInterval(sec: Int) = settingsStore.updateRefreshInterval(sec)
+    suspend fun updateRetentionMinutes(min: Int) = settingsStore.updateRetentionMinutes(min)
+    suspend fun updateVibrateWatchlist(enabled: Boolean) = settingsStore.updateVibrateWatchlist(enabled)
+    suspend fun updateDemoMode(enabled: Boolean) = settingsStore.updateDemoMode(enabled)
+    suspend fun updateLayers(transform: (MapLayersConfig) -> MapLayersConfig) = settingsStore.updateLayers(transform)
+
+    fun parseCachedPosts(
+        posts: List<CachedPostEntity>,
+        channels: List<TelegramChannelInfo>
+    ): List<ParsedTelegramMessage> {
+        val channelMap = channels.associateBy { it.username }
+        return posts.mapNotNull { post ->
+            val ch = channelMap[post.channelUsername]
+            if (ch != null && !ch.isEnabled) return@mapNotNull null
+            TargetGeoParser.parseMessage(
+                id = post.id,
+                channelUsername = post.channelUsername,
+                channelTitle = post.channelTitle,
+                regionHint = ch?.regionHint,
+                rawText = post.rawText,
+                timestampMillis = post.timestampMillis,
+                isSimulated = false
+            )
+        }
+    }
+}
+
+data class SyncSummary(
+    val totalChannels: Int,
+    val onlineChannels: Int,
+    val fetchedPosts: Int
+)
