@@ -38,10 +38,9 @@ class TelegramChannelScraper {
         .followRedirects(true)
         .build()
 
-    private val messageBlockRegex = Regex(
-        """data-post="([^"]+)"[\s\S]*?<div class="tgme_widget_message_text[^"]*"[^>]*>([\s\S]*?)</div>[\s\S]*?datetime="([^"]+)"""",
-        RegexOption.MULTILINE
-    )
+    private val postAttrRegex = Regex("""data-post="([^"]+)"""")
+    private val datetimeRegex = Regex("""datetime="([^"]+)"""")
+    private val textDivStartRegex = Regex("""<div class="tgme_widget_message_text[^"]*"[^>]*>""")
     private val titleRegex = Regex(
         """<div class="tgme_channel_info_header_title"[^>]*><span[^>]*>([\s\S]*?)</span>""",
         RegexOption.MULTILINE
@@ -103,24 +102,23 @@ class TelegramChannelScraper {
                         ?.takeIf { it.isNotBlank() }
                         ?: channel.title
 
-                    val posts = messageBlockRegex.findAll(html)
-                        .mapNotNull { match ->
-                            val postId = match.groupValues[1]
-                            val rawHtml = match.groupValues[2]
-                            val isoDate = match.groupValues[3]
-                            val text = cleanHtml(rawHtml)
-                            val ts = parseIsoTimestamp(isoDate)
-                            if (text.isBlank() || ts <= 0L) null
-                            else ScrapedPost(
-                                id = postId,
-                                channelUsername = cleanUser,
-                                channelTitle = parsedTitle,
-                                text = text,
-                                timestampMillis = ts
-                            )
-                        }
-                        .toList()
-                        .takeLast(18)
+                    // Isolate each Telegram message wrapper block so missing text/nested tags never bleed across posts
+                    val chunks = html.split("""<div class="tgme_widget_message_wrap""")
+                    val posts = chunks.drop(1).mapNotNull { chunk ->
+                        val postId = postAttrRegex.find(chunk)?.groupValues?.getOrNull(1) ?: return@mapNotNull null
+                        val rawHtml = extractMessageTextHtml(chunk) ?: return@mapNotNull null
+                        val isoDate = datetimeRegex.find(chunk)?.groupValues?.getOrNull(1) ?: return@mapNotNull null
+                        val text = cleanHtml(rawHtml)
+                        val ts = parseIsoTimestamp(isoDate)
+                        if (text.isBlank() || ts <= 0L) null
+                        else ScrapedPost(
+                            id = postId,
+                            channelUsername = cleanUser,
+                            channelTitle = parsedTitle,
+                            text = text,
+                            timestampMillis = ts
+                        )
+                    }.takeLast(20)
 
                     ChannelScrapeResult(
                         username = cleanUser,
@@ -138,6 +136,29 @@ class TelegramChannelScraper {
                 )
             }
         }
+
+    private fun extractMessageTextHtml(chunk: String): String? {
+        val startMatch = textDivStartRegex.find(chunk) ?: return null
+        val contentStart = startMatch.range.last + 1
+        var depth = 1
+        var idx = contentStart
+        while (idx < chunk.length && depth > 0) {
+            val nextOpen = chunk.indexOf("<div", idx, ignoreCase = true)
+            val nextClose = chunk.indexOf("</div>", idx, ignoreCase = true)
+            if (nextClose < 0) break
+            if (nextOpen in 0 until nextClose) {
+                depth++
+                idx = nextOpen + 4
+            } else {
+                depth--
+                if (depth == 0) {
+                    return chunk.substring(contentStart, nextClose)
+                }
+                idx = nextClose + 6
+            }
+        }
+        return null
+    }
 
     private fun cleanHtml(raw: String): String {
         val withBreaks = brRegex.replace(raw, "\n")
@@ -163,6 +184,7 @@ class TelegramChannelScraper {
     private fun parseIsoTimestamp(iso: String): Long {
         val formats = arrayOf(
             "yyyy-MM-dd'T'HH:mm:ssXXX",
+            "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
             "yyyy-MM-dd'T'HH:mm:ss'Z'",
             "yyyy-MM-dd'T'HH:mm:ssZ"
         )

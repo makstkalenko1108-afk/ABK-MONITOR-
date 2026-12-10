@@ -1,13 +1,18 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,14 +24,15 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Forum
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -43,8 +49,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -52,11 +64,14 @@ import com.example.data.geo.LatLon
 import com.example.data.geo.OblastPolygonsData
 import com.example.data.model.ParsedTelegramMessage
 import com.example.data.model.ThreatType
+import com.example.data.telegram.TargetGeoParser
 import com.example.ui.RadarUiState
 import com.example.ui.theme.RadarBorderSubtle
 import com.example.ui.theme.RadarCyan
+import com.example.ui.theme.RadarGreen
 import com.example.ui.theme.RadarSurface
 import com.example.ui.theme.RadarSurfaceElevated
+import com.example.ui.theme.RadarSurfaceHighlight
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
@@ -72,25 +87,36 @@ fun FeedScreen(
     onLocateOnRadar: (LatLon) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val home = uiState.homeLocation
     var searchQuery by remember { mutableStateOf("") }
     var selectedType by remember { mutableStateOf<ThreatType?>(null) }
+    var mySectorOnly by remember(home.isConfigured) { mutableStateOf(home.isConfigured) }
 
-    val filtered = remember(uiState.parsedMessages, searchQuery, selectedType) {
+    val filtered = remember(uiState.parsedMessages, searchQuery, selectedType, mySectorOnly, home) {
         uiState.parsedMessages.filter { msg ->
+            val matchesScope = !mySectorOnly || !home.isConfigured || TargetGeoParser.isMessageRelevantToHome(msg, home)
             val matchesType = selectedType == null || msg.threatType == selectedType
             val q = searchQuery.trim().lowercase()
             val matchesQuery = q.isEmpty() ||
                 msg.rawText.lowercase().contains(q) ||
-                msg.channelTitle.lowercase().contains(q) ||
-                msg.channelUsername.lowercase().contains(q) ||
+                "abk_monitor".contains(q) ||
                 (msg.cityNameRu?.lowercase()?.contains(q) == true)
-            matchesType && matchesQuery
+            matchesScope && matchesType && matchesQuery
         }
     }
 
     Column(
         modifier = modifier
             .fillMaxSize()
+            .drawBehind {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(RadarCyan.copy(alpha = 0.08f), Color.Transparent),
+                        center = Offset(size.width * 0.85f, 0f),
+                        radius = size.width * 0.8f
+                    )
+                )
+            }
             .windowInsetsPadding(WindowInsets.statusBars)
             .padding(horizontal = 16.dp)
     ) {
@@ -100,21 +126,52 @@ fun FeedScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column {
-                Text("Лента перехватов", style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Стрічка перехоплень", style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
                 Text(
-                    text = "Сообщений: ${filtered.size} из ${uiState.channels.count { it.isEnabled }} каналов",
+                    text = "Показано: ${filtered.size} • Потік: t.me/ABK_MONITOR",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
             }
-            IconButton(
-                onClick = onRefresh,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("feed_refresh_button")
+            Surface(
+                color = RadarSurfaceHighlight,
+                shape = CircleShape,
+                border = BorderStroke(1.dp, RadarBorderSubtle)
             ) {
-                Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.action_refresh), tint = RadarCyan)
+                IconButton(
+                    onClick = onRefresh,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("feed_refresh_button")
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.action_refresh), tint = RadarCyan)
+                }
+            }
+        }
+
+        if (home.isConfigured) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FeedScopePill(
+                    label = "Мій сектор: ${home.displayLabel}",
+                    icon = Icons.Default.Home,
+                    selected = mySectorOnly,
+                    accent = RadarGreen,
+                    modifier = Modifier.weight(1f),
+                    onClick = { mySectorOnly = true }
+                )
+                FeedScopePill(
+                    label = "Вся Україна",
+                    icon = Icons.Default.Public,
+                    selected = !mySectorOnly,
+                    accent = RadarCyan,
+                    modifier = Modifier.weight(1f),
+                    onClick = { mySectorOnly = false }
+                )
             }
         }
 
@@ -123,10 +180,10 @@ fun FeedScreen(
         OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
-            placeholder = { Text("Поиск по городу, каналу или тексту...", color = TextMuted) },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = TextSecondary) },
+            placeholder = { Text("Пошук по місту, району чи тексту...", color = TextMuted) },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = RadarCyan) },
             singleLine = true,
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(14.dp),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = RadarSurface,
                 unfocusedContainerColor = RadarSurface,
@@ -143,12 +200,13 @@ fun FeedScreen(
         Spacer(modifier = Modifier.height(8.dp))
 
         val filterChips = listOf(
-            null to "Все",
+            null to "Усі",
             ThreatType.UAV to "БпЛА",
-            ThreatType.CRUISE_MISSILE to "Ракеты",
-            ThreatType.BALLISTIC to "Баллистика",
+            ThreatType.CRUISE_MISSILE to "Ракети",
+            ThreatType.BALLISTIC to "Балістика",
             ThreatType.CAB_GLIDE_BOMB to "КАБ",
-            ThreatType.ALL_CLEAR to "Отбой"
+            ThreatType.AIR_ALERT to "Тривога",
+            ThreatType.ALL_CLEAR to "Відбій"
         )
         Row(
             modifier = Modifier
@@ -159,24 +217,32 @@ fun FeedScreen(
             filterChips.forEach { (type, label) ->
                 val isSelected = selectedType == type
                 val accent = type?.color ?: RadarCyan
-                FilterChip(
-                    selected = isSelected,
-                    onClick = { selectedType = if (isSelected) null else type },
-                    label = { Text(label, style = MaterialTheme.typography.labelMedium) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = RadarSurface,
-                        selectedContainerColor = accent.copy(alpha = 0.2f),
-                        labelColor = TextSecondary,
-                        selectedLabelColor = TextPrimary
+                Surface(
+                    color = if (isSelected) accent.copy(alpha = 0.2f) else RadarSurface,
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, if (isSelected) accent else RadarBorderSubtle),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { selectedType = if (isSelected) null else type }
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (isSelected) TextPrimary else TextSecondary,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                     )
-                )
+                }
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         if (filtered.isEmpty()) {
-            BoxEmptyFeed()
+            BoxEmptyFeed(
+                hasHomeScope = mySectorOnly && home.isConfigured,
+                homeLabel = home.displayLabel,
+                onShowAllUkraine = { mySectorOnly = false }
+            )
         } else {
             LazyColumn(
                 contentPadding = PaddingValues(bottom = 20.dp),
@@ -194,106 +260,141 @@ fun FeedScreen(
 }
 
 @Composable
+private fun FeedScopePill(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    selected: Boolean,
+    accent: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        color = if (selected) accent.copy(alpha = 0.16f) else RadarSurface,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, if (selected) accent else RadarBorderSubtle),
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = if (selected) accent else TextSecondary, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (selected) TextPrimary else TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
 private fun FeedMessageCard(
     message: ParsedTelegramMessage,
     onLocate: () -> Unit
 ) {
     val timeStr = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(message.timestampMillis))
-    val oblastName = message.oblastId?.let { OblastPolygonsData.findOblastById(it)?.nameRu }
+    val oblastName = message.oblastId?.let { OblastPolygonsData.findOblastById(it)?.nameUk }
+    val accent = if (message.threatType != ThreatType.INFO) message.threatType.color else RadarBorderSubtle
+
     Surface(
         color = RadarSurfaceElevated,
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (message.threatType != ThreatType.INFO) {
-                message.threatType.color.copy(alpha = 0.45f)
-            } else {
-                RadarBorderSubtle
-            }
-        ),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                    Surface(
-                        color = message.threatType.color.copy(alpha = 0.18f),
-                        shape = RoundedCornerShape(6.dp)
-                    ) {
-                        Text(
-                            text = if (message.quantity > 1) "${message.threatType.shortCode} ×${message.quantity}" else message.threatType.shortCode,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = message.threatType.color,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "@${message.channelUsername}",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = RadarCyan,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (message.isSimulated) {
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "[ДЕМО]",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ThreatUavAmber
-                        )
-                    }
-                }
-                Text(
-                    text = timeStr,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextMuted
-                )
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = message.rawText,
-                style = MaterialTheme.typography.bodyMedium,
-                color = TextPrimary
-            )
-
-            if (message.cityNameRu != null || oblastName != null || message.coordinate != null) {
-                Spacer(modifier = Modifier.height(8.dp))
+        Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+            Box(modifier = Modifier.width(3.5.dp).fillMaxHeight().background(accent))
+            Column(modifier = Modifier.padding(12.dp).weight(1f)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    val geoLabel = listOfNotNull(
-                        message.cityNameRu ?: oblastName,
-                        message.headingLabel
-                    ).joinToString(" • ")
-                    Text(
-                        text = geoLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = TextSecondary,
-                        modifier = Modifier.weight(1f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (message.coordinate != null) {
-                        TextButton(
-                            onClick = onLocate,
-                            modifier = Modifier.testTag("locate_msg_${message.id}")
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Surface(
+                            color = message.threatType.color.copy(alpha = 0.18f),
+                            shape = RoundedCornerShape(6.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.MyLocation,
-                                contentDescription = stringResource(R.string.action_locate_on_map),
-                                modifier = Modifier.size(16.dp),
-                                tint = RadarCyan
+                            Text(
+                                text = if (message.quantity > 1) "${message.threatType.shortCode} ×${message.quantity}" else message.threatType.shortCode,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = message.threatType.color,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                             )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("На радар", color = RadarCyan)
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "t.me/ABK_MONITOR",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = RadarCyan,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (message.isSimulated) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("[ДЕМО]", style = MaterialTheme.typography.labelSmall, color = ThreatUavAmber)
+                        }
+                    }
+                    Text(timeStr, style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = message.rawText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextPrimary
+                )
+
+                if (message.cityNameRu != null || oblastName != null || message.coordinate != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        val geoLabel = listOfNotNull(
+                            message.cityNameRu ?: oblastName,
+                            message.headingLabel
+                        ).joinToString(" • ")
+                        Text(
+                            text = geoLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextSecondary,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (message.coordinate != null) {
+                            Surface(
+                                color = RadarCyan.copy(alpha = 0.12f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable(onClick = onLocate)
+                                    .testTag("locate_msg_${message.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.MyLocation,
+                                        contentDescription = stringResource(R.string.action_locate_on_map),
+                                        modifier = Modifier.size(14.dp),
+                                        tint = RadarCyan
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("На радар", style = MaterialTheme.typography.labelMedium, color = RadarCyan)
+                                }
+                            }
                         }
                     }
                 }
@@ -303,7 +404,11 @@ private fun FeedMessageCard(
 }
 
 @Composable
-private fun BoxEmptyFeed() {
+private fun BoxEmptyFeed(
+    hasHomeScope: Boolean,
+    homeLabel: String,
+    onShowAllUkraine: () -> Unit
+) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -319,15 +424,25 @@ private fun BoxEmptyFeed() {
         )
         Spacer(modifier = Modifier.height(12.dp))
         Text(
-            text = "Лента пока пуста",
+            text = if (hasHomeScope) "Для сектора «$homeLabel» загроз немає" else "Стрічка поки порожня",
             style = MaterialTheme.typography.titleMedium,
             color = TextPrimary
         )
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = "Нажмите «Обновить» для загрузки свежих постов из подключённых Telegram-каналов.",
+            text = if (hasHomeScope) {
+                "По вашому місту та напрямку до вас перехоплень немає. Інші регіони приховано."
+            } else {
+                "Натисніть «Оновити» для завантаження свіжих даних із підключених каналів."
+            },
             style = MaterialTheme.typography.bodySmall,
             color = TextSecondary
         )
+        if (hasHomeScope) {
+            Spacer(modifier = Modifier.height(8.dp))
+            TextButton(onClick = onShowAllUkraine) {
+                Text("Показати всю Україну", color = RadarCyan)
+            }
+        }
     }
 }

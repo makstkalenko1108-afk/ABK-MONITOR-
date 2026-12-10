@@ -19,28 +19,29 @@ enum class ThreatType(
     val color: Color,
     val priority: Int
 ) {
-    BALLISTIC("Баллистика", "БЛС", 3200, ThreatBallisticRed, 6),
-    CRUISE_MISSILE("Крылатая ракета", "КР", 850, ThreatMissileOrange, 5),
-    AVIATION("Боевая авиация", "АВЦ", 1100, ThreatAviationPurple, 4),
+    BALLISTIC("Балістика", "БЛС", 3200, ThreatBallisticRed, 6),
+    CRUISE_MISSILE("Крилата ракета", "КР", 850, ThreatMissileOrange, 5),
+    AVIATION("Бойова авіація", "АВЦ", 1100, ThreatAviationPurple, 4),
+    AIR_ALERT("Повітряна тривога", "ТРВ", 0, ThreatBallisticRed, 3),
     CAB_GLIDE_BOMB("КАБ / УМПБ", "КАБ", 650, ThreatCabBlue, 3),
-    UAV("Ударный БпЛА", "БпЛА", 185, ThreatUavAmber, 2),
-    RECON_DRONE("Развед-БпЛА", "РЗВ", 120, ThreatReconTeal, 1),
-    ALL_CLEAR("Отбой / Чисто", "ЧСТ", 0, RadarGreen, 0),
-    INFO("Сводка", "ИНФ", 0, TextSecondary, 0)
+    UAV("Ударний БпЛА", "БпЛА", 185, ThreatUavAmber, 2),
+    RECON_DRONE("Розвід-БпЛА", "РЗВ", 120, ThreatReconTeal, 1),
+    ALL_CLEAR("Відбій / Чисто", "ЧСТ", 0, RadarGreen, 0),
+    INFO("Зведення", "ІНФ", 0, TextSecondary, 0)
 }
 
 enum class ChannelCategory(val labelRu: String) {
-    NATIONAL("Национальные"),
-    UAV_MISSILE("БпЛА и Ракеты"),
-    REGIONAL("Региональные"),
-    CUSTOM("Мои каналы")
+    NATIONAL("Національні"),
+    UAV_MISSILE("БпЛА та Ракети"),
+    REGIONAL("Регіональні"),
+    CUSTOM("Мої канали")
 }
 
 enum class ChannelSyncStatus(val labelRu: String) {
-    IDLE("Ожидание"),
-    ONLINE("Активен"),
-    QUIET("Без угроз"),
-    ERROR("Недоступен")
+    IDLE("Очікування"),
+    ONLINE("Активний"),
+    QUIET("Без загроз"),
+    ERROR("Недоступний")
 }
 
 @Serializable
@@ -76,6 +77,9 @@ data class ParsedTelegramMessage(
     val threatType: ThreatType,
     val quantity: Int,
     val oblastId: String?,
+    val raionId: String?,
+    val mentionedRaionIds: List<String> = emptyList(),
+    val mentionedOblastIds: List<String> = emptyList(),
     val cityId: String?,
     val cityNameRu: String?,
     val targetCityId: String?,
@@ -86,29 +90,41 @@ data class ParsedTelegramMessage(
     val isSimulated: Boolean = false
 )
 
+data class LiveRegionAlert(
+    val raionId: String? = null,
+    val oblastId: String? = null,
+    val regionName: String,
+    val startedAtMillis: Long = System.currentTimeMillis(),
+    val threatType: ThreatType = ThreatType.AIR_ALERT
+)
+
 data class RadarTarget(
     val id: String,
     val threatType: ThreatType,
     val quantity: Int,
     val coordinate: LatLon,
     val oblastId: String?,
+    val raionId: String?,
     val cityId: String?,
     val locationLabel: String,
     val destinationLabel: String?,
     val headingDegrees: Float?,
     val headingLabel: String?,
     val lastSeenMillis: Long,
-    val confidence: Float, // 0.50 .. 0.99 based on channel count & recency
+    val confidence: Float,
     val corroboratingChannels: List<String>,
     val latestSummary: String,
+    val nextApproachingEtaMinutes: Int? = null,
+    val nextApproachingTimeMillis: Long? = null,
+    val nextApproachingRegionLabel: String? = null,
     val isSimulated: Boolean = false
 )
 
 enum class RegionAlertState(val labelRu: String) {
     CLEAR("Чисто"),
-    WATCH("Повышенная готовность"),
-    WARNING("Угроза БпЛА / КАБ"),
-    CRITICAL("Ракетная опасность")
+    WATCH("Ймовірний проліт / Розвідка"),
+    WARNING("Загроза БпЛА / КАБ"),
+    CRITICAL("Повітряна / Ракетна тривога")
 }
 
 data class RegionStatus(
@@ -116,31 +132,81 @@ data class RegionStatus(
     val alertState: RegionAlertState,
     val activeTargetsCount: Int,
     val highestThreat: ThreatType?,
-    val lastUpdateMillis: Long
+    val estimatedAlertStartMillis: Long? = null,
+    val etaMinutes: Int? = null,
+    val approachingThreat: ThreatType? = null,
+    val lastUpdateMillis: Long = 0L
+)
+
+data class RaionStatus(
+    val raionId: String,
+    val oblastId: String,
+    val alertState: RegionAlertState,
+    val activeTargetsCount: Int,
+    val highestThreat: ThreatType?,
+    val estimatedAlertStartMillis: Long? = null,
+    val etaMinutes: Int? = null,
+    val approachingThreat: ThreatType? = null,
+    val approachingFromLabel: String? = null,
+    val lastUpdateMillis: Long = 0L
 )
 
 data class MapLayersConfig(
+    val showNationalBorder: Boolean = true,
     val showOblastBorders: Boolean = true,
+    val showRaionBorders: Boolean = true,
     val showCityBoundaries: Boolean = true,
     val showCityLabels: Boolean = true,
     val showRiversAndGrid: Boolean = true,
-    val showRadarSweep: Boolean = true,
     val showTrajectoryVectors: Boolean = true,
     val showAlertFills: Boolean = true
 )
 
 enum class AlertSoundProfile(val labelRu: String) {
-    TACTICAL_BEEP("Тактический пинг"),
-    AIR_SIREN("Сирена тревоги"),
-    SYSTEM_ALARM("Системный звук"),
-    SILENT("Без звука")
+    TACTICAL_BEEP("Тактичний пінг"),
+    AIR_SIREN("Сирена тривоги"),
+    SYSTEM_ALARM("Системний звук"),
+    SILENT("Без звуку")
 }
+
+enum class AlertScopeMode(val labelRu: String, val descriptionRu: String) {
+    MY_LOCATION_AND_CORRIDOR(
+        "Тільки моє місто / район",
+        "Сповіщення та звук лише для вашого сектору та загроз, що летять у ваш бік"
+    ),
+    WATCHLIST_ONLY(
+        "Тільки обране",
+        "Цілі та тривоги лише для позначених зірочкою міст, районів та областей"
+    ),
+    ALL_UKRAINE(
+        "Вся Україна",
+        "Сповіщення про всі повітряні цілі та тривоги по всій країні"
+    )
+}
+
+data class HomeLocation(
+    val cityId: String? = null,
+    val raionId: String? = null,
+    val oblastId: String? = null,
+    val displayLabel: String = ""
+) {
+    val isConfigured: Boolean
+        get() = cityId != null || raionId != null || oblastId != null
+}
+
+data class HomeRelevance(
+    val isRelevant: Boolean,
+    val isDirectHit: Boolean,
+    val etaMinutes: Int? = null,
+    val reasonRu: String? = null
+)
 
 data class AlertSettings(
     val soundAlertsEnabled: Boolean = true,
     val soundProfile: AlertSoundProfile = AlertSoundProfile.TACTICAL_BEEP,
     val alertVolumePercent: Int = 80,
     val notificationsEnabled: Boolean = true,
+    val scopeMode: AlertScopeMode = AlertScopeMode.ALL_UKRAINE,
     val notifyScopeWatchlistOnly: Boolean = false,
     val notifyOnBallisticAndMissiles: Boolean = true,
     val notifyOnUavAndCab: Boolean = true,
@@ -149,11 +215,12 @@ data class AlertSettings(
 )
 
 data class RadarSettings(
-    val radarTitle: String = "SKYRADAR",
+    val radarTitle: String = "ABK_MONITOR",
     val refreshIntervalSeconds: Int = 30,
     val targetRetentionMinutes: Int = 35,
     val vibrateOnWatchlistThreat: Boolean = true,
     val isDemoMode: Boolean = false,
+    val homeLocation: HomeLocation = HomeLocation(),
     val layers: MapLayersConfig = MapLayersConfig(),
     val alerts: AlertSettings = AlertSettings()
 )

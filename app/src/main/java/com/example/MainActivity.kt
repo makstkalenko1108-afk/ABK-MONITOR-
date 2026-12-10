@@ -4,12 +4,19 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Map
@@ -23,7 +30,9 @@ import androidx.compose.material.icons.outlined.RssFeed
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -31,14 +40,17 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -57,11 +69,13 @@ import com.example.ui.screens.FeedScreen
 import com.example.ui.screens.RadarScreen
 import com.example.ui.screens.RegionsScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.theme.RadarBorderBright
 import com.example.ui.theme.RadarBorderSubtle
 import com.example.ui.theme.RadarCyan
 import com.example.ui.theme.RadarCyanDim
 import com.example.ui.theme.RadarDeepBg
 import com.example.ui.theme.RadarSurface
+import com.example.ui.theme.RadarSurfaceElevated
 import com.example.ui.theme.SkyRadarTheme
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
@@ -114,8 +128,8 @@ fun SkyRadarApp(viewModel: RadarViewModel = viewModel()) {
         listOf(
             NavTabItem(RouteRadar, R.string.nav_radar, Icons.Filled.Radar, Icons.Outlined.Radar, "nav_radar"),
             NavTabItem(RouteFeed, R.string.nav_feed, Icons.Filled.Forum, Icons.Outlined.Forum, "nav_feed"),
-            NavTabItem(RouteChannels, R.string.nav_channels, Icons.Filled.RssFeed, Icons.Outlined.RssFeed, "nav_channels"),
             NavTabItem(RouteRegions, R.string.nav_regions, Icons.Filled.Map, Icons.Outlined.Map, "nav_regions"),
+            NavTabItem(RouteChannels, R.string.nav_channels, Icons.Filled.RssFeed, Icons.Outlined.RssFeed, "nav_channels"),
             NavTabItem(RouteSettings, R.string.nav_settings, Icons.Filled.Settings, Icons.Outlined.Settings, "nav_settings")
         )
     }
@@ -130,6 +144,12 @@ fun SkyRadarApp(viewModel: RadarViewModel = viewModel()) {
         }
     }
 
+    val radarBadgeCount = if (uiState.homeLocation.isConfigured) {
+        uiState.homeRelevantTargets.sumOf { it.quantity }
+    } else {
+        uiState.totalTargetUnits
+    }
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isWideScreen = maxWidth >= 720.dp
 
@@ -137,36 +157,76 @@ fun SkyRadarApp(viewModel: RadarViewModel = viewModel()) {
             modifier = Modifier.fillMaxSize(),
             containerColor = RadarDeepBg,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            snackbarHost = { SnackbarHost(snackbarHostState) },
+            snackbarHost = {
+                SnackbarHost(snackbarHostState) { data ->
+                    Snackbar(
+                        snackbarData = data,
+                        containerColor = RadarSurfaceElevated,
+                        contentColor = TextPrimary,
+                        actionColor = RadarCyan,
+                        shape = RoundedCornerShape(14.dp)
+                    )
+                }
+            },
             bottomBar = {
                 if (!isWideScreen) {
-                    NavigationBar(
-                        containerColor = RadarSurface,
-                        contentColor = TextPrimary
+                    Surface(
+                        color = RadarSurface,
+                        tonalElevation = 8.dp,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        tabs.forEach { tab ->
-                            val selected = currentDestination?.hasRoute(tab.route::class) == true
-                            val badgeCount = if (tab.route == RouteRadar) uiState.totalTargetUnits else 0
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { navigateToTab(tab.route) },
-                                icon = {
-                                    NavTabIcon(
-                                        icon = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                        label = stringResource(tab.labelRes),
-                                        badgeCount = badgeCount
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(1.dp)
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(
+                                                RadarBorderSubtle,
+                                                RadarBorderBright,
+                                                RadarBorderSubtle
+                                            )
+                                        )
                                     )
-                                },
-                                label = { Text(stringResource(tab.labelRes), maxLines = 1) },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = RadarCyan,
-                                    selectedTextColor = RadarCyan,
-                                    indicatorColor = RadarCyanDim.copy(alpha = 0.45f),
-                                    unselectedIconColor = TextMuted,
-                                    unselectedTextColor = TextMuted
-                                ),
-                                modifier = Modifier.testTag(tab.testTag)
                             )
+                            NavigationBar(
+                                containerColor = RadarSurface,
+                                contentColor = TextPrimary,
+                                tonalElevation = 0.dp,
+                                modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)
+                            ) {
+                                tabs.forEach { tab ->
+                                    val selected = currentDestination?.hasRoute(tab.route::class) == true
+                                    val badgeCount = if (tab.route == RouteRadar) radarBadgeCount else 0
+                                    NavigationBarItem(
+                                        selected = selected,
+                                        onClick = { navigateToTab(tab.route) },
+                                        icon = {
+                                            NavTabIcon(
+                                                icon = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                label = stringResource(tab.labelRes),
+                                                badgeCount = badgeCount
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = stringResource(tab.labelRes),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                maxLines = 1
+                                            )
+                                        },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = RadarCyan,
+                                            selectedTextColor = RadarCyan,
+                                            indicatorColor = RadarCyanDim.copy(alpha = 0.55f),
+                                            unselectedIconColor = TextMuted,
+                                            unselectedTextColor = TextMuted
+                                        ),
+                                        modifier = Modifier.testTag(tab.testTag)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -184,7 +244,7 @@ fun SkyRadarApp(viewModel: RadarViewModel = viewModel()) {
                     ) {
                         tabs.forEach { tab ->
                             val selected = currentDestination?.hasRoute(tab.route::class) == true
-                            val badgeCount = if (tab.route == RouteRadar) uiState.totalTargetUnits else 0
+                            val badgeCount = if (tab.route == RouteRadar) radarBadgeCount else 0
                             NavigationRailItem(
                                 selected = selected,
                                 onClick = { navigateToTab(tab.route) },
@@ -199,7 +259,7 @@ fun SkyRadarApp(viewModel: RadarViewModel = viewModel()) {
                                 colors = NavigationRailItemDefaults.colors(
                                     selectedIconColor = RadarCyan,
                                     selectedTextColor = RadarCyan,
-                                    indicatorColor = RadarCyanDim.copy(alpha = 0.45f),
+                                    indicatorColor = RadarCyanDim.copy(alpha = 0.55f),
                                     unselectedIconColor = TextMuted,
                                     unselectedTextColor = TextMuted
                                 ),
@@ -207,6 +267,7 @@ fun SkyRadarApp(viewModel: RadarViewModel = viewModel()) {
                             )
                         }
                     }
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = RadarBorderSubtle)
                 }
 
                 Box(modifier = Modifier.weight(1f).fillMaxSize()) {
@@ -221,9 +282,15 @@ fun SkyRadarApp(viewModel: RadarViewModel = viewModel()) {
                                 onSetFilter = { viewModel.setThreatFilter(it) },
                                 onSelectTarget = { viewModel.selectTarget(it) },
                                 onSelectCity = { viewModel.selectCity(it) },
+                                onSelectRaion = { viewModel.selectRaion(it) },
                                 onSelectOblast = { viewModel.selectOblast(it) },
                                 onClearSelection = { viewModel.clearSelection() },
                                 onCenterMap = { viewModel.resetMapFocus() },
+                                onFocusHome = { viewModel.focusOnHomeLocation() },
+                                onSetHomeCity = { viewModel.setHomeCity(it) },
+                                onSetHomeRaion = { viewModel.setHomeRaion(it) },
+                                onSetHomeOblast = { viewModel.setHomeOblast(it) },
+                                onClearHomeLocation = { viewModel.clearHomeLocation() },
                                 onToggleWatchlist = { k, id, name -> viewModel.toggleWatchlist(k, id, name) },
                                 onUpdateLayers = { viewModel.updateLayers(it) },
                                 onEnableDemoMode = { viewModel.updateDemoMode(it) }
@@ -239,6 +306,20 @@ fun SkyRadarApp(viewModel: RadarViewModel = viewModel()) {
                                 }
                             )
                         }
+                        composable<RouteRegions> {
+                            RegionsScreen(
+                                uiState = uiState,
+                                onSetHomeCity = { viewModel.setHomeCity(it) },
+                                onSetHomeRaion = { viewModel.setHomeRaion(it) },
+                                onSetHomeOblast = { viewModel.setHomeOblast(it) },
+                                onClearHomeLocation = { viewModel.clearHomeLocation() },
+                                onToggleWatchlist = { k, id, name -> viewModel.toggleWatchlist(k, id, name) },
+                                onFocusOnMap = { coord, zoom ->
+                                    viewModel.focusOnCoordinate(coord, zoom)
+                                    navigateToTab(RouteRadar)
+                                }
+                            )
+                        }
                         composable<RouteChannels> {
                             ChannelsScreen(
                                 uiState = uiState,
@@ -248,19 +329,14 @@ fun SkyRadarApp(viewModel: RadarViewModel = viewModel()) {
                                 onRemoveCustomChannel = { user -> viewModel.removeCustomChannel(user) }
                             )
                         }
-                        composable<RouteRegions> {
-                            RegionsScreen(
-                                uiState = uiState,
-                                onToggleWatchlist = { k, id, name -> viewModel.toggleWatchlist(k, id, name) },
-                                onFocusOnMap = { coord, zoom ->
-                                    viewModel.focusOnCoordinate(coord, zoom)
-                                    navigateToTab(RouteRadar)
-                                }
-                            )
-                        }
                         composable<RouteSettings> {
                             SettingsScreen(
                                 uiState = uiState,
+                                onSetHomeCity = { viewModel.setHomeCity(it) },
+                                onSetHomeRaion = { viewModel.setHomeRaion(it) },
+                                onSetHomeOblast = { viewModel.setHomeOblast(it) },
+                                onClearHomeLocation = { viewModel.clearHomeLocation() },
+                                onSetAlertScopeMode = { viewModel.setAlertScopeMode(it) },
                                 onUpdateTitle = { viewModel.updateRadarTitle(it) },
                                 onUpdateRefreshInterval = { viewModel.updateRefreshInterval(it) },
                                 onUpdateRetentionMinutes = { viewModel.updateRetentionMinutes(it) },

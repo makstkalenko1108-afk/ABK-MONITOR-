@@ -9,14 +9,21 @@ import com.example.data.local.WatchlistEntity
 import com.example.data.model.ChannelCategory
 import com.example.data.model.ChannelExportDto
 import com.example.data.model.ChannelSyncStatus
+import com.example.data.model.LiveRegionAlert
 import com.example.data.model.MapLayersConfig
 import com.example.data.model.ParsedTelegramMessage
 import com.example.data.model.RadarSettings
 import com.example.data.model.TelegramChannelInfo
 import com.example.data.telegram.DefaultChannelsCatalog
+import com.example.data.telegram.LiveAlertsFetcher
 import com.example.data.telegram.TargetGeoParser
 import com.example.data.telegram.TelegramChannelScraper
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -28,8 +35,12 @@ class RadarRepository(context: Context) {
     private val watchlistDao = db.watchlistDao()
     private val postDao = db.cachedPostDao()
     private val scraper = TelegramChannelScraper()
+    private val liveAlertsFetcher = LiveAlertsFetcher()
     private val settingsStore = RadarSettingsStore(context)
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
+
+    private val _liveAlertsFlow = MutableStateFlow<List<LiveRegionAlert>>(emptyList())
+    val liveAlertsFlow: StateFlow<List<LiveRegionAlert>> = _liveAlertsFlow.asStateFlow()
 
     val settingsFlow: Flow<RadarSettings> = settingsStore.settingsFlow
 
@@ -45,13 +56,20 @@ class RadarRepository(context: Context) {
         channelDao.insertAllIgnore(DefaultChannelsCatalog.builtInChannels)
     }
 
-    suspend fun syncEnabledChannels(): SyncSummary {
+    suspend fun syncEnabledChannels(): SyncSummary = coroutineScope {
         ensureInitialized()
         val enabled = channelDao.getEnabledChannels().map { it.toDomain() }
-        if (enabled.isEmpty()) {
-            return SyncSummary(totalChannels = 0, onlineChannels = 0, fetchedPosts = 0)
+        val liveAlertsDeferred = async { liveAlertsFetcher.fetchLiveAlerts() }
+        val scrapeDeferred = async {
+            if (enabled.isEmpty()) emptyList() else scraper.scrapeChannels(enabled)
         }
-        val results = scraper.scrapeChannels(enabled)
+
+        val liveAlerts = liveAlertsDeferred.await()
+        if (liveAlerts != null) {
+            _liveAlertsFlow.value = liveAlerts
+        }
+        val results = scrapeDeferred.await()
+
         val now = System.currentTimeMillis()
         val allNewPosts = mutableListOf<CachedPostEntity>()
         var onlineCount = 0
@@ -88,10 +106,11 @@ class RadarRepository(context: Context) {
         // Keep last 24h of cached posts
         postDao.pruneOlderThan(now - 24 * 60 * 60_000L)
 
-        return SyncSummary(
+        SyncSummary(
             totalChannels = enabled.size,
             onlineChannels = onlineCount,
-            fetchedPosts = allNewPosts.size
+            fetchedPosts = allNewPosts.size,
+            liveAlertsCount = liveAlerts?.size ?: _liveAlertsFlow.value.size
         )
     }
 
@@ -107,7 +126,7 @@ class RadarRepository(context: Context) {
             .lowercase()
 
         if (clean.length < 3 || !clean.matches(Regex("^[a-z0-9_]{3,40}$"))) {
-            return Result.failure(IllegalArgumentException("Некорректный формат канала. Пример: @kpszsu или t.me/kpszsu"))
+            return Result.failure(IllegalArgumentException("Некоректний формат каналу. Приклад: @kpszsu або t.me/kpszsu"))
         }
 
         val probe = TelegramChannelInfo(
@@ -216,6 +235,8 @@ class RadarRepository(context: Context) {
     suspend fun updateRetentionMinutes(min: Int) = settingsStore.updateRetentionMinutes(min)
     suspend fun updateVibrateWatchlist(enabled: Boolean) = settingsStore.updateVibrateWatchlist(enabled)
     suspend fun updateDemoMode(enabled: Boolean) = settingsStore.updateDemoMode(enabled)
+    suspend fun updateHomeLocation(home: com.example.data.model.HomeLocation, autoScope: Boolean = true) =
+        settingsStore.updateHomeLocation(home, autoScope)
     suspend fun updateLayers(transform: (MapLayersConfig) -> MapLayersConfig) = settingsStore.updateLayers(transform)
     suspend fun updateAlertSettings(transform: (com.example.data.model.AlertSettings) -> com.example.data.model.AlertSettings) =
         settingsStore.updateAlertSettings(transform)
@@ -244,5 +265,6 @@ class RadarRepository(context: Context) {
 data class SyncSummary(
     val totalChannels: Int,
     val onlineChannels: Int,
-    val fetchedPosts: Int
+    val fetchedPosts: Int,
+    val liveAlertsCount: Int = 0
 )

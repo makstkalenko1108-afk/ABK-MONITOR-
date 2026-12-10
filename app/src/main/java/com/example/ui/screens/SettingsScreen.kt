@@ -1,10 +1,12 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -23,8 +25,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -48,22 +52,32 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import android.content.pm.PackageManager
+import com.example.data.geo.CityBoundary
+import com.example.data.geo.OblastBoundary
+import com.example.data.geo.RaionBoundary
+import com.example.data.model.AlertScopeMode
 import com.example.data.model.AlertSettings
 import com.example.data.model.AlertSoundProfile
 import com.example.ui.RadarUiState
+import com.example.ui.components.HomeLocationPickerSheet
 import com.example.ui.theme.RadarBorderSubtle
 import com.example.ui.theme.RadarCyan
 import com.example.ui.theme.RadarDeepBg
 import com.example.ui.theme.RadarGreen
 import com.example.ui.theme.RadarSurface
 import com.example.ui.theme.RadarSurfaceElevated
+import com.example.ui.theme.RadarSurfaceHighlight
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.ThreatBallisticRed
@@ -73,6 +87,11 @@ import kotlinx.coroutines.launch
 @Composable
 fun SettingsScreen(
     uiState: RadarUiState,
+    onSetHomeCity: (CityBoundary) -> Unit,
+    onSetHomeRaion: (RaionBoundary) -> Unit,
+    onSetHomeOblast: (OblastBoundary) -> Unit,
+    onClearHomeLocation: () -> Unit,
+    onSetAlertScopeMode: (AlertScopeMode) -> Unit,
     onUpdateTitle: (String) -> Unit,
     onUpdateRefreshInterval: (Int) -> Unit,
     onUpdateRetentionMinutes: (Int) -> Unit,
@@ -87,10 +106,13 @@ fun SettingsScreen(
 ) {
     val settings = uiState.settings
     val alerts = settings.alerts
+    val home = settings.homeLocation
     val context = LocalContext.current
     var titleDraft by remember(settings.radarTitle) { mutableStateOf(settings.radarTitle) }
     var showImportDialog by remember { mutableStateOf(false) }
     var showExportDialog by remember { mutableStateOf<String?>(null) }
+    var showHomePicker by remember { mutableStateOf(false) }
+
     var hasNotifPermission by remember {
         mutableStateOf(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -117,125 +139,122 @@ fun SettingsScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
+            .drawBehind {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(RadarGreen.copy(alpha = 0.08f), Color.Transparent),
+                        center = Offset(size.width * 0.15f, 0f),
+                        radius = size.width * 0.7f
+                    )
+                )
+            }
             .windowInsetsPadding(WindowInsets.statusBars)
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("Конфигурация радара", style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
+        Text("Налаштування ABK_MONITOR", style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
         Text(
-            text = "Автономная работа без серверов и обновлений",
+            text = "Локація для фільтрації тривог, звук і параметри радара",
             style = MaterialTheme.typography.bodySmall,
             color = TextSecondary
         )
 
-        // 1. Commercial / Branding Card
-        SettingsCard(title = "Брендинг и презентация") {
-            OutlinedTextField(
-                value = titleDraft,
-                onValueChange = { titleDraft = it },
-                label = { Text("Название радара на HUD") },
-                singleLine = true,
+        // 0. My Location & Corridor Alert Scope Card
+        SettingsCard(title = "Моя локація та фільтрація загроз") {
+            Surface(
+                color = RadarSurfaceHighlight.copy(alpha = 0.75f),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, if (home.isConfigured) RadarGreen.copy(alpha = 0.6f) else RadarCyan.copy(alpha = 0.5f)),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("radar_title_input")
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Button(
-                onClick = { onUpdateTitle(titleDraft) },
-                colors = ButtonDefaults.buttonColors(containerColor = RadarCyan, contentColor = RadarDeepBg),
-                modifier = Modifier.testTag("save_title_button")
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { showHomePicker = true }
             ) {
-                Text("Сохранить название")
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Демо-режим (симуляция целей)",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = ThreatUavAmber
-                    )
-                    Text(
-                        text = "Генерирует учебную обстановку для показа работы радара при чистом небе",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
-                    )
-                }
-                Switch(
-                    checked = settings.isDemoMode,
-                    onCheckedChange = onUpdateDemoMode,
-                    modifier = Modifier.testTag("demo_mode_switch")
-                )
-            }
-        }
-
-        // 2. Refresh & Retention
-        SettingsCard(title = "Опрос Telegram и время жизни целей") {
-            Text("Интервал автообновления", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-            Spacer(modifier = Modifier.height(6.dp))
-            val intervals = listOf(15 to "15с", 30 to "30с", 60 to "60с", 120 to "2м", 0 to "Вручную")
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                intervals.forEach { (sec, label) ->
-                    FilterChip(
-                        selected = settings.refreshIntervalSeconds == sec,
-                        onClick = { onUpdateRefreshInterval(sec) },
-                        label = { Text(label, style = MaterialTheme.typography.labelMedium) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = RadarSurface,
-                            selectedContainerColor = RadarCyan.copy(alpha = 0.22f),
-                            labelColor = TextSecondary,
-                            selectedLabelColor = TextPrimary
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(
+                            imageVector = Icons.Default.Home,
+                            contentDescription = null,
+                            tint = if (home.isConfigured) RadarGreen else RadarCyan,
+                            modifier = Modifier.size(22.dp)
                         )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = if (home.isConfigured) home.displayLabel else "Місто / район не обрано",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = if (home.isConfigured) {
+                                    "Відсіює чужі цілі (напр., на Рівне), якщо ви в іншому місті"
+                                } else {
+                                    "Натисніть, щоб вказати ваше місто, село або район"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (home.isConfigured) "Змінити" else "Обрати",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = RadarCyan
                     )
                 }
             }
 
             Spacer(modifier = Modifier.height(10.dp))
-            Text("Удерживать цели на карте", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+            Text("Сповіщати та подавати звук:", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
             Spacer(modifier = Modifier.height(6.dp))
-            val retentions = listOf(15 to "15 мин", 35 to "35 мин", 60 to "60 мин")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                retentions.forEach { (min, label) ->
-                    FilterChip(
-                        selected = settings.targetRetentionMinutes == min,
-                        onClick = { onUpdateRetentionMinutes(min) },
-                        label = { Text(label, style = MaterialTheme.typography.labelMedium) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = RadarSurface,
-                            selectedContainerColor = RadarCyan.copy(alpha = 0.22f),
-                            labelColor = TextSecondary,
-                            selectedLabelColor = TextPrimary
-                        )
-                    )
+            AlertScopeMode.entries.forEach { mode ->
+                val selected = alerts.scopeMode == mode
+                Surface(
+                    color = if (selected) RadarCyan.copy(alpha = 0.14f) else RadarSurface,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, if (selected) RadarCyan else RadarBorderSubtle),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 3.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            if (mode == AlertScopeMode.MY_LOCATION_AND_CORRIDOR && !home.isConfigured) {
+                                showHomePicker = true
+                            } else {
+                                onSetAlertScopeMode(mode)
+                            }
+                        }
+                        .testTag("scope_mode_${mode.name}")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(mode.labelRu, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                            Text(mode.descriptionRu, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                        }
+                        if (selected) {
+                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = RadarCyan, modifier = Modifier.size(18.dp))
+                        }
+                    }
                 }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Вибрация при угрозе избранному", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                    Text("Сигнал при появлении цели в отмеченных городах/областях", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                }
-                Switch(
-                    checked = settings.vibrateOnWatchlistThreat,
-                    onCheckedChange = onUpdateVibrateWatchlist,
-                    modifier = Modifier.testTag("vibrate_watchlist_switch")
-                )
             }
         }
 
-        // 3. Audio Alerts & Notification Triggers
-        SettingsCard(title = "Звуковые оповещения и уведомления") {
+        // 1. Audio Alerts & Notification Triggers
+        SettingsCard(title = "Звукові сповіщення та пуші") {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotifPermission) {
                 Surface(
                     color = ThreatBallisticRed.copy(alpha = 0.14f),
@@ -249,7 +268,7 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "Требуется разрешение Android на показ уведомлений о новых целях",
+                            text = "Потрібен дозвіл Android на показ сповіщень",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextPrimary,
                             modifier = Modifier.weight(1f)
@@ -260,7 +279,7 @@ fun SettingsScreen(
                             colors = ButtonDefaults.buttonColors(containerColor = ThreatBallisticRed, contentColor = TextPrimary),
                             modifier = Modifier.testTag("request_notif_permission_button")
                         ) {
-                            Text("Разрешить")
+                            Text("Дозволити")
                         }
                     }
                 }
@@ -268,8 +287,8 @@ fun SettingsScreen(
             }
 
             AlertSwitchRow(
-                title = "Системные push-уведомления",
-                subtitle = if (hasNotifPermission) "При обнаружении новых целей и отбоях" else "Ожидает разрешения Android",
+                title = "Системні push-сповіщення",
+                subtitle = if (hasNotifPermission) "При загрозах вашому сектору та відбоях" else "Очікує дозволу Android",
                 checked = alerts.notificationsEnabled,
                 testTag = "notifications_enabled_switch"
             ) { checked ->
@@ -281,8 +300,8 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
             AlertSwitchRow(
-                title = "Звуковой сигнал тревоги",
-                subtitle = "Воспроизводить звуковой профиль при появлении новой угрозы",
+                title = "Звуковий сигнал тривоги",
+                subtitle = "Відтворювати звуковий профіль при новій загрозі",
                 checked = alerts.soundAlertsEnabled,
                 testTag = "sound_alerts_switch"
             ) { checked ->
@@ -290,7 +309,7 @@ fun SettingsScreen(
             }
 
             Spacer(modifier = Modifier.height(10.dp))
-            Text("Звуковой профиль", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+            Text("Звуковий профіль", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
             Spacer(modifier = Modifier.height(6.dp))
             Row(
                 modifier = Modifier
@@ -320,7 +339,7 @@ fun SettingsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Громкость сигнала", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                Text("Гучність сигналу", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                 Text("${alerts.alertVolumePercent}%", style = MaterialTheme.typography.labelLarge, color = RadarCyan)
             }
             Slider(
@@ -344,9 +363,9 @@ fun SettingsScreen(
                     border = BorderStroke(1.dp, RadarCyan),
                     modifier = Modifier.testTag("test_audio_button")
                 ) {
-                    Icon(Icons.Default.VolumeUp, contentDescription = null, tint = RadarCyan, modifier = Modifier.size(16.dp))
+                    Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, tint = RadarCyan, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Тест звука", color = RadarCyan)
+                    Text("Тест звуку", color = RadarCyan)
                 }
                 OutlinedButton(
                     onClick = {
@@ -366,44 +385,36 @@ fun SettingsScreen(
             }
 
             Spacer(modifier = Modifier.height(12.dp))
-            Text("Триггеры срабатывания", style = MaterialTheme.typography.titleSmall, color = RadarCyan)
+            Text("Типи загроз", style = MaterialTheme.typography.titleSmall, color = RadarCyan)
             Spacer(modifier = Modifier.height(6.dp))
 
             AlertSwitchRow(
-                title = "Баллистика, ракеты и авиация",
-                subtitle = "Экстренные высокоскоростные угрозы",
+                title = "Балістика, ракети та авіація",
+                subtitle = "Екстрені високошвидкісні загрози",
                 checked = alerts.notifyOnBallisticAndMissiles,
                 testTag = "trigger_ballistic_switch"
             ) { checked ->
                 onUpdateAlertSettings { it.copy(notifyOnBallisticAndMissiles = checked) }
             }
             AlertSwitchRow(
-                title = "БпЛА, КАБ и разведдроны",
-                subtitle = "Новые ударные дроны и авиабомбы в секторах",
+                title = "БпЛА, КАБ та розвіддрони",
+                subtitle = "Нові ударні дрони та авіабомби",
                 checked = alerts.notifyOnUavAndCab,
                 testTag = "trigger_uav_switch"
             ) { checked ->
                 onUpdateAlertSettings { it.copy(notifyOnUavAndCab = checked) }
             }
             AlertSwitchRow(
-                title = "Уведомлять об отбое тревоги",
-                subtitle = "Оповещение при переходе активного региона в статус «Чисто»",
+                title = "Сповіщати про відбій тривоги",
+                subtitle = "Коли активний регіон повертається у «Чисто»",
                 checked = alerts.notifyOnAllClear,
                 testTag = "trigger_all_clear_switch"
             ) { checked ->
                 onUpdateAlertSettings { it.copy(notifyOnAllClear = checked) }
             }
             AlertSwitchRow(
-                title = "Только избранные города и области",
-                subtitle = "Игнорировать цели вне вашего списка наблюдения",
-                checked = alerts.notifyScopeWatchlistOnly,
-                testTag = "trigger_watchlist_only_switch"
-            ) { checked ->
-                onUpdateAlertSettings { it.copy(notifyScopeWatchlistOnly = checked) }
-            }
-            AlertSwitchRow(
-                title = "Учитывать беззвучный режим",
-                subtitle = "Не воспроизводить звук, если телефон на беззвучном",
+                title = "Враховувати беззвучний режим",
+                subtitle = "Не відтворювати звук, якщо телефон на беззвучному",
                 checked = alerts.respectSilentMode,
                 testTag = "trigger_respect_silent_switch"
             ) { checked ->
@@ -411,10 +422,107 @@ fun SettingsScreen(
             }
         }
 
-        // 3. Autonomous JSON Channel Backup/Import
-        SettingsCard(title = "Резервная копия и импорт каналов") {
+        // 2. Refresh & Retention
+        SettingsCard(title = "Опитування каналів і час життя цілей") {
+            Text("Інтервал автооновлення", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+            Spacer(modifier = Modifier.height(6.dp))
+            val intervals = listOf(15 to "15с", 30 to "30с", 60 to "60с", 120 to "2хв", 0 to "Вручну")
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                intervals.forEach { (sec, label) ->
+                    FilterChip(
+                        selected = settings.refreshIntervalSeconds == sec,
+                        onClick = { onUpdateRefreshInterval(sec) },
+                        label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = RadarSurface,
+                            selectedContainerColor = RadarCyan.copy(alpha = 0.22f),
+                            labelColor = TextSecondary,
+                            selectedLabelColor = TextPrimary
+                        )
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            Text("Утримувати цілі на мапі", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+            Spacer(modifier = Modifier.height(6.dp))
+            val retentions = listOf(15 to "15 хв", 35 to "35 хв", 60 to "60 хв")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                retentions.forEach { (min, label) ->
+                    FilterChip(
+                        selected = settings.targetRetentionMinutes == min,
+                        onClick = { onUpdateRetentionMinutes(min) },
+                        label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = RadarSurface,
+                            selectedContainerColor = RadarCyan.copy(alpha = 0.22f),
+                            labelColor = TextSecondary,
+                            selectedLabelColor = TextPrimary
+                        )
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Вібрація при загрозі сектору", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                    Text("Сигнал при загрозі вашому місту чи обраним регіонам", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                }
+                Switch(
+                    checked = settings.vibrateOnWatchlistThreat,
+                    onCheckedChange = onUpdateVibrateWatchlist,
+                    modifier = Modifier.testTag("vibrate_watchlist_switch")
+                )
+            }
+        }
+
+        // 3. Branding & Demo
+        SettingsCard(title = "Назва HUD і Демо-режим") {
+            OutlinedTextField(
+                value = titleDraft,
+                onValueChange = { titleDraft = it },
+                label = { Text("Назва радара на HUD") },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("radar_title_input")
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Button(
+                onClick = { onUpdateTitle(titleDraft) },
+                colors = ButtonDefaults.buttonColors(containerColor = RadarCyan, contentColor = RadarDeepBg),
+                modifier = Modifier.testTag("save_title_button")
+            ) {
+                Text("Зберегти назву")
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Демо-режим (симуляція цілей)", style = MaterialTheme.typography.titleSmall, color = ThreatUavAmber)
+                    Text("Навчальна обстановка для перевірки фільтра по вашому місту та ETA", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                }
+                Switch(
+                    checked = settings.isDemoMode,
+                    onCheckedChange = onUpdateDemoMode,
+                    modifier = Modifier.testTag("demo_mode_switch")
+                )
+            }
+        }
+
+        // 4. Backup JSON
+        SettingsCard(title = "Резервна копія каналів") {
             Text(
-                text = "Переносите базу Telegram-каналов между устройствами в формате JSON — обновления приложения не требуются.",
+                text = "Переносьте список Telegram-каналів у JSON.",
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary
             )
@@ -431,19 +539,30 @@ fun SettingsScreen(
                     border = BorderStroke(1.dp, RadarCyan),
                     modifier = Modifier.testTag("export_channels_button")
                 ) {
-                    Text("Экспорт JSON", color = RadarCyan)
+                    Text("Експорт JSON", color = RadarCyan)
                 }
                 OutlinedButton(
                     onClick = { showImportDialog = true },
                     border = BorderStroke(1.dp, RadarBorderSubtle),
                     modifier = Modifier.testTag("import_channels_button")
                 ) {
-                    Text("Импорт JSON", color = TextPrimary)
+                    Text("Імпорт JSON", color = TextPrimary)
                 }
             }
         }
 
         Spacer(modifier = Modifier.height(16.dp))
+    }
+
+    if (showHomePicker) {
+        HomeLocationPickerSheet(
+            currentHome = home,
+            onSelectCity = onSetHomeCity,
+            onSelectRaion = onSetHomeRaion,
+            onSelectOblast = onSetHomeOblast,
+            onClearHome = onClearHomeLocation,
+            onDismiss = { showHomePicker = false }
+        )
     }
 
     if (showImportDialog) {
@@ -452,12 +571,12 @@ fun SettingsScreen(
             onDismissRequest = { showImportDialog = false },
             containerColor = RadarSurfaceElevated,
             titleContentColor = TextPrimary,
-            title = { Text("Импорт списка каналов (JSON)") },
+            title = { Text("Імпорт списку каналів (JSON)") },
             text = {
                 OutlinedTextField(
                     value = jsonInput,
                     onValueChange = { jsonInput = it },
-                    label = { Text("Вставьте JSON") },
+                    label = { Text("Вставте JSON") },
                     minLines = 4,
                     maxLines = 8,
                     modifier = Modifier.fillMaxWidth()
@@ -471,12 +590,12 @@ fun SettingsScreen(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = RadarCyan, contentColor = RadarDeepBg)
                 ) {
-                    Text("Импортировать")
+                    Text("Імпортувати")
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showImportDialog = false }) {
-                    Text("Отмена", color = TextSecondary)
+                    Text("Скасувати", color = TextSecondary)
                 }
             }
         )
@@ -487,7 +606,7 @@ fun SettingsScreen(
             onDismissRequest = { showExportDialog = null },
             containerColor = RadarSurfaceElevated,
             titleContentColor = TextPrimary,
-            title = { Text("JSON скопирован в буфер") },
+            title = { Text("JSON скопійовано до буфера") },
             text = {
                 Text(
                     text = showExportDialog!!.take(600) + if (showExportDialog!!.length > 600) "\n..." else "",
@@ -538,7 +657,7 @@ private fun SettingsCard(
 ) {
     Surface(
         color = RadarSurfaceElevated,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         border = BorderStroke(1.dp, RadarBorderSubtle),
         modifier = Modifier.fillMaxWidth()
     ) {

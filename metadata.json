@@ -1,6 +1,6 @@
 {
-  "name": "SkyRadar",
-  "description": "Тактический радар воздушных целей с детальными границами областей и городов и агрегатором Telegram-каналов мониторинга.",
+  "name": "ABK_MONITOR",
+  "description": "Тактический радар воздушных целей ABK_MONITOR с границами страны, областей, районов, городов и сёл и расчётным временем начала тревоги.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

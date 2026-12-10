@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,8 +31,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -51,6 +50,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,6 +69,7 @@ import com.example.ui.theme.RadarDeepBg
 import com.example.ui.theme.RadarGreen
 import com.example.ui.theme.RadarSurface
 import com.example.ui.theme.RadarSurfaceElevated
+import com.example.ui.theme.RadarSurfaceHighlight
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
@@ -102,6 +106,7 @@ fun ChannelsScreen(
                 onClick = { showAddDialog = true },
                 containerColor = RadarCyan,
                 contentColor = RadarDeepBg,
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.testTag("add_channel_fab")
             ) {
                 Icon(Icons.Default.Add, contentDescription = stringResource(R.string.action_add_channel))
@@ -111,6 +116,15 @@ fun ChannelsScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .drawBehind {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(RadarCyan.copy(alpha = 0.08f), Color.Transparent),
+                            center = Offset(size.width * 0.9f, 0f),
+                            radius = size.width * 0.75f
+                        )
+                    )
+                }
                 .padding(innerPadding)
                 .windowInsetsPadding(WindowInsets.statusBars)
                 .padding(horizontal = 16.dp)
@@ -121,21 +135,27 @@ fun ChannelsScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column {
-                    Text("Telegram-источники", style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Джерела моніторингу", style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
                     Text(
-                        text = "Включено: $enabledCount/${uiState.channels.size} • На связи: $onlineCount",
+                        text = "Увімкнено: $enabledCount/${uiState.channels.size} • На зв'язку: $onlineCount",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
                 }
-                IconButton(
-                    onClick = onRefresh,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("channels_refresh_button")
+                Surface(
+                    color = RadarSurfaceHighlight,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, RadarBorderSubtle)
                 ) {
-                    Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.action_refresh), tint = RadarCyan)
+                    IconButton(
+                        onClick = onRefresh,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("channels_refresh_button")
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.action_refresh), tint = RadarCyan)
+                    }
                 }
             }
 
@@ -147,35 +167,44 @@ fun ChannelsScreen(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                FilterChip(
-                    selected = selectedCategory == null,
-                    onClick = { selectedCategory = null },
-                    label = { Text("Все (${uiState.channels.size})", style = MaterialTheme.typography.labelMedium) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = RadarSurface,
-                        selectedContainerColor = RadarCyan.copy(alpha = 0.2f),
-                        labelColor = TextSecondary,
-                        selectedLabelColor = TextPrimary
+                val allSel = selectedCategory == null
+                Surface(
+                    color = if (allSel) RadarCyan.copy(alpha = 0.2f) else RadarSurface,
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, if (allSel) RadarCyan else RadarBorderSubtle),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { selectedCategory = null }
+                ) {
+                    Text(
+                        text = "Усі (${uiState.channels.size})",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (allSel) TextPrimary else TextSecondary,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                     )
-                )
+                }
                 ChannelCategory.entries.forEach { cat ->
                     val count = uiState.channels.count { it.category == cat }
                     val isSel = selectedCategory == cat
-                    FilterChip(
-                        selected = isSel,
-                        onClick = { selectedCategory = if (isSel) null else cat },
-                        label = { Text("${cat.labelRu} ($count)", style = MaterialTheme.typography.labelMedium) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = RadarSurface,
-                            selectedContainerColor = RadarCyan.copy(alpha = 0.2f),
-                            labelColor = TextSecondary,
-                            selectedLabelColor = TextPrimary
+                    Surface(
+                        color = if (isSel) RadarCyan.copy(alpha = 0.2f) else RadarSurface,
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, if (isSel) RadarCyan else RadarBorderSubtle),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable { selectedCategory = if (isSel) null else cat }
+                    ) {
+                        Text(
+                            text = "${cat.labelRu} ($count)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (isSel) TextPrimary else TextSecondary,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                         )
-                    )
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             LazyColumn(
                 contentPadding = PaddingValues(bottom = 88.dp),
@@ -217,7 +246,7 @@ private fun ChannelItemCard(
     }
     Surface(
         color = RadarSurfaceElevated,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         border = BorderStroke(1.dp, RadarBorderSubtle),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -256,7 +285,7 @@ private fun ChannelItemCard(
                 Spacer(modifier = Modifier.height(2.dp))
                 val statsText = buildString {
                     append(channel.syncStatus.labelRu)
-                    if (channel.parsedMessagesCount > 0) append(" • Постов: ${channel.parsedMessagesCount}")
+                    if (channel.parsedMessagesCount > 0) append(" • Постів: ${channel.parsedMessagesCount}")
                     if (channel.latencyMs > 0) append(" • ${channel.latencyMs}мс")
                 }
                 Text(
@@ -274,7 +303,7 @@ private fun ChannelItemCard(
                     ) {
                         Icon(
                             imageVector = Icons.Default.DeleteOutline,
-                            contentDescription = "Удалить канал",
+                            contentDescription = "Видалити канал",
                             tint = ThreatUavAmber
                         )
                     }
@@ -302,17 +331,17 @@ private fun AddChannelDialog(
         containerColor = RadarSurfaceElevated,
         titleContentColor = TextPrimary,
         textContentColor = TextSecondary,
-        title = { Text("Добавить Telegram-канал") },
+        title = { Text("Додати Telegram-канал") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Введите @username или ссылку t.me/канала. Радар автоматически подключится к публичному потоку без ботов и серверов.",
+                    text = "Введіть @username або посилання t.me/каналу. Радар автоматично підключиться до публічного потоку.",
                     style = MaterialTheme.typography.bodySmall
                 )
                 OutlinedTextField(
                     value = usernameInput,
                     onValueChange = { usernameInput = it },
-                    label = { Text("Канал (@username или t.me/...)") },
+                    label = { Text("Канал (@username або t.me/...)") },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -321,7 +350,7 @@ private fun AddChannelDialog(
                 OutlinedTextField(
                     value = titleInput,
                     onValueChange = { titleInput = it },
-                    label = { Text("Название (необязательно)") },
+                    label = { Text("Назва (необов'язково)") },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -336,12 +365,12 @@ private fun AddChannelDialog(
                 colors = ButtonDefaults.buttonColors(containerColor = RadarCyan, contentColor = RadarDeepBg),
                 modifier = Modifier.testTag("confirm_add_channel_button")
             ) {
-                Text("Подключить")
+                Text("Підключити")
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Отмена", color = TextSecondary)
+                Text("Скасувати", color = TextSecondary)
             }
         }
     )

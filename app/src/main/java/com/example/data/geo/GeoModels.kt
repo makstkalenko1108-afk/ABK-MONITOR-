@@ -1,9 +1,11 @@
 package com.example.data.geo
 
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.ln
+import kotlin.math.roundToLong
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tan
@@ -15,9 +17,10 @@ data class LatLon(
 
 enum class CityTier {
     CAPITAL,        // Kyiv
-    METROPOLIS,     // 500k+ or major strategic hub
+    METROPOLIS,     // 500k+ / major hub
     REGIONAL_HUB,   // Oblast center / large city
-    DISTRICT_TOWN   // Key raion / monitoring waypoint
+    DISTRICT_TOWN,  // District center / SMT
+    VILLAGE         // Key monitoring village / selo
 }
 
 data class OblastBoundary(
@@ -31,11 +34,22 @@ data class OblastBoundary(
     val aliases: List<String>
 )
 
+data class RaionBoundary(
+    val id: String,
+    val nameRu: String,
+    val nameUk: String,
+    val oblastId: String,
+    val center: LatLon,
+    val polygon: List<LatLon>,
+    val aliases: List<String>
+)
+
 data class CityBoundary(
     val id: String,
     val nameRu: String,
     val nameUk: String,
     val oblastId: String,
+    val raionId: String,
     val center: LatLon,
     val radiusKm: Double,
     val tier: CityTier,
@@ -72,12 +86,17 @@ object GeoMath {
         return ((brng + 360.0) % 360.0).toFloat()
     }
 
+    fun angularDifferenceDegrees(a: Float, b: Float): Float {
+        val diff = abs(a - b) % 360f
+        return if (diff > 180f) 360f - diff else diff
+    }
+
     /** Project LatLon into normalized Mercator [0..1] space inside Ukraine viewport bounds. */
     fun projectNormalized(lat: Double, lon: Double): Pair<Float, Float> {
-        val minLon = 21.6
-        val maxLon = 40.7
-        val minLat = 44.1
-        val maxLat = 52.65
+        val minLon = 21.85
+        val maxLon = 40.50
+        val minLat = 44.20
+        val maxLat = 52.55
 
         val x = ((lon - minLon) / (maxLon - minLon)).toFloat()
         val mercY = ln(tan(PI / 4.0 + Math.toRadians(lat) / 2.0))
@@ -87,7 +106,6 @@ object GeoMath {
         return x to y
     }
 
-    /** Ray-casting point-in-polygon check for tap hit-testing on oblasts and cities. */
     fun containsPoint(polygon: List<LatLon>, point: LatLon): Boolean {
         if (polygon.size < 3) return false
         var inside = false
@@ -103,7 +121,117 @@ object GeoMath {
         return inside
     }
 
-    /** Generates an irregular realistic urban perimeter polygon around a city center. */
+    /**
+     * Clips a parent polygon to the Voronoi half-planes of [site] relative to all [otherSites],
+     * then organically perturbs internal shared edges with deterministic midpoint displacement
+     * so adjacent districts interlock without straight ruler artifacts or gaps.
+     */
+    fun clipVoronoiToPolygon(
+        parentPolygon: List<LatLon>,
+        site: LatLon,
+        otherSites: List<LatLon>
+    ): List<LatLon> {
+        var poly = parentPolygon
+        val cosLat = cos(Math.toRadians(site.lat)).coerceAtLeast(0.4)
+        val sx = site.lon * cosLat
+        val sy = site.lat
+
+        for (other in otherSites) {
+            if (poly.size < 3) break
+            val ox = other.lon * cosLat
+            val oy = other.lat
+            val nx = ox - sx
+            val ny = oy - sy
+            if (nx == 0.0 && ny == 0.0) continue
+            val mx = (sx + ox) * 0.5
+            val my = (sy + oy) * 0.5
+
+            val output = mutableListOf<LatLon>()
+            for (i in poly.indices) {
+                val curr = poly[i]
+                val prev = poly[(i + poly.size - 1) % poly.size]
+                val currVal = (curr.lon * cosLat - mx) * nx + (curr.lat - my) * ny
+                val prevVal = (prev.lon * cosLat - mx) * nx + (prev.lat - my) * ny
+                val currIn = currVal <= 0.0
+                val prevIn = prevVal <= 0.0
+
+                if (currIn != prevIn) {
+                    val denom = (prevVal - currVal)
+                    val t = if (abs(denom) > 1e-12) (prevVal / denom).coerceIn(0.0, 1.0) else 0.5
+                    val ix = prev.lon + t * (curr.lon - prev.lon)
+                    val iy = prev.lat + t * (curr.lat - prev.lat)
+                    output.add(LatLon(iy, ix))
+                }
+                if (currIn) {
+                    output.add(curr)
+                }
+            }
+            poly = output
+        }
+        if (poly.size < 3) return parentPolygon
+
+        // Apply deterministic organic subdivision to internal edges (not outer oblast edges)
+        val organic = mutableListOf<LatLon>()
+        for (i in poly.indices) {
+            val a = poly[i]
+            val b = poly[(i + 1) % poly.size]
+            organic.add(a)
+            val isParentEdge = isEdgeOnPolygon(a, b, parentPolygon)
+            if (!isParentEdge && distanceKm(a, b) >= 12.0) {
+                organic.addAll(organicSubdivideInterior(a, b, depth = 2))
+            }
+        }
+        return organic
+    }
+
+    private fun isEdgeOnPolygon(a: LatLon, b: LatLon, parent: List<LatLon>): Boolean {
+        val mid = LatLon((a.lat + b.lat) * 0.5, (a.lon + b.lon) * 0.5)
+        for (i in parent.indices) {
+            val p1 = parent[i]
+            val p2 = parent[(i + 1) % parent.size]
+            val minLat = minOf(p1.lat, p2.lat) - 0.01
+            val maxLat = maxOf(p1.lat, p2.lat) + 0.01
+            val minLon = minOf(p1.lon, p2.lon) - 0.01
+            val maxLon = maxOf(p1.lon, p2.lon) + 0.01
+            if (mid.lat in minLat..maxLat && mid.lon in minLon..maxLon) {
+                val dx = p2.lon - p1.lon
+                val dy = p2.lat - p1.lat
+                val len = sqrt(dx * dx + dy * dy).coerceAtLeast(1e-9)
+                val dist = abs(dy * mid.lon - dx * mid.lat + p2.lon * p1.lat - p2.lat * p1.lon) / len
+                if (dist < 0.012) return true
+            }
+        }
+        return false
+    }
+
+    private fun organicSubdivideInterior(a: LatLon, b: LatLon, depth: Int): List<LatLon> {
+        if (depth <= 0) return emptyList()
+        val aFirst = (a.lat < b.lat) || (a.lat == b.lat && a.lon <= b.lon)
+        val p1 = if (aFirst) a else b
+        val p2 = if (aFirst) b else a
+
+        val dLon = p2.lon - p1.lon
+        val dLat = p2.lat - p1.lat
+        val len = sqrt(dLon * dLon + dLat * dLat).coerceAtLeast(1e-6)
+
+        val h1 = (p1.lat * 10000.0).roundToLong() * 73856093L xor (p1.lon * 10000.0).roundToLong() * 19349663L
+        val h2 = (p2.lat * 10000.0).roundToLong() * 83492791L xor (p2.lon * 10000.0).roundToLong() * 2971215073L
+        val hash = h1 xor h2 xor (depth.toLong() * 49979687L)
+        val signedFrac = ((hash % 1000L).toDouble() / 1000.0) // -1..1 approx
+        val disp = signedFrac * 0.16 * len
+
+        val nx = -dLat / len
+        val ny = dLon / len
+        val mid = LatLon(
+            lat = (p1.lat + p2.lat) * 0.5 + ny * disp,
+            lon = (p1.lon + p2.lon) * 0.5 + nx * disp
+        )
+
+        val left = organicSubdivideInterior(a, mid, depth - 1)
+        val right = organicSubdivideInterior(mid, b, depth - 1)
+        return left + mid + right
+    }
+
     fun generateUrbanPerimeter(
         center: LatLon,
         radiusKm: Double,
@@ -114,7 +242,6 @@ object GeoMath {
         val kmPerLon = 111.0 * cos(Math.toRadians(center.lat)).coerceAtLeast(0.4)
         return (0 until vertices).map { idx ->
             val angle = (2.0 * PI * idx) / vertices
-            // Deterministic harmonic irregularity so every city has an authentic urban contour
             val harmonic = 1.0 +
                 0.18 * sin(angle * 2.0 + (seedHash % 7)) +
                 0.11 * cos(angle * 3.0 + (seedHash % 11)) +

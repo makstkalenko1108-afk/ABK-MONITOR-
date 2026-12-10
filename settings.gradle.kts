@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "SkyRadar"
+rootProject.name = "ABK_MONITOR"
 
 include(":app")

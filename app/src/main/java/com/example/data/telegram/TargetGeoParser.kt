@@ -3,14 +3,23 @@ package com.example.data.telegram
 import com.example.data.geo.CityBoundary
 import com.example.data.geo.CityGazetteerData
 import com.example.data.geo.GeoMath
-import com.example.data.geo.LatLon
 import com.example.data.geo.OblastPolygonsData
+import com.example.data.geo.RaionBoundariesData
+import com.example.data.model.LiveRegionAlert
 import com.example.data.model.ParsedTelegramMessage
 import com.example.data.model.RadarTarget
+import com.example.data.model.RaionStatus
 import com.example.data.model.RegionAlertState
 import com.example.data.model.RegionStatus
 import com.example.data.model.ThreatType
 import kotlin.math.abs
+import kotlin.math.roundToInt
+
+data class FusionResult(
+    val targets: List<RadarTarget>,
+    val oblastStatuses: Map<String, RegionStatus>,
+    val raionStatuses: Map<String, RaionStatus>
+)
 
 object TargetGeoParser {
 
@@ -27,7 +36,6 @@ object TargetGeoParser {
         RegexOption.IGNORE_CASE
     )
 
-    // Pre-sorted city aliases (longest first) for accurate matching
     private val aliasEntries: List<Pair<String, CityBoundary>> by lazy {
         CityGazetteerData.cities.flatMap { city ->
             city.aliases.map { alias -> alias.lowercase() to city }
@@ -47,12 +55,10 @@ object TargetGeoParser {
         val threatType = classifyThreat(lower)
         val quantity = extractQuantity(lower)
 
-        // Find all city mentions in order of appearance
         val mentionedCities = findMentionedCities(lower)
         var primaryCity = mentionedCities.firstOrNull()
         var targetCity: CityBoundary? = null
 
-        // Check explicit "курс на <City>"
         val courseMatch = coursePhraseRegex.find(lower)
         val courseTargetPhrase = courseMatch?.groupValues?.getOrNull(1)?.trim()
         if (courseTargetPhrase != null) {
@@ -68,16 +74,38 @@ object TargetGeoParser {
             targetCity = mentionedCities[1]
         }
 
-        // Resolve oblast from city or text mention or channel regionHint
-        val matchedOblast = primaryCity?.oblastId?.let { OblastPolygonsData.findOblastById(it) }
-            ?: OblastPolygonsData.oblasts.firstOrNull { oblast ->
-                oblast.aliases.any { alias -> lower.contains(alias) }
+        val explicitlyMatchedRaions = RaionBoundariesData.raions.filter { raion ->
+            raion.aliases.any { alias ->
+                if (alias.length <= 5) findWordStart(lower, alias) >= 0 else lower.contains(alias)
             }
+        }
+        val explicitlyMatchedOblasts = OblastPolygonsData.oblasts.filter { oblast ->
+            oblast.aliases.any { alias ->
+                if (alias.length <= 4) findWordStart(lower, alias) >= 0 else lower.contains(alias)
+            }
+        }
+
+        val cityRaionIds = mentionedCities.map { it.raionId }
+        val mentionedRaionIds = (explicitlyMatchedRaions.map { it.id } + cityRaionIds).distinct()
+
+        val matchedOblast = primaryCity?.oblastId?.let { OblastPolygonsData.findOblastById(it) }
+            ?: explicitlyMatchedRaions.firstOrNull()?.oblastId?.let { OblastPolygonsData.findOblastById(it) }
+            ?: explicitlyMatchedOblasts.firstOrNull()
             ?: if (threatType != ThreatType.INFO) regionHint?.let { OblastPolygonsData.findOblastById(it) } else null
 
-        val coordinate = primaryCity?.center ?: matchedOblast?.center
+        val mentionedOblastIds = (
+            explicitlyMatchedOblasts.map { it.id } +
+                mentionedCities.map { it.oblastId } +
+                explicitlyMatchedRaions.map { it.oblastId }
+            ).distinct().ifEmpty {
+            listOfNotNull(matchedOblast?.id)
+        }
 
-        // Compute bearing from City -> TargetCity or directional keywords
+        val coordinate = primaryCity?.center ?: explicitlyMatchedRaions.firstOrNull()?.center ?: matchedOblast?.center
+        val resolvedRaionId = primaryCity?.raionId
+            ?: explicitlyMatchedRaions.firstOrNull()?.id
+            ?: coordinate?.let { RaionBoundariesData.findNearestRaion(it, matchedOblast?.id)?.id }
+
         val (headingDeg, headingLabel) = resolveHeading(lower, primaryCity, targetCity)
 
         return ParsedTelegramMessage(
@@ -89,10 +117,13 @@ object TargetGeoParser {
             threatType = threatType,
             quantity = quantity,
             oblastId = matchedOblast?.id,
+            raionId = resolvedRaionId,
+            mentionedRaionIds = mentionedRaionIds,
+            mentionedOblastIds = mentionedOblastIds,
             cityId = primaryCity?.id,
-            cityNameRu = primaryCity?.nameRu,
+            cityNameRu = primaryCity?.nameUk,
             targetCityId = targetCity?.id,
-            targetCityNameRu = targetCity?.nameRu,
+            targetCityNameRu = targetCity?.nameUk,
             coordinate = coordinate,
             headingDegrees = headingDeg,
             headingLabel = headingLabel,
@@ -101,7 +132,6 @@ object TargetGeoParser {
     }
 
     private fun classifyThreat(lower: String): ThreatType {
-        // Check all-clear first only if no active missile/uav launch warning overrides it
         val hasClear = containsAny(lower, "відбій", "отбой", "чисто", "локаційно чисто", "локационно чисто", "загрози немає", "угрозы нет")
         val hasBallistic = containsAny(lower, "балістик", "баллистик", "іскандер-м", "искандер-м", "кинжал", "кинджал", "х-47", "с-300", "с-400", "швидкісна ціль", "быстрая цель")
         val hasMissile = containsAny(lower, "крилата ракета", "крылатая ракета", "калібр", "калибр", "х-101", "х-59", "х-69", "х-22", "х-555", "ракета", "ракетна небезпека", "ракетная опасность", "пуск ракет")
@@ -109,6 +139,14 @@ object TargetGeoParser {
         val hasCab = containsAny(lower, "каб", "умпб", "пуски каб", "авіабомб", "авиабомб")
         val hasRecon = containsAny(lower, "розвід", "развед", "орлан", "zala", "суперкам", "supercam", "ланцет")
         val hasUav = containsAny(lower, "бпла", "бплa", "шахед", "шахід", "shahed", "мопед", "герань", "ударний дрон", "ударный дрон", "дроны", "дрони")
+        val hasAirAlert = containsAny(
+            lower,
+            "повітряна тривога", "повітряної тривоги", "повітряну тривогу",
+            "воздушная тревога", "воздушной тревоги", "воздушную тревогу",
+            "тривога в", "тривога:", "тревога в", "тревога:",
+            "оголошено тривогу", "объявлена тревога",
+            "підвищена небезпека", "загроза для", "угроза для"
+        )
 
         return when {
             hasBallistic -> ThreatType.BALLISTIC
@@ -118,6 +156,7 @@ object TargetGeoParser {
             hasUav -> ThreatType.UAV
             hasAviation -> ThreatType.AVIATION
             hasClear -> ThreatType.ALL_CLEAR
+            hasAirAlert -> ThreatType.AIR_ALERT
             else -> ThreatType.INFO
         }
     }
@@ -168,17 +207,17 @@ object TargetGeoParser {
     ): Pair<Float?, String?> {
         if (fromCity != null && toCity != null && fromCity.id != toCity.id) {
             val deg = GeoMath.bearingDegrees(fromCity.center, toCity.center)
-            return deg to "→ ${toCity.nameRu}"
+            return deg to "→ ${toCity.nameUk}"
         }
         return when {
-            containsAny(lower, "північно-схід", "северо-восток", "пн-сх", "с-в") -> 45f to "СВ (45°)"
-            containsAny(lower, "північно-захід", "северо-запад", "пн-зх", "с-з") -> 315f to "СЗ (315°)"
-            containsAny(lower, "південно-схід", "юго-восток", "пд-сх", "ю-в") -> 135f to "ЮВ (135°)"
-            containsAny(lower, "південно-захід", "юго-запад", "пд-зх", "ю-з") -> 225f to "ЮЗ (225°)"
-            containsAny(lower, "на північ", "на север", "північний курс") -> 0f to "Север (0°)"
-            containsAny(lower, "на схід", "на восток", "східний курс") -> 90f to "Восток (90°)"
-            containsAny(lower, "на південь", "на юг", "південний курс") -> 180f to "Юг (180°)"
-            containsAny(lower, "на захід", "на запад", "західний курс") -> 270f to "Запад (270°)"
+            containsAny(lower, "північно-схід", "северо-восток", "пн-сх", "с-в") -> 45f to "Пн-Сх (45°)"
+            containsAny(lower, "північно-захід", "северо-запад", "пн-зх", "с-з") -> 315f to "Пн-Зх (315°)"
+            containsAny(lower, "південно-схід", "юго-восток", "пд-сх", "ю-в") -> 135f to "Пд-Сх (135°)"
+            containsAny(lower, "південно-захід", "юго-запад", "пд-зх", "ю-з") -> 225f to "Пд-Зх (225°)"
+            containsAny(lower, "на північ", "на север", "північний курс") -> 0f to "Північ (0°)"
+            containsAny(lower, "на схід", "на восток", "східний курс") -> 90f to "Схід (90°)"
+            containsAny(lower, "на південь", "на юг", "південний курс") -> 180f to "Південь (180°)"
+            containsAny(lower, "на захід", "на запад", "західний курс") -> 270f to "Захід (270°)"
             else -> null to null
         }
     }
@@ -186,40 +225,92 @@ object TargetGeoParser {
     private fun containsAny(text: String, vararg tokens: String): Boolean =
         tokens.any { text.contains(it) }
 
-    /**
-     * Fuses raw parsed Telegram messages from multiple channels into deduplicated,
-     * multi-channel corroborated RadarTargets and computes per-oblast RegionStatus.
-     */
     fun fuseTargets(
         messages: List<ParsedTelegramMessage>,
         channelWeights: Map<String, Float>,
         nowMillis: Long,
-        retentionMinutes: Int
-    ): Pair<List<RadarTarget>, Map<String, RegionStatus>> {
-        val cutoff = nowMillis - retentionMinutes * 60_000L
-        val recent = messages
-            .filter { it.timestampMillis >= cutoff }
+        retentionMinutes: Int,
+        liveAlerts: List<LiveRegionAlert> = emptyList()
+    ): FusionResult {
+        val targetCutoff = nowMillis - retentionMinutes * 60_000L
+        val alertWindowCutoff = nowMillis - maxOf(retentionMinutes, 360) * 60_000L
+
+        val recentForAlerts = messages
+            .filter { it.timestampMillis >= alertWindowCutoff }
             .sortedByDescending { it.timestampMillis }
 
-        // Track newest ALL_CLEAR per oblast so cleared regions drop stale targets
+        val recentTargets = recentForAlerts.filter { it.timestampMillis >= targetCutoff }
+
         val latestClearByOblast = mutableMapOf<String, Long>()
-        for (msg in recent) {
-            if (msg.threatType == ThreatType.ALL_CLEAR && msg.oblastId != null) {
-                val prev = latestClearByOblast[msg.oblastId] ?: 0L
-                if (msg.timestampMillis > prev) {
-                    latestClearByOblast[msg.oblastId] = msg.timestampMillis
+        val latestClearByRaion = mutableMapOf<String, Long>()
+        for (msg in recentForAlerts) {
+            if (msg.threatType == ThreatType.ALL_CLEAR) {
+                if (msg.mentionedRaionIds.isNotEmpty()) {
+                    msg.mentionedRaionIds.forEach { rid ->
+                        val prev = latestClearByRaion[rid] ?: 0L
+                        if (msg.timestampMillis > prev) latestClearByRaion[rid] = msg.timestampMillis
+                    }
+                } else {
+                    msg.mentionedOblastIds.forEach { oid ->
+                        val prev = latestClearByOblast[oid] ?: 0L
+                        if (msg.timestampMillis > prev) latestClearByOblast[oid] = msg.timestampMillis
+                    }
                 }
             }
         }
 
-        val activeDetections = recent.filter { msg ->
-            msg.threatType != ThreatType.INFO &&
-                msg.threatType != ThreatType.ALL_CLEAR &&
-                msg.coordinate != null &&
-                (msg.oblastId == null || (latestClearByOblast[msg.oblastId] ?: 0L) < msg.timestampMillis)
+        // 1. Telegram air-raid alert declarations (for districts/oblasts without specific moving weapon)
+        val telegramActiveAlertRaions = mutableMapOf<String, Pair<ThreatType, Long>>()
+        for (msg in recentForAlerts) {
+            if (msg.threatType != ThreatType.AIR_ALERT) continue
+            val affectedRaions = if (msg.mentionedRaionIds.isNotEmpty()) {
+                msg.mentionedRaionIds
+            } else {
+                msg.mentionedOblastIds.flatMap { oid ->
+                    RaionBoundariesData.raions.filter { it.oblastId == oid }.map { it.id }
+                }
+            }
+            for (rid in affectedRaions) {
+                val raion = RaionBoundariesData.findRaionById(rid) ?: continue
+                val newestClear = maxOf(
+                    latestClearByRaion[rid] ?: 0L,
+                    latestClearByOblast[raion.oblastId] ?: 0L
+                )
+                if (newestClear < msg.timestampMillis) {
+                    val prev = telegramActiveAlertRaions[rid]
+                    if (prev == null || msg.timestampMillis > prev.second) {
+                        telegramActiveAlertRaions[rid] = ThreatType.AIR_ALERT to msg.timestampMillis
+                    }
+                }
+            }
         }
 
-        // Spatial-temporal clustering within 38 km & same threat family
+        // 2. Official real-time LiveAlertsFetcher alerts (pinpoint District alerts + Oblast fallback)
+        val liveDistrictAlertRaions = mutableMapOf<String, LiveRegionAlert>()
+        val oblastsWithLiveDistricts = liveAlerts.mapNotNull { if (it.raionId != null) it.oblastId else null }.toSet()
+        for (alert in liveAlerts) {
+            if (alert.raionId != null) {
+                liveDistrictAlertRaions[alert.raionId] = alert
+            } else if (alert.oblastId != null && alert.oblastId !in oblastsWithLiveDistricts) {
+                // Oblast-wide alert when district-level breakdown wasn't reported separately
+                RaionBoundariesData.raions.filter { it.oblastId == alert.oblastId }.forEach { r ->
+                    liveDistrictAlertRaions.putIfAbsent(r.id, alert)
+                }
+            }
+        }
+
+        // 3. Moving / discrete airborne target clustering
+        val activeDetections = recentTargets.filter { msg ->
+            val oblastClear = msg.oblastId?.let { latestClearByOblast[it] } ?: 0L
+            val raionClear = msg.raionId?.let { latestClearByRaion[it] } ?: 0L
+            val newestClear = maxOf(oblastClear, raionClear)
+            msg.threatType != ThreatType.INFO &&
+                msg.threatType != ThreatType.ALL_CLEAR &&
+                msg.threatType != ThreatType.AIR_ALERT &&
+                msg.coordinate != null &&
+                newestClear < msg.timestampMillis
+        }
+
         val clusters = mutableListOf<MutableList<ParsedTelegramMessage>>()
         for (msg in activeDetections) {
             val coord = msg.coordinate ?: continue
@@ -237,7 +328,7 @@ object TargetGeoParser {
             }
         }
 
-        val targets = clusters.mapIndexed { index, cluster ->
+        val rawTargets = clusters.mapIndexed { index, cluster ->
             val newest = cluster.maxBy { it.timestampMillis }
             val channels = cluster.map { it.channelUsername }.distinct()
             val totalWeight = channels.sumOf { (channelWeights[it] ?: 1.0f).toDouble() }.toFloat()
@@ -247,9 +338,11 @@ object TargetGeoParser {
                 .coerceIn(0.40f, 0.99f)
 
             val bestCity = cluster.firstNotNullOfOrNull { it.cityNameRu }
+            val bestRaion = cluster.firstNotNullOfOrNull { it.raionId }
+                ?.let { RaionBoundariesData.findRaionById(it)?.nameUk }
             val bestOblast = cluster.firstNotNullOfOrNull { it.oblastId }
-                ?.let { OblastPolygonsData.findOblastById(it)?.nameRu }
-            val locationLabel = bestCity ?: bestOblast ?: "Сектор наблюдения"
+                ?.let { OblastPolygonsData.findOblastById(it)?.nameUk }
+            val locationLabel = bestCity ?: bestRaion ?: bestOblast ?: "Сектор спостереження"
 
             val destLabel = cluster.firstNotNullOfOrNull { it.targetCityNameRu }
             val headingDeg = cluster.firstNotNullOfOrNull { it.headingDegrees }
@@ -257,11 +350,12 @@ object TargetGeoParser {
             val maxQty = cluster.maxOf { it.quantity }
 
             RadarTarget(
-                id = "tgt_${newest.threatType.name}_${newest.cityId ?: newest.oblastId ?: index}_${newest.timestampMillis}",
+                id = "tgt_${newest.threatType.name}_${newest.cityId ?: newest.raionId ?: newest.oblastId ?: index}_${newest.timestampMillis}",
                 threatType = newest.threatType,
                 quantity = maxQty,
                 coordinate = newest.coordinate!!,
                 oblastId = newest.oblastId,
+                raionId = newest.raionId,
                 cityId = newest.cityId,
                 locationLabel = locationLabel,
                 destinationLabel = destLabel,
@@ -273,57 +367,302 @@ object TargetGeoParser {
                 latestSummary = newest.rawText.take(180),
                 isSimulated = cluster.any { it.isSimulated }
             )
-        }.sortedWith(compareByDescending<RadarTarget> { it.threatType.priority }.thenByDescending { it.lastSeenMillis })
+        }
 
-        // Compute per-oblast status
-        val regionMap = OblastPolygonsData.oblasts.associate { oblast ->
-            val oblastTargets = targets.filter { it.oblastId == oblast.id }
-            val highest = oblastTargets.maxByOrNull { it.threatType.priority }?.threatType
-            val alertState = when {
-                highest == ThreatType.BALLISTIC || highest == ThreatType.CRUISE_MISSILE -> RegionAlertState.CRITICAL
-                highest == ThreatType.UAV || highest == ThreatType.CAB_GLIDE_BOMB || highest == ThreatType.AVIATION -> RegionAlertState.WARNING
-                highest == ThreatType.RECON_DRONE -> RegionAlertState.WATCH
-                else -> RegionAlertState.CLEAR
+        // 4. Per-raion status combining: discrete targets + Live API raion alerts + Telegram raion alerts + ETA prediction
+        val raionStatuses = RaionBoundariesData.raions.associate { raion ->
+            val directTargets = rawTargets.filter { it.raionId == raion.id }
+            val liveAlert = liveDistrictAlertRaions[raion.id]
+            val tgAlert = telegramActiveAlertRaions[raion.id]
+
+            val highestDiscrete = directTargets.maxByOrNull { it.threatType.priority }?.threatType
+            val highest = listOfNotNull(highestDiscrete, liveAlert?.threatType, tgAlert?.first)
+                .maxByOrNull { it.priority }
+
+            val directAlertState = threatToAlertState(highest)
+
+            val imminent = if (directAlertState == RegionAlertState.CLEAR) {
+                rawTargets
+                    .filter { it.headingDegrees != null && it.threatType.estimatedSpeedKmh > 0 && it.raionId != raion.id }
+                    .mapNotNull { target ->
+                        val distKm = GeoMath.distanceKm(target.coordinate, raion.center)
+                        val maxRangeKm = if (target.threatType.estimatedSpeedKmh >= 700) 360.0 else 190.0
+                        if (distKm !in 12.0..maxRangeKm) return@mapNotNull null
+                        val bearingToRaion = GeoMath.bearingDegrees(target.coordinate, raion.center)
+                        val deltaAngle = GeoMath.angularDifferenceDegrees(target.headingDegrees!!, bearingToRaion)
+                        if (deltaAngle > 26f) return@mapNotNull null
+                        val etaMin = ((distKm / target.threatType.estimatedSpeedKmh) * 60.0).roundToInt().coerceAtLeast(1)
+                        Triple(etaMin, target.threatType, target.locationLabel)
+                    }
+                    .minByOrNull { it.first }
+            } else null
+
+            val finalState = if (directAlertState != RegionAlertState.CLEAR) {
+                directAlertState
+            } else if (imminent != null) {
+                RegionAlertState.WATCH
+            } else {
+                RegionAlertState.CLEAR
             }
-            val lastUpd = oblastTargets.maxOfOrNull { it.lastSeenMillis }
-                ?: latestClearByOblast[oblast.id]
-                ?: 0L
-            oblast.id to RegionStatus(
-                oblastId = oblast.id,
-                alertState = alertState,
-                activeTargetsCount = oblastTargets.sumOf { it.quantity },
+
+            val lastUpd = maxOf(
+                directTargets.maxOfOrNull { it.lastSeenMillis } ?: 0L,
+                liveAlert?.startedAtMillis ?: 0L,
+                tgAlert?.second ?: 0L,
+                latestClearByRaion[raion.id] ?: 0L,
+                latestClearByOblast[raion.oblastId] ?: 0L
+            )
+
+            raion.id to RaionStatus(
+                raionId = raion.id,
+                oblastId = raion.oblastId,
+                alertState = finalState,
+                activeTargetsCount = directTargets.sumOf { it.quantity },
                 highestThreat = highest,
+                estimatedAlertStartMillis = imminent?.let { nowMillis + it.first * 60_000L },
+                etaMinutes = imminent?.first,
+                approachingThreat = imminent?.second,
+                approachingFromLabel = imminent?.third,
                 lastUpdateMillis = lastUpd
             )
         }
 
-        return targets to regionMap
+        // 5. Annotate each target with next downstream raion ETA
+        val enrichedTargets = rawTargets.map { target ->
+            val heading = target.headingDegrees
+            val speed = target.threatType.estimatedSpeedKmh
+            if (heading != null && speed > 0) {
+                val maxRange = if (speed >= 700) 360.0 else 210.0
+                val nextRaion = RaionBoundariesData.raions
+                    .filter { it.id != target.raionId }
+                    .mapNotNull { raion ->
+                        val dist = GeoMath.distanceKm(target.coordinate, raion.center)
+                        if (dist !in 15.0..maxRange) return@mapNotNull null
+                        val brng = GeoMath.bearingDegrees(target.coordinate, raion.center)
+                        val diff = GeoMath.angularDifferenceDegrees(heading, brng)
+                        if (diff > 24f) return@mapNotNull null
+                        val etaMin = ((dist / speed) * 60.0).roundToInt().coerceAtLeast(1)
+                        Triple(etaMin, raion.nameUk, dist)
+                    }
+                    .minByOrNull { it.third }
+
+                if (nextRaion != null) {
+                    target.copy(
+                        nextApproachingEtaMinutes = nextRaion.first,
+                        nextApproachingTimeMillis = nowMillis + nextRaion.first * 60_000L,
+                        nextApproachingRegionLabel = nextRaion.second
+                    )
+                } else target
+            } else target
+        }.sortedWith(compareByDescending<RadarTarget> { it.threatType.priority }.thenByDescending { it.lastSeenMillis })
+
+        // 6. Per-oblast status aggregating active raion alerts + active targets + earliest ETA
+        val oblastStatuses = OblastPolygonsData.oblasts.associate { oblast ->
+            val oblastTargets = enrichedTargets.filter { it.oblastId == oblast.id }
+            val oblastRaions = raionStatuses.values.filter { it.oblastId == oblast.id }
+
+            val highestTargetThreat = oblastTargets.maxByOrNull { it.threatType.priority }?.threatType
+            val highestRaionThreat = oblastRaions.mapNotNull { it.highestThreat }.maxByOrNull { it.priority }
+            val highest = listOfNotNull(highestTargetThreat, highestRaionThreat).maxByOrNull { it.priority }
+            val directState = threatToAlertState(highest)
+
+            val earliestRaionEta = if (directState == RegionAlertState.CLEAR) {
+                oblastRaions
+                    .filter { it.etaMinutes != null }
+                    .minByOrNull { it.etaMinutes!! }
+            } else null
+
+            val finalState = if (directState != RegionAlertState.CLEAR) {
+                directState
+            } else if (earliestRaionEta != null) {
+                RegionAlertState.WATCH
+            } else {
+                RegionAlertState.CLEAR
+            }
+
+            val lastUpd = maxOf(
+                oblastTargets.maxOfOrNull { it.lastSeenMillis } ?: 0L,
+                oblastRaions.maxOfOrNull { it.lastUpdateMillis } ?: 0L,
+                latestClearByOblast[oblast.id] ?: 0L
+            )
+
+            oblast.id to RegionStatus(
+                oblastId = oblast.id,
+                alertState = finalState,
+                activeTargetsCount = oblastTargets.sumOf { it.quantity },
+                highestThreat = highest,
+                estimatedAlertStartMillis = earliestRaionEta?.estimatedAlertStartMillis,
+                etaMinutes = earliestRaionEta?.etaMinutes,
+                approachingThreat = earliestRaionEta?.approachingThreat,
+                lastUpdateMillis = lastUpd
+            )
+        }
+
+        return FusionResult(
+            targets = enrichedTargets,
+            oblastStatuses = oblastStatuses,
+            raionStatuses = raionStatuses
+        )
     }
 
-    /**
-     * Generates realistic multi-channel demo telemetry ONLY when the user explicitly activates
-     * Showcase/Demo Mode (clearly badged as simulation in the UI).
-     */
+    private fun threatToAlertState(threat: ThreatType?): RegionAlertState = when (threat) {
+        ThreatType.BALLISTIC, ThreatType.CRUISE_MISSILE, ThreatType.AIR_ALERT -> RegionAlertState.CRITICAL
+        ThreatType.UAV, ThreatType.CAB_GLIDE_BOMB, ThreatType.AVIATION -> RegionAlertState.WARNING
+        ThreatType.RECON_DRONE -> RegionAlertState.WATCH
+        else -> RegionAlertState.CLEAR
+    }
+
+    fun resolveHomeCoordinate(home: com.example.data.model.HomeLocation): com.example.data.geo.LatLon? {
+        if (!home.isConfigured) return null
+        return home.cityId?.let { CityGazetteerData.findCityById(it)?.center }
+            ?: home.raionId?.let { RaionBoundariesData.findRaionById(it)?.center }
+            ?: home.oblastId?.let { OblastPolygonsData.findOblastById(it)?.center }
+    }
+
+    fun evaluateHomeRelevance(
+        target: RadarTarget,
+        home: com.example.data.model.HomeLocation
+    ): com.example.data.model.HomeRelevance {
+        if (!home.isConfigured) {
+            return com.example.data.model.HomeRelevance(isRelevant = true, isDirectHit = false)
+        }
+        val homeCity = home.cityId?.let { CityGazetteerData.findCityById(it) }
+        val homeRaion = home.raionId?.let { RaionBoundariesData.findRaionById(it) }
+        val homeCoord = resolveHomeCoordinate(home)
+
+        val matchesCity = home.cityId != null && target.cityId == home.cityId
+        val matchesRaion = home.raionId != null && target.raionId == home.raionId
+        val matchesOblastDirect = home.raionId == null && home.cityId == null &&
+            home.oblastId != null && target.oblastId == home.oblastId
+        val ballisticSameOblast = target.threatType == ThreatType.BALLISTIC &&
+            home.oblastId != null && target.oblastId == home.oblastId
+
+        if (matchesCity || matchesRaion || matchesOblastDirect || ballisticSameOblast) {
+            return com.example.data.model.HomeRelevance(
+                isRelevant = true,
+                isDirectHit = true,
+                etaMinutes = 0,
+                reasonRu = "У вашому секторі"
+            )
+        }
+
+        val matchesDestCity = target.destinationLabel != null && homeCity != null &&
+            (target.destinationLabel.equals(homeCity.nameUk, ignoreCase = true) ||
+                target.destinationLabel.equals(homeCity.nameRu, ignoreCase = true))
+        val matchesDestRaion = target.destinationLabel != null && homeRaion != null &&
+            (homeRaion.nameUk.contains(target.destinationLabel, ignoreCase = true) ||
+                homeRaion.nameRu.contains(target.destinationLabel, ignoreCase = true))
+
+        if (matchesDestCity || matchesDestRaion) {
+            val distKm = homeCoord?.let { GeoMath.distanceKm(target.coordinate, it) } ?: 50.0
+            val speed = target.threatType.estimatedSpeedKmh.coerceAtLeast(150)
+            val eta = ((distKm / speed) * 60.0).roundToInt().coerceAtLeast(1)
+            return com.example.data.model.HomeRelevance(
+                isRelevant = true,
+                isDirectHit = false,
+                etaMinutes = eta,
+                reasonRu = "Курс на вас (~$eta хв)"
+            )
+        }
+
+        val heading = target.headingDegrees
+        val speed = target.threatType.estimatedSpeedKmh
+        if (homeCoord != null && heading != null && speed > 0) {
+            val distKm = GeoMath.distanceKm(target.coordinate, homeCoord)
+            val maxRangeKm = if (speed >= 700) 420.0 else 210.0
+            if (distKm <= maxRangeKm) {
+                val bearing = GeoMath.bearingDegrees(target.coordinate, homeCoord)
+                val diff = GeoMath.angularDifferenceDegrees(heading, bearing)
+                if (diff <= 28f) {
+                    val eta = ((distKm / speed) * 60.0).roundToInt().coerceAtLeast(1)
+                    return com.example.data.model.HomeRelevance(
+                        isRelevant = true,
+                        isDirectHit = false,
+                        etaMinutes = eta,
+                        reasonRu = "Вектор на ваш сектор (~$eta хв)"
+                    )
+                }
+            }
+        }
+
+        // Nearby extreme threat within 35 km radius even without known heading
+        if (homeCoord != null && GeoMath.distanceKm(target.coordinate, homeCoord) <= 35.0) {
+            val speed = target.threatType.estimatedSpeedKmh.coerceAtLeast(150)
+            val distKm = GeoMath.distanceKm(target.coordinate, homeCoord)
+            val eta = ((distKm / speed) * 60.0).roundToInt().coerceAtLeast(1)
+            return com.example.data.model.HomeRelevance(
+                isRelevant = true,
+                isDirectHit = false,
+                etaMinutes = eta,
+                reasonRu = "Поруч із вами (${distKm.roundToInt()} км)"
+            )
+        }
+
+        return com.example.data.model.HomeRelevance(
+            isRelevant = false,
+            isDirectHit = false,
+            etaMinutes = null,
+            reasonRu = "Поза вашим сектором"
+        )
+    }
+
+    fun isMessageRelevantToHome(
+        msg: ParsedTelegramMessage,
+        home: com.example.data.model.HomeLocation
+    ): Boolean {
+        if (!home.isConfigured) return true
+        if (home.cityId != null && (msg.cityId == home.cityId || msg.targetCityId == home.cityId)) return true
+        if (home.raionId != null && (msg.raionId == home.raionId || home.raionId in msg.mentionedRaionIds)) return true
+
+        val onlyOblastConfigured = home.cityId == null && home.raionId == null
+        val isWholeOblastMsg = msg.mentionedRaionIds.isEmpty() &&
+            (msg.threatType == ThreatType.AIR_ALERT || msg.threatType == ThreatType.ALL_CLEAR)
+        val isBallisticInOblast = msg.threatType == ThreatType.BALLISTIC &&
+            home.oblastId != null &&
+            (msg.oblastId == home.oblastId || home.oblastId in msg.mentionedOblastIds)
+
+        if ((onlyOblastConfigured || isWholeOblastMsg || isBallisticInOblast) &&
+            home.oblastId != null &&
+            (msg.oblastId == home.oblastId || home.oblastId in msg.mentionedOblastIds)
+        ) {
+            return true
+        }
+
+        val homeCoord = resolveHomeCoordinate(home)
+        val msgCoord = msg.coordinate
+        val heading = msg.headingDegrees
+        val speed = msg.threatType.estimatedSpeedKmh
+        if (homeCoord != null && msgCoord != null) {
+            val distKm = GeoMath.distanceKm(msgCoord, homeCoord)
+            if (distKm <= 35.0 && msg.threatType != ThreatType.INFO) return true
+            if (heading != null && speed > 0) {
+                val maxRangeKm = if (speed >= 700) 420.0 else 210.0
+                if (distKm <= maxRangeKm) {
+                    val bearing = GeoMath.bearingDegrees(msgCoord, homeCoord)
+                    if (GeoMath.angularDifferenceDegrees(heading, bearing) <= 28f) return true
+                }
+            }
+        }
+        return false
+    }
+
     fun generateShowcaseMessages(nowMillis: Long): List<ParsedTelegramMessage> {
         val scenarios = listOf(
-            Triple("kpszsu", "Повітряні Сили ЗСУ", 2) to "3х БпЛА в районе Белая Церковь, курс на Киев. Проходим Васильков.",
-            Triple("vanek_nikolaev", "Николаевский Ванёк", 1) to "Подтверждаю 3х шахеда южнее Киев, вектор на Васильков и Обухов.",
-            Triple("shahed_monitor", "Шахед Монитор", 3) to "2х ударных БпЛА в районе Кременчуг, курс на Черкассы.",
-            Triple("poltava_radar", "Полтава / Кременчуг Монитор", 4) to "Полтавская область: БпЛА севернее Кременчуг, вектор Миргород.",
-            Triple("radar_raketaa", "Радар Ракета", 1) to "Крылатая ракета в районе Кропивницкий, курс на Винница!",
-            Triple("war_monitor", "war_monitor", 1) to "Скоростная ракета через Умань, курс на Староконстантинов.",
-            Triple("kharkiv_life", "Харьков Life", 2) to "Пуски КАБ в направлении Харьков и Чугуев, укрытие!",
-            Triple("odesa_radar_ua", "Одесса Радар", 3) to "4х БпЛА из акватории моря в сторону Одесса и Черноморск.",
-            Triple("dnipro_oblast_radar", "Днепр / Кривой Рог Монитор", 4) to "Развед-БпЛА Орлан в районе Кривой Рог, работает ПВО.",
-            Triple("mig_alert", "МиГ-31К / Авиация", 5) to "Внимание! Зафиксирован взлет МиГ-31К, баллистическая угроза для Житомир и Ровно.",
-            Triple("lviv_radar_ua", "Львов Радар", 8) to "Львов: на данный момент чисто, локационно угроз нет."
+            2 to "3х БпЛА в районі Біла Церква, курс на Київ. Проходять Васильків.",
+            1 to "2х ударних БпЛА в районі Кременчук, курс на Черкаси.",
+            1 to "Крилата ракета в районі Кропивницький, курс на Вінниця!",
+            2 to "Пуски КАБ у напрямку Харків та Чугуїв, в укриття!",
+            3 to "4х БпЛА з акваторії моря у бік Одеса та Затока.",
+            4 to "Розвід-БпЛА Орлан у районі Кривий Ріг.",
+            5 to "Зафіксовано зліт МіГ-31К, балістична загроза для Житомир та Рівне.",
+            6 to "Повітряна тривога в Сумський район, Конотопський район та Шосткинський район!",
+            8 to "Львів: на даний момент чисто, локаційно загроз немає."
         )
-        return scenarios.mapIndexed { idx, (meta, text) ->
-            val (user, title, minsAgo) = meta
+        return scenarios.mapIndexed { idx, (minsAgo, text) ->
             parseMessage(
-                id = "demo_${user}_$idx",
-                channelUsername = user,
-                channelTitle = title,
+                id = "demo_abk_$idx",
+                channelUsername = "abk_monitor",
+                channelTitle = "ABK_MONITOR",
                 regionHint = null,
                 rawText = text,
                 timestampMillis = nowMillis - minsAgo * 60_000L,

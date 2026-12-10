@@ -1,16 +1,16 @@
 <resources>
-    <string name="app_name">SkyRadar</string>
+    <string name="app_name">ABK_MONITOR</string>
     <string name="nav_radar">Радар</string>
-    <string name="nav_feed">Лента</string>
-    <string name="nav_channels">Каналы</string>
-    <string name="nav_regions">Регионы</string>
-    <string name="nav_settings">Настройки</string>
-    <string name="action_refresh">Обновить данные радара</string>
-    <string name="action_center_map">Центрировать карту</string>
-    <string name="action_zoom_in">Приблизить карту</string>
-    <string name="action_zoom_out">Отдалить карту</string>
-    <string name="action_layers">Настройка слоёв карты</string>
-    <string name="action_add_channel">Добавить Telegram канал</string>
-    <string name="action_close">Закрыть</string>
-    <string name="action_locate_on_map">Показать на радаре</string>
+    <string name="nav_feed">Стрічка</string>
+    <string name="nav_channels">Канали</string>
+    <string name="nav_regions">Регіони</string>
+    <string name="nav_settings">Налаштування</string>
+    <string name="action_refresh">Оновити дані радара</string>
+    <string name="action_center_map">Центрувати карту</string>
+    <string name="action_zoom_in">Наблизити карту</string>
+    <string name="action_zoom_out">Віддалити карту</string>
+    <string name="action_layers">Налаштування шарів карти</string>
+    <string name="action_add_channel">Додати Telegram-канал</string>
+    <string name="action_close">Закрити</string>
+    <string name="action_locate_on_map">Показати на радарі</string>
 </resources>

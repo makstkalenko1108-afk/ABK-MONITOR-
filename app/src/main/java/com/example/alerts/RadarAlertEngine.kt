@@ -20,8 +20,11 @@ import com.example.MainActivity
 import com.example.R
 import com.example.data.model.AlertSettings
 import com.example.data.model.AlertSoundProfile
+import com.example.data.model.HomeLocation
 import com.example.data.model.RadarTarget
+import com.example.data.model.RegionAlertState
 import com.example.data.model.ThreatType
+import com.example.data.telegram.TargetGeoParser
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -48,20 +51,20 @@ class RadarAlertEngine(private val context: Context) {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             val emergencyChannel = NotificationChannel(
                 CHANNEL_EMERGENCY,
-                "Экстренные воздушные угрозы",
+                "Екстрені повітряні загрози",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Критические предупреждения о баллистике, ракетах и боевой авиации"
+                description = "Критичні попередження про балістику, ракети, тривоги та курс на ваш сектор"
                 enableVibration(true)
-                setSound(null, null) // Sound handled cleanly by RadarAlertEngine according to user profile & volume
+                setSound(null, null)
             }
 
             val targetChannel = NotificationChannel(
                 CHANNEL_TARGETS,
-                "Воздушные цели и обновления",
+                "Повітряні цілі та оновлення",
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
-                description = "Оповещения о новых БпЛА, КАБ и отбое тревог"
+                description = "Сповіщення про нові БпЛА, КАБ та відбій тривог"
                 setSound(null, null)
             }
 
@@ -83,30 +86,29 @@ class RadarAlertEngine(private val context: Context) {
 
     fun dispatchTargetAlerts(
         newTargets: List<RadarTarget>,
+        activatedHomeAlerts: List<Pair<String, RegionAlertState>>,
         clearedRegions: List<String>,
         settings: AlertSettings,
+        homeLocation: HomeLocation,
         radarTitle: String
     ) {
-        if (newTargets.isEmpty() && clearedRegions.isEmpty()) return
+        if (newTargets.isEmpty() && activatedHomeAlerts.isEmpty() && clearedRegions.isEmpty()) return
 
-        val hasCritical = newTargets.any {
+        val hasCriticalTarget = newTargets.any {
             it.threatType == ThreatType.BALLISTIC ||
                 it.threatType == ThreatType.CRUISE_MISSILE ||
                 it.threatType == ThreatType.AVIATION
         }
+        val hasCriticalRegion = activatedHomeAlerts.any { it.second == RegionAlertState.CRITICAL }
+        val hasCritical = hasCriticalTarget || hasCriticalRegion
 
         // 1. Play audio alert if enabled
         if (settings.soundAlertsEnabled &&
             settings.soundProfile != AlertSoundProfile.SILENT &&
-            newTargets.isNotEmpty()
+            (newTargets.isNotEmpty() || activatedHomeAlerts.isNotEmpty())
         ) {
-            val profileToPlay = if (hasCritical && settings.soundProfile == AlertSoundProfile.TACTICAL_BEEP) {
-                AlertSoundProfile.TACTICAL_BEEP
-            } else {
-                settings.soundProfile
-            }
             playSound(
-                profile = profileToPlay,
+                profile = settings.soundProfile,
                 volumePercent = settings.alertVolumePercent,
                 respectSilentMode = settings.respectSilentMode,
                 urgent = hasCritical
@@ -125,8 +127,11 @@ class RadarAlertEngine(private val context: Context) {
 
         // 2. Post Android system notifications if enabled & permitted
         if (settings.notificationsEnabled && hasNotificationPermission()) {
+            activatedHomeAlerts.forEach { (regionName, state) ->
+                postRegionAlertNotification(regionName, state, radarTitle)
+            }
             newTargets.take(4).forEach { target ->
-                postTargetNotification(target, radarTitle)
+                postTargetNotification(target, homeLocation, radarTitle)
             }
             if (clearedRegions.isNotEmpty()) {
                 postAllClearNotification(clearedRegions, radarTitle)
@@ -134,7 +139,7 @@ class RadarAlertEngine(private val context: Context) {
         }
     }
 
-    fun sendTestNotification(radarTitle: String) {
+    fun sendTestNotification(radarTitle: String, homeLabel: String? = null) {
         if (!hasNotificationPermission()) return
         ensureNotificationChannels()
         val intent = Intent(context, MainActivity::class.java).apply {
@@ -146,10 +151,11 @@ class RadarAlertEngine(private val context: Context) {
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val sectorText = homeLabel?.takeIf { it.isNotBlank() }?.let { " Сектор: $it." }.orEmpty()
         val notification = NotificationCompat.Builder(context, CHANNEL_EMERGENCY)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("$radarTitle: Тест оповещения")
-            .setContentText("Система уведомлений и звуковой сигнализации готова к работе.")
+            .setContentTitle("$radarTitle: Тест сповіщення")
+            .setContentText("Сповіщення та звуковий сигнал готові.$sectorText")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(pi)
@@ -171,24 +177,76 @@ class RadarAlertEngine(private val context: Context) {
         )
     }
 
-    private fun postTargetNotification(target: RadarTarget, radarTitle: String) {
+    private fun postRegionAlertNotification(
+        regionName: String,
+        alertState: RegionAlertState,
+        radarTitle: String
+    ) {
+        val isCritical = alertState == RegionAlertState.CRITICAL
+        val channelId = if (isCritical) CHANNEL_EMERGENCY else CHANNEL_TARGETS
+        val title = if (isCritical) {
+            "ТРИВОГА ($regionName)"
+        } else {
+            "ЗАГРОЗА У СЕКТОРІ ($regionName)"
+        }
+        val body = "${alertState.labelRu} • Пройдіть в укриття • t.me/ABK_MONITOR"
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val notifId = ("region_alert_$regionName").hashCode()
+        val pi = PendingIntent.getActivity(
+            context,
+            notifId,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(context, channelId)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setPriority(if (isCritical) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
+            .setAutoCancel(true)
+            .setContentIntent(pi)
+            .build()
+
+        runCatching {
+            NotificationManagerCompat.from(context).notify(notifId, notification)
+        }
+    }
+
+    private fun postTargetNotification(
+        target: RadarTarget,
+        homeLocation: HomeLocation,
+        radarTitle: String
+    ) {
+        val relevance = TargetGeoParser.evaluateHomeRelevance(target, homeLocation)
         val isEmergency = target.threatType == ThreatType.BALLISTIC ||
             target.threatType == ThreatType.CRUISE_MISSILE ||
-            target.threatType == ThreatType.AVIATION
+            target.threatType == ThreatType.AVIATION ||
+            relevance.isDirectHit
 
         val channelId = if (isEmergency) CHANNEL_EMERGENCY else CHANNEL_TARGETS
-        val prefix = if (isEmergency) "ЭКСТРЕННО" else "ЦЕЛЬ"
+        val prefix = when {
+            relevance.isDirectHit && homeLocation.isConfigured -> "ДЛЯ ${homeLocation.displayLabel.uppercase()}"
+            relevance.isRelevant && homeLocation.isConfigured && relevance.etaMinutes != null ->
+                "КУРС НА ${homeLocation.displayLabel.uppercase()} (~${relevance.etaMinutes}хв)"
+            isEmergency -> "ЕКСТРЕНО"
+            else -> "ЦІЛЬ"
+        }
         val qtyStr = if (target.quantity > 1) " ×${target.quantity}" else ""
         val courseStr = target.headingLabel?.let { " • Курс: $it" }.orEmpty()
+        val etaStr = when {
+            homeLocation.isConfigured && relevance.reasonRu != null -> " • ${relevance.reasonRu}"
+            target.nextApproachingEtaMinutes != null -> {
+                val lbl = target.nextApproachingRegionLabel ?: "наступний район"
+                " • Тривога ($lbl) ~через ${target.nextApproachingEtaMinutes} хв"
+            }
+            else -> ""
+        }
         val demoTag = if (target.isSimulated) " [ДЕМО]" else ""
 
         val title = "$prefix$demoTag: ${target.threatType.labelRu}$qtyStr — ${target.locationLabel}"
-        val body = buildString {
-            append("$radarTitle$courseStr")
-            if (target.corroboratingChannels.isNotEmpty()) {
-                append(" • Источники: ${target.corroboratingChannels.take(2).joinToString(", ") { "@$it" }}")
-            }
-        }
+        val body = "$radarTitle$courseStr$etaStr • t.me/ABK_MONITOR"
 
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -229,8 +287,8 @@ class RadarAlertEngine(private val context: Context) {
         val joined = regions.take(3).joinToString(", ")
         val notification = NotificationCompat.Builder(context, CHANNEL_TARGETS)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("$radarTitle: Отбой угрозы")
-            .setContentText("Локационно чисто: $joined")
+            .setContentTitle("$radarTitle: Відбій тривоги")
+            .setContentText("Локаційно чисто: $joined")
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setAutoCancel(true)
             .setContentIntent(pi)
@@ -303,7 +361,7 @@ class RadarAlertEngine(private val context: Context) {
                     t < 0.36 -> (t - 0.21) / 0.15
                     else -> (t - 0.43) / 0.15
                 }.coerceIn(0.0, 1.0)
-                sin(PI * localPos) // Smooth click-free bell envelope
+                sin(PI * localPos)
             } else 0.0
 
             val sample = (sin(2.0 * PI * freq * t) * env * gain * Short.MAX_VALUE * 0.65).toInt()
@@ -322,7 +380,6 @@ class RadarAlertEngine(private val context: Context) {
         for (i in 0 until totalSamples) {
             val t = i.toDouble() / sampleRate
             val progress = t / (durationMs / 1000.0)
-            // Dual-cycle FM siren sweep 460 Hz -> 860 Hz -> 460 Hz
             val sweep = 0.5 - 0.5 * kotlin.math.cos(2.0 * PI * 1.6 * progress)
             val freq = 460.0 + 400.0 * sweep
             phase += 2.0 * PI * freq / sampleRate

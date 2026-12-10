@@ -14,12 +14,17 @@ import com.example.data.geo.CityGazetteerData
 import com.example.data.geo.LatLon
 import com.example.data.geo.OblastBoundary
 import com.example.data.geo.OblastPolygonsData
+import com.example.data.geo.RaionBoundariesData
+import com.example.data.geo.RaionBoundary
 import com.example.data.local.WatchlistEntity
+import com.example.data.model.AlertScopeMode
 import com.example.data.model.AlertSettings
+import com.example.data.model.HomeLocation
 import com.example.data.model.MapLayersConfig
 import com.example.data.model.ParsedTelegramMessage
 import com.example.data.model.RadarSettings
 import com.example.data.model.RadarTarget
+import com.example.data.model.RaionStatus
 import com.example.data.model.RegionAlertState
 import com.example.data.model.RegionStatus
 import com.example.data.model.TelegramChannelInfo
@@ -54,9 +59,11 @@ data class RadarUiState(
     val allTargets: List<RadarTarget> = emptyList(),
     val filteredTargets: List<RadarTarget> = emptyList(),
     val regionStatuses: Map<String, RegionStatus> = emptyMap(),
+    val raionStatuses: Map<String, RaionStatus> = emptyMap(),
     val activeThreatFilter: ThreatType? = null,
     val selectedTarget: RadarTarget? = null,
     val selectedCity: CityBoundary? = null,
+    val selectedRaion: RaionBoundary? = null,
     val selectedOblast: OblastBoundary? = null,
     val focusRequest: MapFocusRequest? = null,
     val statusBanner: String? = null
@@ -64,11 +71,66 @@ data class RadarUiState(
     val activeAlertRegionsCount: Int
         get() = regionStatuses.values.count { it.alertState != RegionAlertState.CLEAR }
 
+    val activeAlertRaionsCount: Int
+        get() = raionStatuses.values.count {
+            it.alertState == RegionAlertState.CRITICAL || it.alertState == RegionAlertState.WARNING
+        }
+
     val totalTargetUnits: Int
         get() = allTargets.sumOf { it.quantity }
 
     val watchlistKeys: Set<String>
         get() = watchlist.map { it.key }.toSet()
+
+    val homeLocation: HomeLocation
+        get() = settings.homeLocation
+
+    val homeRaionStatus: RaionStatus?
+        get() = settings.homeLocation.raionId?.let { raionStatuses[it] }
+
+    val homeOblastStatus: RegionStatus?
+        get() = settings.homeLocation.oblastId?.let { regionStatuses[it] }
+
+    val homeRelevantTargets: List<RadarTarget>
+        get() = if (!settings.homeLocation.isConfigured) {
+            allTargets
+        } else {
+            allTargets.filter { TargetGeoParser.evaluateHomeRelevance(it, settings.homeLocation).isRelevant }
+        }
+
+    val homeSectorAlertState: RegionAlertState
+        get() {
+            if (!settings.homeLocation.isConfigured) return RegionAlertState.CLEAR
+            val raionState = homeRaionStatus?.alertState
+            val oblastState = homeOblastStatus?.alertState
+            val targetMaxState = homeRelevantTargets.maxByOrNull { it.threatType.priority }?.let { t ->
+                when (t.threatType) {
+                    ThreatType.BALLISTIC, ThreatType.CRUISE_MISSILE, ThreatType.AIR_ALERT -> RegionAlertState.CRITICAL
+                    ThreatType.UAV, ThreatType.CAB_GLIDE_BOMB, ThreatType.AVIATION -> RegionAlertState.WARNING
+                    else -> RegionAlertState.WATCH
+                }
+            }
+            val directState = when {
+                settings.homeLocation.raionId != null && raionState != null -> raionState
+                oblastState != null -> oblastState
+                else -> RegionAlertState.CLEAR
+            }
+            return if (targetMaxState != null && targetMaxState.ordinal > directState.ordinal) {
+                targetMaxState
+            } else {
+                directState
+            }
+        }
+
+    val nextThreatToHomeEtaMinutes: Int?
+        get() {
+            if (!settings.homeLocation.isConfigured) return null
+            val targetEta = allTargets
+                .mapNotNull { TargetGeoParser.evaluateHomeRelevance(it, settings.homeLocation).etaMinutes }
+                .minOrNull()
+            val raionEta = homeRaionStatus?.etaMinutes
+            return listOfNotNull(targetEta, raionEta).minOrNull()
+        }
 }
 
 class RadarViewModel(application: Application) : AndroidViewModel(application) {
@@ -86,6 +148,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     private var lastAlertedTargetIds = emptySet<String>()
     private var previousTargetIds = emptySet<String>()
     private var previousRegionStates = emptyMap<String, RegionAlertState>()
+    private var previousRaionStates = emptyMap<String, RegionAlertState>()
 
     private data class SyncUiMeta(
         val isSyncing: Boolean = false,
@@ -96,6 +159,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     private data class MapSelection(
         val targetId: String? = null,
         val cityId: String? = null,
+        val raionId: String? = null,
         val oblastId: String? = null
     )
 
@@ -105,15 +169,17 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         val watchlist: List<WatchlistEntity>,
         val parsedMessages: List<ParsedTelegramMessage>,
         val targets: List<RadarTarget>,
-        val regionStatuses: Map<String, RegionStatus>
+        val regionStatuses: Map<String, RegionStatus>,
+        val raionStatuses: Map<String, RaionStatus>
     )
 
     private val coreSnapshotFlow = combine(
         repository.settingsFlow,
         repository.channelsFlow,
         repository.watchlistFlow,
-        repository.cachedPostsFlow
-    ) { settings, channels, watchlist, cachedPosts ->
+        repository.cachedPostsFlow,
+        repository.liveAlertsFlow
+    ) { settings, channels, watchlist, cachedPosts, liveAlerts ->
         val now = System.currentTimeMillis()
         val liveMessages = repository.parseCachedPosts(cachedPosts, channels)
         val combinedMessages = if (settings.isDemoMode) {
@@ -123,19 +189,21 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             liveMessages
         }
         val weights = channels.associate { it.username to it.reliabilityWeight }
-        val (targets, regionStatuses) = TargetGeoParser.fuseTargets(
+        val fusion = TargetGeoParser.fuseTargets(
             messages = combinedMessages,
             channelWeights = weights,
             nowMillis = now,
-            retentionMinutes = settings.targetRetentionMinutes
+            retentionMinutes = settings.targetRetentionMinutes,
+            liveAlerts = liveAlerts
         )
         CoreSnapshot(
             settings = settings,
             channels = channels,
             watchlist = watchlist,
             parsedMessages = combinedMessages,
-            targets = targets,
-            regionStatuses = regionStatuses
+            targets = fusion.targets,
+            regionStatuses = fusion.oblastStatuses,
+            raionStatuses = fusion.raionStatuses
         )
     }
 
@@ -168,6 +236,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             core.targets.find { it.id == id }
         }
         val resolvedCity = extras.selection.cityId?.let { CityGazetteerData.findCityById(it) }
+        val resolvedRaion = extras.selection.raionId?.let { RaionBoundariesData.findRaionById(it) }
         val resolvedOblast = extras.selection.oblastId?.let { OblastPolygonsData.findOblastById(it) }
 
         checkWatchlistVibration(core)
@@ -184,9 +253,11 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             allTargets = core.targets,
             filteredTargets = filtered,
             regionStatuses = core.regionStatuses,
+            raionStatuses = core.raionStatuses,
             activeThreatFilter = extras.filter,
             selectedTarget = resolvedTarget,
             selectedCity = resolvedCity,
+            selectedRaion = resolvedRaion,
             selectedOblast = resolvedOblast,
             focusRequest = extras.focus,
             statusBanner = extras.banner
@@ -202,7 +273,6 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             repository.ensureInitialized()
             refreshNow()
         }
-        // Auto-refresh scheduler honoring user interval
         viewModelScope.launch {
             while (isActive) {
                 val intervalSec = uiState.value.settings.refreshIntervalSeconds
@@ -231,10 +301,10 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             if (!silent) {
-                val msg = if (summary.onlineChannels > 0) {
-                    "Опрошено каналов: ${summary.onlineChannels}/${summary.totalChannels}, сообщений: ${summary.fetchedPosts}"
+                val msg = if (summary.onlineChannels > 0 || summary.liveAlertsCount > 0) {
+                    "ABK_MONITOR: оновлено (тривог: ${summary.liveAlertsCount}, подій: ${summary.fetchedPosts})"
                 } else {
-                    "Нет связи с Telegram (проверьте интернет или включите Демо-режим)"
+                    "Немає зв'язку з сервером (перевірте інтернет або увімкніть Демо-режим)"
                 }
                 showBanner(msg)
             }
@@ -253,6 +323,10 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         selectionState.value = MapSelection(cityId = city?.id)
     }
 
+    fun selectRaion(raion: RaionBoundary?) {
+        selectionState.value = MapSelection(raionId = raion?.id)
+    }
+
     fun selectOblast(oblast: OblastBoundary?) {
         selectionState.value = MapSelection(oblastId = oblast?.id)
     }
@@ -269,6 +343,76 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         focusState.value = MapFocusRequest(coordinate = LatLon(48.65, 31.2), zoom = 1.0f)
     }
 
+    fun focusOnHomeLocation() {
+        val coord = TargetGeoParser.resolveHomeCoordinate(uiState.value.settings.homeLocation)
+        if (coord != null) {
+            val z = if (uiState.value.settings.homeLocation.cityId != null) 2.8f else 2.2f
+            focusOnCoordinate(coord, z)
+        } else {
+            resetMapFocus()
+        }
+    }
+
+    fun setHomeCity(city: CityBoundary) {
+        viewModelScope.launch {
+            val home = HomeLocation(
+                cityId = city.id,
+                raionId = city.raionId,
+                oblastId = city.oblastId,
+                displayLabel = city.nameUk
+            )
+            repository.updateHomeLocation(home, autoScope = true)
+            focusOnCoordinate(city.center, 2.7f)
+            showBanner("Моє місто: ${city.nameUk}. Сповіщення налаштовано під ваш сектор")
+        }
+    }
+
+    fun setHomeRaion(raion: RaionBoundary) {
+        viewModelScope.launch {
+            val home = HomeLocation(
+                cityId = null,
+                raionId = raion.id,
+                oblastId = raion.oblastId,
+                displayLabel = raion.nameUk
+            )
+            repository.updateHomeLocation(home, autoScope = true)
+            focusOnCoordinate(raion.center, 2.4f)
+            showBanner("Мій район: ${raion.nameUk}. Сповіщення налаштовано під ваш сектор")
+        }
+    }
+
+    fun setHomeOblast(oblast: OblastBoundary) {
+        viewModelScope.launch {
+            val home = HomeLocation(
+                cityId = null,
+                raionId = null,
+                oblastId = oblast.id,
+                displayLabel = oblast.nameUk
+            )
+            repository.updateHomeLocation(home, autoScope = true)
+            focusOnCoordinate(oblast.center, 1.9f)
+            showBanner("Мій регіон: ${oblast.nameUk}. Сповіщення налаштовано під ваш сектор")
+        }
+    }
+
+    fun clearHomeLocation() {
+        viewModelScope.launch {
+            repository.updateHomeLocation(HomeLocation(), autoScope = true)
+            showBanner("Прив'язку до міста знято — показано всю Україну")
+        }
+    }
+
+    fun setAlertScopeMode(mode: AlertScopeMode) {
+        viewModelScope.launch {
+            repository.updateAlertSettings {
+                it.copy(
+                    scopeMode = mode,
+                    notifyScopeWatchlistOnly = mode == AlertScopeMode.WATCHLIST_ONLY
+                )
+            }
+        }
+    }
+
     fun toggleChannel(username: String, enabled: Boolean) {
         viewModelScope.launch {
             repository.toggleChannel(username, enabled)
@@ -279,9 +423,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val res = repository.addCustomChannel(input, title)
             res.onSuccess { ch ->
-                showBanner("Канал @${ch.username} добавлен (${ch.syncStatus.labelRu})")
+                showBanner("Канал @${ch.username} додано (${ch.syncStatus.labelRu})")
             }.onFailure { err ->
-                showBanner(err.message ?: "Ошибка добавления канала")
+                showBanner(err.message ?: "Помилка додавання каналу")
             }
         }
     }
@@ -289,7 +433,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     fun removeCustomChannel(username: String) {
         viewModelScope.launch {
             repository.removeCustomChannel(username)
-            showBanner("Канал @$username удалён")
+            showBanner("Канал @$username видалено")
         }
     }
 
@@ -298,7 +442,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             val key = "$kind:$refId"
             val exists = uiState.value.watchlistKeys.contains(key)
             repository.toggleWatchlist(kind, refId, displayName, exists)
-            showBanner(if (exists) "$displayName убран из наблюдения" else "$displayName добавлен в наблюдение")
+            showBanner(if (exists) "$displayName видалено зі спостереження" else "$displayName додано до спостереження")
         }
     }
 
@@ -322,8 +466,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.updateDemoMode(enabled)
             showBanner(
-                if (enabled) "Включён демо-режим симуляции целей"
-                else "Демо-режим выключен, показаны только реальные данные"
+                if (enabled) "Увімкнено демо-режим симуляції цілей"
+                else "Демо-режим вимкнено, показано лише реальні дані"
             )
         }
     }
@@ -339,16 +483,19 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     fun testAudioAlert() {
         val alerts = uiState.value.settings.alerts
         alertEngine.playPreview(alerts.soundProfile, alerts.alertVolumePercent)
-        showBanner("Тест звука: ${alerts.soundProfile.labelRu} (${alerts.alertVolumePercent}%)")
+        showBanner("Тест звуку: ${alerts.soundProfile.labelRu} (${alerts.alertVolumePercent}%)")
     }
 
     fun testNotification() {
         if (!alertEngine.hasNotificationPermission()) {
-            showBanner("Разрешите уведомления в системном запросе Android")
+            showBanner("Дозвольте сповіщення у системному запиті Android")
             return
         }
-        alertEngine.sendTestNotification(uiState.value.settings.radarTitle)
-        showBanner("Тестовое уведомление отправлено")
+        alertEngine.sendTestNotification(
+            radarTitle = uiState.value.settings.radarTitle,
+            homeLabel = uiState.value.settings.homeLocation.displayLabel
+        )
+        showBanner("Тестове сповіщення надіслано")
     }
 
     fun hasNotificationPermission(): Boolean = alertEngine.hasNotificationPermission()
@@ -359,10 +506,10 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val res = repository.importChannelsJson(raw)
             res.onSuccess { count ->
-                showBanner("Импортировано каналов: $count")
+                showBanner("Імпортовано каналів: $count")
                 refreshNow(silent = true)
             }.onFailure {
-                showBanner("Ошибка формата JSON списка каналов")
+                showBanner("Помилка формату JSON списку каналів")
             }
         }
     }
@@ -376,13 +523,19 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun checkWatchlistVibration(core: CoreSnapshot) {
-        if (!core.settings.vibrateOnWatchlistThreat || core.watchlist.isEmpty()) return
+        if (!core.settings.vibrateOnWatchlistThreat) return
+        val home = core.settings.homeLocation
         val watchOblasts = core.watchlist.filter { it.kind == "oblast" }.map { it.refId }.toSet()
+        val watchRaions = core.watchlist.filter { it.kind == "raion" }.map { it.refId }.toSet()
         val watchCities = core.watchlist.filter { it.kind == "city" }.map { it.refId }.toSet()
+
+        if (!home.isConfigured && core.watchlist.isEmpty()) return
 
         val matchingNew = core.targets.filter { t ->
             t.id !in lastAlertedTargetIds && (
-                (t.oblastId != null && t.oblastId in watchOblasts) ||
+                (home.isConfigured && TargetGeoParser.evaluateHomeRelevance(t, home).isRelevant) ||
+                    (t.oblastId != null && t.oblastId in watchOblasts) ||
+                    (t.raionId != null && t.raionId in watchRaions) ||
                     (t.cityId != null && t.cityId in watchCities)
                 )
         }
@@ -397,16 +550,28 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     private fun evaluateAudioAndNotificationTriggers(core: CoreSnapshot) {
         val currentIds = core.targets.map { it.id }.toSet()
         val currentRegions = core.regionStatuses.mapValues { it.value.alertState }
+        val currentRaions = core.raionStatuses.mapValues { it.value.alertState }
 
         if (!hasBaselineSnapshot) {
             hasBaselineSnapshot = true
             previousTargetIds = currentIds
             previousRegionStates = currentRegions
+            previousRaionStates = currentRaions
             return
         }
 
         val alertCfg = core.settings.alerts
+        val home = core.settings.homeLocation
+        val effectiveScope = when {
+            alertCfg.scopeMode == AlertScopeMode.MY_LOCATION_AND_CORRIDOR && home.isConfigured ->
+                AlertScopeMode.MY_LOCATION_AND_CORRIDOR
+            alertCfg.scopeMode == AlertScopeMode.WATCHLIST_ONLY || alertCfg.notifyScopeWatchlistOnly ->
+                AlertScopeMode.WATCHLIST_ONLY
+            else -> AlertScopeMode.ALL_UKRAINE
+        }
+
         val watchOblasts = core.watchlist.filter { it.kind == "oblast" }.map { it.refId }.toSet()
+        val watchRaions = core.watchlist.filter { it.kind == "raion" }.map { it.refId }.toSet()
         val watchCities = core.watchlist.filter { it.kind == "city" }.map { it.refId }.toSet()
 
         val newTargets = core.targets.filter { target ->
@@ -420,23 +585,78 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (!typeAllowed) return@filter false
 
-            if (alertCfg.notifyScopeWatchlistOnly) {
-                (target.oblastId != null && target.oblastId in watchOblasts) ||
-                    (target.cityId != null && target.cityId in watchCities)
-            } else {
-                true
+            when (effectiveScope) {
+                AlertScopeMode.MY_LOCATION_AND_CORRIDOR ->
+                    TargetGeoParser.evaluateHomeRelevance(target, home).isRelevant
+                AlertScopeMode.WATCHLIST_ONLY ->
+                    (target.oblastId != null && target.oblastId in watchOblasts) ||
+                        (target.raionId != null && target.raionId in watchRaions) ||
+                        (target.cityId != null && target.cityId in watchCities)
+                AlertScopeMode.ALL_UKRAINE -> true
+            }
+        }
+
+        // Trigger alert when user's chosen Home Raion or Oblast transitions into active alert
+        val activatedHomeAlerts = mutableListOf<Pair<String, RegionAlertState>>()
+        if (home.isConfigured) {
+            if (home.raionId != null) {
+                val prev = previousRaionStates[home.raionId] ?: RegionAlertState.CLEAR
+                val curr = currentRaions[home.raionId] ?: RegionAlertState.CLEAR
+                val becameAlert = (prev == RegionAlertState.CLEAR || prev == RegionAlertState.WATCH) &&
+                    (curr == RegionAlertState.WARNING || curr == RegionAlertState.CRITICAL)
+                if (becameAlert && newTargets.none { it.raionId == home.raionId }) {
+                    activatedHomeAlerts.add(home.displayLabel to curr)
+                }
+            } else if (home.oblastId != null) {
+                val prev = previousRegionStates[home.oblastId] ?: RegionAlertState.CLEAR
+                val curr = currentRegions[home.oblastId] ?: RegionAlertState.CLEAR
+                val becameAlert = (prev == RegionAlertState.CLEAR || prev == RegionAlertState.WATCH) &&
+                    (curr == RegionAlertState.WARNING || curr == RegionAlertState.CRITICAL)
+                if (becameAlert && newTargets.none { it.oblastId == home.oblastId }) {
+                    activatedHomeAlerts.add(home.displayLabel to curr)
+                }
             }
         }
 
         val clearedRegions = if (alertCfg.notifyOnAllClear) {
-            currentRegions.entries.mapNotNull { (oblastId, state) ->
-                val prev = previousRegionStates[oblastId]
-                val wasActive = prev == RegionAlertState.WARNING || prev == RegionAlertState.CRITICAL
-                val scopeOk = !alertCfg.notifyScopeWatchlistOnly || oblastId in watchOblasts
-                if (wasActive && state == RegionAlertState.CLEAR && scopeOk) {
-                    OblastPolygonsData.findOblastById(oblastId)?.nameRu
-                } else {
-                    null
+            when (effectiveScope) {
+                AlertScopeMode.MY_LOCATION_AND_CORRIDOR -> {
+                    val rid = home.raionId
+                    val oid = home.oblastId
+                    if (rid != null) {
+                        val prev = previousRaionStates[rid]
+                        val curr = currentRaions[rid]
+                        val wasActive = prev == RegionAlertState.WARNING || prev == RegionAlertState.CRITICAL
+                        if (wasActive && curr == RegionAlertState.CLEAR) listOf(home.displayLabel) else emptyList()
+                    } else if (oid != null) {
+                        val prev = previousRegionStates[oid]
+                        val curr = currentRegions[oid]
+                        val wasActive = prev == RegionAlertState.WARNING || prev == RegionAlertState.CRITICAL
+                        if (wasActive && curr == RegionAlertState.CLEAR) listOf(home.displayLabel) else emptyList()
+                    } else emptyList()
+                }
+                else -> {
+                    val clearedRaionNames = currentRaions.entries.mapNotNull { (raionId, state) ->
+                        val prev = previousRaionStates[raionId]
+                        val wasActive = prev == RegionAlertState.WARNING || prev == RegionAlertState.CRITICAL
+                        val raion = RaionBoundariesData.findRaionById(raionId)
+                        val scopeOk = effectiveScope == AlertScopeMode.ALL_UKRAINE ||
+                            raionId in watchRaions ||
+                            (raion != null && raion.oblastId in watchOblasts)
+                        if (wasActive && state == RegionAlertState.CLEAR && scopeOk) raion?.nameUk else null
+                    }
+                    if (clearedRaionNames.isNotEmpty()) {
+                        clearedRaionNames
+                    } else {
+                        currentRegions.entries.mapNotNull { (oblastId, state) ->
+                            val prev = previousRegionStates[oblastId]
+                            val wasActive = prev == RegionAlertState.WARNING || prev == RegionAlertState.CRITICAL
+                            val scopeOk = effectiveScope == AlertScopeMode.ALL_UKRAINE || oblastId in watchOblasts
+                            if (wasActive && state == RegionAlertState.CLEAR && scopeOk) {
+                                OblastPolygonsData.findOblastById(oblastId)?.nameUk
+                            } else null
+                        }
+                    }
                 }
             }
         } else {
@@ -445,12 +665,15 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
 
         previousTargetIds = currentIds
         previousRegionStates = currentRegions
+        previousRaionStates = currentRaions
 
-        if (newTargets.isNotEmpty() || clearedRegions.isNotEmpty()) {
+        if (newTargets.isNotEmpty() || activatedHomeAlerts.isNotEmpty() || clearedRegions.isNotEmpty()) {
             alertEngine.dispatchTargetAlerts(
                 newTargets = newTargets,
+                activatedHomeAlerts = activatedHomeAlerts,
                 clearedRegions = clearedRegions,
                 settings = alertCfg,
+                homeLocation = home,
                 radarTitle = core.settings.radarTitle
             )
         }

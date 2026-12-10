@@ -6,8 +6,13 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.data.geo.CityGazetteerData
+import com.example.data.geo.OblastPolygonsData
+import com.example.data.geo.RaionBoundariesData
+import com.example.data.model.AlertScopeMode
 import com.example.data.model.AlertSettings
 import com.example.data.model.AlertSoundProfile
+import com.example.data.model.HomeLocation
 import com.example.data.model.MapLayersConfig
 import com.example.data.model.RadarSettings
 import kotlinx.coroutines.flow.Flow
@@ -23,11 +28,18 @@ class RadarSettingsStore(private val context: Context) {
         val RETENTION_MINUTES = intPreferencesKey("retention_minutes")
         val VIBRATE_WATCHLIST = booleanPreferencesKey("vibrate_watchlist")
         val DEMO_MODE = booleanPreferencesKey("demo_mode")
+
+        val HOME_CITY_ID = stringPreferencesKey("home_city_id")
+        val HOME_RAION_ID = stringPreferencesKey("home_raion_id")
+        val HOME_OBLAST_ID = stringPreferencesKey("home_oblast_id")
+        val HOME_DISPLAY_LABEL = stringPreferencesKey("home_display_label")
+
+        val LAYER_NATIONAL = booleanPreferencesKey("layer_national_border")
         val LAYER_OBLASTS = booleanPreferencesKey("layer_oblasts")
+        val LAYER_RAIONS = booleanPreferencesKey("layer_raions")
         val LAYER_CITY_BORDERS = booleanPreferencesKey("layer_city_borders")
         val LAYER_CITY_LABELS = booleanPreferencesKey("layer_city_labels")
         val LAYER_RIVERS_GRID = booleanPreferencesKey("layer_rivers_grid")
-        val LAYER_SWEEP = booleanPreferencesKey("layer_sweep")
         val LAYER_VECTORS = booleanPreferencesKey("layer_vectors")
         val LAYER_ALERT_FILLS = booleanPreferencesKey("layer_alert_fills")
 
@@ -35,6 +47,7 @@ class RadarSettingsStore(private val context: Context) {
         val ALERT_SOUND_PROFILE = stringPreferencesKey("alert_sound_profile")
         val ALERT_VOLUME_PCT = intPreferencesKey("alert_volume_pct")
         val ALERT_NOTIF_ENABLED = booleanPreferencesKey("alert_notif_enabled")
+        val ALERT_SCOPE_MODE = stringPreferencesKey("alert_scope_mode")
         val ALERT_WATCHLIST_ONLY = booleanPreferencesKey("alert_watchlist_only")
         val ALERT_BALLISTIC_MISSILE = booleanPreferencesKey("alert_ballistic_missile")
         val ALERT_UAV_CAB = booleanPreferencesKey("alert_uav_cab")
@@ -47,18 +60,46 @@ class RadarSettingsStore(private val context: Context) {
             runCatching { AlertSoundProfile.valueOf(raw) }.getOrNull()
         } ?: AlertSoundProfile.TACTICAL_BEEP
 
+        val savedCityId = prefs[Keys.HOME_CITY_ID]?.takeIf { it.isNotBlank() }
+        val savedRaionId = prefs[Keys.HOME_RAION_ID]?.takeIf { it.isNotBlank() }
+        val savedOblastId = prefs[Keys.HOME_OBLAST_ID]?.takeIf { it.isNotBlank() }
+        val resolvedHomeLabel = savedCityId?.let { CityGazetteerData.findCityById(it)?.nameUk }
+            ?: savedRaionId?.let { RaionBoundariesData.findRaionById(it)?.nameUk }
+            ?: savedOblastId?.let { OblastPolygonsData.findOblastById(it)?.nameUk }
+            ?: prefs[Keys.HOME_DISPLAY_LABEL].orEmpty()
+
+        val homeLocation = HomeLocation(
+            cityId = savedCityId,
+            raionId = savedRaionId,
+            oblastId = savedOblastId,
+            displayLabel = resolvedHomeLabel
+        )
+
+        val legacyWatchlistOnly = prefs[Keys.ALERT_WATCHLIST_ONLY] ?: false
+        val scopeMode = prefs[Keys.ALERT_SCOPE_MODE]?.let { raw ->
+            runCatching { AlertScopeMode.valueOf(raw) }.getOrNull()
+        } ?: when {
+            legacyWatchlistOnly -> AlertScopeMode.WATCHLIST_ONLY
+            homeLocation.isConfigured -> AlertScopeMode.MY_LOCATION_AND_CORRIDOR
+            else -> AlertScopeMode.ALL_UKRAINE
+        }
+
+        val storedTitle = prefs[Keys.RADAR_TITLE]?.takeIf { it.isNotBlank() && it != "SKYRADAR" } ?: "ABK_MONITOR"
+
         RadarSettings(
-            radarTitle = prefs[Keys.RADAR_TITLE]?.takeIf { it.isNotBlank() } ?: "SKYRADAR",
+            radarTitle = storedTitle,
             refreshIntervalSeconds = prefs[Keys.REFRESH_INTERVAL] ?: 30,
             targetRetentionMinutes = prefs[Keys.RETENTION_MINUTES] ?: 35,
             vibrateOnWatchlistThreat = prefs[Keys.VIBRATE_WATCHLIST] ?: true,
             isDemoMode = prefs[Keys.DEMO_MODE] ?: false,
+            homeLocation = homeLocation,
             layers = MapLayersConfig(
+                showNationalBorder = prefs[Keys.LAYER_NATIONAL] ?: true,
                 showOblastBorders = prefs[Keys.LAYER_OBLASTS] ?: true,
+                showRaionBorders = prefs[Keys.LAYER_RAIONS] ?: true,
                 showCityBoundaries = prefs[Keys.LAYER_CITY_BORDERS] ?: true,
                 showCityLabels = prefs[Keys.LAYER_CITY_LABELS] ?: true,
                 showRiversAndGrid = prefs[Keys.LAYER_RIVERS_GRID] ?: true,
-                showRadarSweep = prefs[Keys.LAYER_SWEEP] ?: true,
                 showTrajectoryVectors = prefs[Keys.LAYER_VECTORS] ?: true,
                 showAlertFills = prefs[Keys.LAYER_ALERT_FILLS] ?: true
             ),
@@ -67,7 +108,8 @@ class RadarSettingsStore(private val context: Context) {
                 soundProfile = profile,
                 alertVolumePercent = (prefs[Keys.ALERT_VOLUME_PCT] ?: 80).coerceIn(20, 100),
                 notificationsEnabled = prefs[Keys.ALERT_NOTIF_ENABLED] ?: true,
-                notifyScopeWatchlistOnly = prefs[Keys.ALERT_WATCHLIST_ONLY] ?: false,
+                scopeMode = scopeMode,
+                notifyScopeWatchlistOnly = scopeMode == AlertScopeMode.WATCHLIST_ONLY,
                 notifyOnBallisticAndMissiles = prefs[Keys.ALERT_BALLISTIC_MISSILE] ?: true,
                 notifyOnUavAndCab = prefs[Keys.ALERT_UAV_CAB] ?: true,
                 notifyOnAllClear = prefs[Keys.ALERT_ALL_CLEAR] ?: true,
@@ -77,7 +119,7 @@ class RadarSettingsStore(private val context: Context) {
     }
 
     suspend fun updateTitle(title: String) {
-        context.radarDataStore.edit { it[Keys.RADAR_TITLE] = title.trim().ifBlank { "SKYRADAR" } }
+        context.radarDataStore.edit { it[Keys.RADAR_TITLE] = title.trim().ifBlank { "ABK_MONITOR" } }
     }
 
     suspend fun updateRefreshInterval(seconds: Int) {
@@ -96,23 +138,43 @@ class RadarSettingsStore(private val context: Context) {
         context.radarDataStore.edit { it[Keys.DEMO_MODE] = enabled }
     }
 
+    suspend fun updateHomeLocation(home: HomeLocation, autoScope: Boolean = true) {
+        context.radarDataStore.edit { prefs ->
+            prefs[Keys.HOME_CITY_ID] = home.cityId.orEmpty()
+            prefs[Keys.HOME_RAION_ID] = home.raionId.orEmpty()
+            prefs[Keys.HOME_OBLAST_ID] = home.oblastId.orEmpty()
+            prefs[Keys.HOME_DISPLAY_LABEL] = home.displayLabel
+            if (autoScope) {
+                val nextScope = if (home.isConfigured) {
+                    AlertScopeMode.MY_LOCATION_AND_CORRIDOR
+                } else {
+                    AlertScopeMode.ALL_UKRAINE
+                }
+                prefs[Keys.ALERT_SCOPE_MODE] = nextScope.name
+                prefs[Keys.ALERT_WATCHLIST_ONLY] = false
+            }
+        }
+    }
+
     suspend fun updateLayers(transform: (MapLayersConfig) -> MapLayersConfig) {
         context.radarDataStore.edit { prefs ->
             val current = MapLayersConfig(
+                showNationalBorder = prefs[Keys.LAYER_NATIONAL] ?: true,
                 showOblastBorders = prefs[Keys.LAYER_OBLASTS] ?: true,
+                showRaionBorders = prefs[Keys.LAYER_RAIONS] ?: true,
                 showCityBoundaries = prefs[Keys.LAYER_CITY_BORDERS] ?: true,
                 showCityLabels = prefs[Keys.LAYER_CITY_LABELS] ?: true,
                 showRiversAndGrid = prefs[Keys.LAYER_RIVERS_GRID] ?: true,
-                showRadarSweep = prefs[Keys.LAYER_SWEEP] ?: true,
                 showTrajectoryVectors = prefs[Keys.LAYER_VECTORS] ?: true,
                 showAlertFills = prefs[Keys.LAYER_ALERT_FILLS] ?: true
             )
             val next = transform(current)
+            prefs[Keys.LAYER_NATIONAL] = next.showNationalBorder
             prefs[Keys.LAYER_OBLASTS] = next.showOblastBorders
+            prefs[Keys.LAYER_RAIONS] = next.showRaionBorders
             prefs[Keys.LAYER_CITY_BORDERS] = next.showCityBoundaries
             prefs[Keys.LAYER_CITY_LABELS] = next.showCityLabels
             prefs[Keys.LAYER_RIVERS_GRID] = next.showRiversAndGrid
-            prefs[Keys.LAYER_SWEEP] = next.showRadarSweep
             prefs[Keys.LAYER_VECTORS] = next.showTrajectoryVectors
             prefs[Keys.LAYER_ALERT_FILLS] = next.showAlertFills
         }
@@ -123,23 +185,37 @@ class RadarSettingsStore(private val context: Context) {
             val profile = prefs[Keys.ALERT_SOUND_PROFILE]?.let { raw ->
                 runCatching { AlertSoundProfile.valueOf(raw) }.getOrNull()
             } ?: AlertSoundProfile.TACTICAL_BEEP
+            val legacyWatchlist = prefs[Keys.ALERT_WATCHLIST_ONLY] ?: false
+            val scope = prefs[Keys.ALERT_SCOPE_MODE]?.let { raw ->
+                runCatching { AlertScopeMode.valueOf(raw) }.getOrNull()
+            } ?: if (legacyWatchlist) AlertScopeMode.WATCHLIST_ONLY else AlertScopeMode.ALL_UKRAINE
+
             val current = AlertSettings(
                 soundAlertsEnabled = prefs[Keys.ALERT_SOUND_ENABLED] ?: true,
                 soundProfile = profile,
                 alertVolumePercent = (prefs[Keys.ALERT_VOLUME_PCT] ?: 80).coerceIn(20, 100),
                 notificationsEnabled = prefs[Keys.ALERT_NOTIF_ENABLED] ?: true,
-                notifyScopeWatchlistOnly = prefs[Keys.ALERT_WATCHLIST_ONLY] ?: false,
+                scopeMode = scope,
+                notifyScopeWatchlistOnly = scope == AlertScopeMode.WATCHLIST_ONLY,
                 notifyOnBallisticAndMissiles = prefs[Keys.ALERT_BALLISTIC_MISSILE] ?: true,
                 notifyOnUavAndCab = prefs[Keys.ALERT_UAV_CAB] ?: true,
                 notifyOnAllClear = prefs[Keys.ALERT_ALL_CLEAR] ?: true,
                 respectSilentMode = prefs[Keys.ALERT_RESPECT_SILENT] ?: true
             )
             val next = transform(current)
+            val resolvedScope = if (next.scopeMode != current.scopeMode) {
+                next.scopeMode
+            } else if (next.notifyScopeWatchlistOnly != current.notifyScopeWatchlistOnly) {
+                if (next.notifyScopeWatchlistOnly) AlertScopeMode.WATCHLIST_ONLY else AlertScopeMode.ALL_UKRAINE
+            } else {
+                next.scopeMode
+            }
             prefs[Keys.ALERT_SOUND_ENABLED] = next.soundAlertsEnabled
             prefs[Keys.ALERT_SOUND_PROFILE] = next.soundProfile.name
             prefs[Keys.ALERT_VOLUME_PCT] = next.alertVolumePercent.coerceIn(20, 100)
             prefs[Keys.ALERT_NOTIF_ENABLED] = next.notificationsEnabled
-            prefs[Keys.ALERT_WATCHLIST_ONLY] = next.notifyScopeWatchlistOnly
+            prefs[Keys.ALERT_SCOPE_MODE] = resolvedScope.name
+            prefs[Keys.ALERT_WATCHLIST_ONLY] = resolvedScope == AlertScopeMode.WATCHLIST_ONLY
             prefs[Keys.ALERT_BALLISTIC_MISSILE] = next.notifyOnBallisticAndMissiles
             prefs[Keys.ALERT_UAV_CAB] = next.notifyOnUavAndCab
             prefs[Keys.ALERT_ALL_CLEAR] = next.notifyOnAllClear
