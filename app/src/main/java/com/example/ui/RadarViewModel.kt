@@ -343,10 +343,40 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         focusState.value = MapFocusRequest(coordinate = LatLon(48.65, 31.2), zoom = 1.0f)
     }
 
+    fun focusOnKyivDistricts() {
+        focusState.value = MapFocusRequest(coordinate = LatLon(50.4501, 30.5234), zoom = 4.4f)
+    }
+
+    fun focusAndSelectCity(city: CityBoundary) {
+        selectionState.value = MapSelection(cityId = city.id)
+        val z = when (city.tier) {
+            com.example.data.geo.CityTier.VILLAGE -> 3.5f
+            com.example.data.geo.CityTier.DISTRICT_TOWN -> if (city.oblastId == "kyiv_city") 4.5f else 2.9f
+            else -> 2.5f
+        }
+        focusOnCoordinate(city.center, z)
+    }
+
+    fun focusAndSelectRaion(raion: RaionBoundary) {
+        selectionState.value = MapSelection(raionId = raion.id)
+        val z = if (raion.oblastId == "kyiv_city") 4.5f else 2.5f
+        focusOnCoordinate(raion.center, z)
+    }
+
+    fun focusAndSelectOblast(oblast: OblastBoundary) {
+        selectionState.value = MapSelection(oblastId = oblast.id)
+        focusOnCoordinate(oblast.center, if (oblast.id == "kyiv_city") 4.4f else 1.85f)
+    }
+
     fun focusOnHomeLocation() {
         val coord = TargetGeoParser.resolveHomeCoordinate(uiState.value.settings.homeLocation)
         if (coord != null) {
-            val z = if (uiState.value.settings.homeLocation.cityId != null) 2.8f else 2.2f
+            val home = uiState.value.settings.homeLocation
+            val z = when {
+                home.oblastId == "kyiv_city" -> 4.3f
+                home.cityId != null -> 2.9f
+                else -> 2.3f
+            }
             focusOnCoordinate(coord, z)
         } else {
             resetMapFocus()
@@ -470,6 +500,14 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
                 else "Демо-режим вимкнено, показано лише реальні дані"
             )
         }
+    }
+
+    fun updateTargetScale(scale: Float) {
+        viewModelScope.launch { repository.updateTargetScale(scale) }
+    }
+
+    fun updateAnimateTargetMotion(enabled: Boolean) {
+        viewModelScope.launch { repository.updateAnimateTargetMotion(enabled) }
     }
 
     fun updateLayers(transform: (MapLayersConfig) -> MapLayersConfig) {

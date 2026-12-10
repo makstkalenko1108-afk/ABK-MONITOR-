@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Warning
@@ -127,12 +128,17 @@ fun RadarScreen(
     onClearSelection: () -> Unit,
     onCenterMap: () -> Unit,
     onFocusHome: () -> Unit,
+    onFocusKyiv: () -> Unit,
+    onQuickLocateCity: (CityBoundary) -> Unit,
+    onQuickLocateRaion: (RaionBoundary) -> Unit,
+    onQuickLocateOblast: (OblastBoundary) -> Unit,
     onSetHomeCity: (CityBoundary) -> Unit,
     onSetHomeRaion: (RaionBoundary) -> Unit,
     onSetHomeOblast: (OblastBoundary) -> Unit,
     onClearHomeLocation: () -> Unit,
     onToggleWatchlist: (String, String, String) -> Unit,
     onUpdateLayers: ((MapLayersConfig) -> MapLayersConfig) -> Unit,
+    onUpdateAnimateMotion: (Boolean) -> Unit,
     onEnableDemoMode: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -140,6 +146,7 @@ fun RadarScreen(
     var zoomTrigger by remember { mutableFloatStateOf(0f) }
     var showLayersSheet by remember { mutableStateOf(false) }
     var showHomePicker by remember { mutableStateOf(false) }
+    var showMapSearch by remember { mutableStateOf(false) }
 
     val home = uiState.homeLocation
     val homeColor = when (uiState.homeSectorAlertState) {
@@ -164,6 +171,8 @@ fun RadarScreen(
             selectedOblastId = uiState.selectedOblast?.id,
             focusRequest = uiState.focusRequest,
             externalZoomTrigger = zoomTrigger,
+            targetScale = uiState.settings.targetScale,
+            animateTargetMotion = uiState.settings.animateTargetMotion,
             onZoomChanged = {
                 currentZoom = it
                 zoomTrigger = 0f
@@ -507,6 +516,43 @@ fun RadarScreen(
                 border = BorderStroke(1.dp, RadarBorderBright.copy(alpha = 0.7f))
             ) {
                 IconButton(
+                    onClick = { showMapSearch = true },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("map_search_button")
+                ) {
+                    Icon(Icons.Default.Search, contentDescription = "Знайти село або місто", tint = RadarCyan)
+                }
+            }
+
+            Surface(
+                color = RadarSurface.copy(alpha = 0.88f),
+                shape = CircleShape,
+                border = BorderStroke(1.dp, RadarCyan.copy(alpha = 0.65f)),
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable(onClick = onFocusKyiv)
+                    .testTag("kyiv_focus_button")
+            ) {
+                Box(
+                    modifier = Modifier.size(44.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Київ",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = RadarCyan
+                    )
+                }
+            }
+
+            Surface(
+                color = RadarSurface.copy(alpha = 0.88f),
+                shape = CircleShape,
+                border = BorderStroke(1.dp, RadarBorderBright.copy(alpha = 0.7f))
+            ) {
+                IconButton(
                     onClick = onCenterMap,
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
@@ -598,6 +644,20 @@ fun RadarScreen(
         )
     }
 
+    if (showMapSearch) {
+        HomeLocationPickerSheet(
+            currentHome = HomeLocation(),
+            onSelectCity = onQuickLocateCity,
+            onSelectRaion = onQuickLocateRaion,
+            onSelectOblast = onQuickLocateOblast,
+            onClearHome = {},
+            onDismiss = { showMapSearch = false },
+            title = "Швидкий пошук на мапі",
+            subtitle = "Оберіть село, місто або район Києва для переходу на мапі",
+            showCurrentHomeBanner = false
+        )
+    }
+
     if (showLayersSheet) {
         ModalBottomSheet(
             onDismissRequest = { showLayersSheet = false },
@@ -613,13 +673,17 @@ fun RadarScreen(
             ) {
                 Text("Шари мапи ABK_MONITOR", style = MaterialTheme.typography.headlineSmall)
                 val layers = uiState.settings.layers
+                LayerSwitchRow("Живий рух цілей по точках", uiState.settings.animateTargetMotion) { checked ->
+                    onUpdateAnimateMotion(checked)
+                }
+                HorizontalDivider(color = RadarBorderSubtle.copy(alpha = 0.5f))
                 LayerSwitchRow("Державний кордон", layers.showNationalBorder) { checked ->
                     onUpdateLayers { it.copy(showNationalBorder = checked) }
                 }
                 LayerSwitchRow("Межі областей (26 регіонів)", layers.showOblastBorders) { checked ->
                     onUpdateLayers { it.copy(showOblastBorders = checked) }
                 }
-                LayerSwitchRow("Межі районів і тривоги", layers.showRaionBorders) { checked ->
+                LayerSwitchRow("Межі районів і Києва", layers.showRaionBorders) { checked ->
                     onUpdateLayers { it.copy(showRaionBorders = checked) }
                 }
                 LayerSwitchRow("Межі міст і сіл", layers.showCityBoundaries) { checked ->
@@ -634,7 +698,7 @@ fun RadarScreen(
                 LayerSwitchRow("Заливка зон тривоги", layers.showAlertFills) { checked ->
                     onUpdateLayers { it.copy(showAlertFills = checked) }
                 }
-                LayerSwitchRow("Вектори курсу та коридори", layers.showTrajectoryVectors) { checked ->
+                LayerSwitchRow("Маршрути, вектори та точки", layers.showTrajectoryVectors) { checked ->
                     onUpdateLayers { it.copy(showTrajectoryVectors = checked) }
                 }
             }
@@ -874,7 +938,21 @@ private fun TargetDetailCard(
 
                 if (raionName != null) {
                     Spacer(modifier = Modifier.height(3.dp))
-                    Text("Район: $raionName", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                    val speedSuffix = if (target.threatType.estimatedSpeedKmh > 0) {
+                        " • Швидкість ~${target.threatType.estimatedSpeedKmh} км/год"
+                    } else ""
+                    Text("Район: $raionName$speedSuffix", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                }
+
+                if (target.waypointLabels.size >= 2) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Маршрут по точках: ${target.waypointLabels.joinToString(" → ")}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = RadarCyan,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
                 if (target.nextApproachingTimeMillis != null && target.nextApproachingEtaMinutes != null) {

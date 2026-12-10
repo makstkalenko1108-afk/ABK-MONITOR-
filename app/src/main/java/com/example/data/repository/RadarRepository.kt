@@ -235,6 +235,8 @@ class RadarRepository(context: Context) {
     suspend fun updateRetentionMinutes(min: Int) = settingsStore.updateRetentionMinutes(min)
     suspend fun updateVibrateWatchlist(enabled: Boolean) = settingsStore.updateVibrateWatchlist(enabled)
     suspend fun updateDemoMode(enabled: Boolean) = settingsStore.updateDemoMode(enabled)
+    suspend fun updateTargetScale(scale: Float) = settingsStore.updateTargetScale(scale)
+    suspend fun updateAnimateTargetMotion(enabled: Boolean) = settingsStore.updateAnimateTargetMotion(enabled)
     suspend fun updateHomeLocation(home: com.example.data.model.HomeLocation, autoScope: Boolean = true) =
         settingsStore.updateHomeLocation(home, autoScope)
     suspend fun updateLayers(transform: (MapLayersConfig) -> MapLayersConfig) = settingsStore.updateLayers(transform)

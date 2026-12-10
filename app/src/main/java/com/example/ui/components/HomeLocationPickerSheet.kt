@@ -85,13 +85,14 @@ private sealed interface PickerEntry {
         override val title: String get() = if (city.tier == CityTier.VILLAGE) "с. ${city.nameUk}" else city.nameUk
         override val subtitle: String get() = "$raionName • $oblastName"
         override val badge: String get() = if (city.tier == CityTier.VILLAGE) "Село" else "Місто"
+        val searchAliases: List<String> get() = city.aliases
     }
 
     data class RaionItem(val raion: RaionBoundary, val oblastName: String) : PickerEntry {
         override val key: String get() = "raion_${raion.id}"
         override val title: String get() = raion.nameUk
         override val subtitle: String get() = oblastName
-        override val badge: String get() = "Район"
+        override val badge: String get() = if (raion.oblastId == "kyiv_city") "Р-н Києва" else "Район"
     }
 
     data class OblastItem(val oblast: OblastBoundary) : PickerEntry {
@@ -110,7 +111,10 @@ fun HomeLocationPickerSheet(
     onSelectRaion: (RaionBoundary) -> Unit,
     onSelectOblast: (OblastBoundary) -> Unit,
     onClearHome: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    title: String = "Моє місто або район",
+    subtitle: String = "Щоб отримувати тривоги лише по вашому сектору та курсу на вас",
+    showCurrentHomeBanner: Boolean = true
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var query by remember { mutableStateOf("") }
@@ -150,11 +154,13 @@ fun HomeLocationPickerSheet(
             else -> cities + raions + oblasts
         }
         if (q.isEmpty()) {
-            base.take(80)
+            base.take(90)
         } else {
-            base.filter {
-                it.title.lowercase().contains(q) || it.subtitle.lowercase().contains(q)
-            }.take(100)
+            base.filter { entry ->
+                entry.title.lowercase().contains(q) ||
+                    entry.subtitle.lowercase().contains(q) ||
+                    (entry is PickerEntry.CityItem && entry.searchAliases.any { it.contains(q) })
+            }.take(120)
         }
     }
 
@@ -178,12 +184,12 @@ fun HomeLocationPickerSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Моє місто або район",
+                        text = title,
                         style = MaterialTheme.typography.headlineSmall,
                         color = TextPrimary
                     )
                     Text(
-                        text = "Щоб отримувати тривоги лише по вашому сектору та курсу на вас",
+                        text = subtitle,
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
@@ -195,7 +201,7 @@ fun HomeLocationPickerSheet(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            if (currentHome.isConfigured) {
+            if (showCurrentHomeBanner && currentHome.isConfigured) {
                 Surface(
                     color = RadarSurfaceHighlight,
                     shape = RoundedCornerShape(14.dp),

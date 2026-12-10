@@ -287,12 +287,17 @@ fun SkyRadarApp(viewModel: RadarViewModel = viewModel()) {
                                 onClearSelection = { viewModel.clearSelection() },
                                 onCenterMap = { viewModel.resetMapFocus() },
                                 onFocusHome = { viewModel.focusOnHomeLocation() },
+                                onFocusKyiv = { viewModel.focusOnKyivDistricts() },
+                                onQuickLocateCity = { viewModel.focusAndSelectCity(it) },
+                                onQuickLocateRaion = { viewModel.focusAndSelectRaion(it) },
+                                onQuickLocateOblast = { viewModel.focusAndSelectOblast(it) },
                                 onSetHomeCity = { viewModel.setHomeCity(it) },
                                 onSetHomeRaion = { viewModel.setHomeRaion(it) },
                                 onSetHomeOblast = { viewModel.setHomeOblast(it) },
                                 onClearHomeLocation = { viewModel.clearHomeLocation() },
                                 onToggleWatchlist = { k, id, name -> viewModel.toggleWatchlist(k, id, name) },
                                 onUpdateLayers = { viewModel.updateLayers(it) },
+                                onUpdateAnimateMotion = { viewModel.updateAnimateTargetMotion(it) },
                                 onEnableDemoMode = { viewModel.updateDemoMode(it) }
                             )
                         }
@@ -342,6 +347,8 @@ fun SkyRadarApp(viewModel: RadarViewModel = viewModel()) {
                                 onUpdateRetentionMinutes = { viewModel.updateRetentionMinutes(it) },
                                 onUpdateVibrateWatchlist = { viewModel.updateVibrateWatchlist(it) },
                                 onUpdateDemoMode = { viewModel.updateDemoMode(it) },
+                                onUpdateTargetScale = { viewModel.updateTargetScale(it) },
+                                onUpdateAnimateTargetMotion = { viewModel.updateAnimateTargetMotion(it) },
                                 onUpdateAlertSettings = { viewModel.updateAlertSettings(it) },
                                 onTestAudioAlert = { viewModel.testAudioAlert() },
                                 onTestNotification = { viewModel.testNotification() },

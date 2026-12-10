@@ -97,6 +97,8 @@ fun SettingsScreen(
     onUpdateRetentionMinutes: (Int) -> Unit,
     onUpdateVibrateWatchlist: (Boolean) -> Unit,
     onUpdateDemoMode: (Boolean) -> Unit,
+    onUpdateTargetScale: (Float) -> Unit,
+    onUpdateAnimateTargetMotion: (Boolean) -> Unit,
     onUpdateAlertSettings: ((AlertSettings) -> AlertSettings) -> Unit,
     onTestAudioAlert: () -> Unit,
     onTestNotification: () -> Unit,
@@ -250,6 +252,71 @@ fun SettingsScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // 0b. Target Size & Motion Display Card
+        SettingsCard(title = "Відображення цілей на мапі") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Розмір маркерів цілей", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                Text(
+                    text = String.format(java.util.Locale.US, "%.1fx", settings.targetScale),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = RadarCyan
+                )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            val scalePresets = listOf(
+                0.9f to "Малий 0.9x",
+                1.2f to "Стандарт 1.2x",
+                1.5f to "Великий 1.5x",
+                2.0f to "Макс 2.0x"
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                scalePresets.forEach { (value, label) ->
+                    val isSelected = kotlin.math.abs(settings.targetScale - value) < 0.08f
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = { onUpdateTargetScale(value) },
+                        label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = RadarSurface,
+                            selectedContainerColor = RadarCyan.copy(alpha = 0.22f),
+                            labelColor = TextSecondary,
+                            selectedLabelColor = TextPrimary
+                        ),
+                        modifier = Modifier.testTag("target_scale_preset_${value}")
+                    )
+                }
+            }
+            Slider(
+                value = settings.targetScale,
+                onValueChange = { onUpdateTargetScale(it) },
+                valueRange = 0.8f..2.2f,
+                colors = SliderDefaults.colors(
+                    thumbColor = RadarCyan,
+                    activeTrackColor = RadarCyan,
+                    inactiveTrackColor = RadarBorderSubtle
+                ),
+                modifier = Modifier.testTag("target_scale_slider")
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            AlertSwitchRow(
+                title = "Живий рух цілей по точках",
+                subtitle = "Плавне переміщення міток уздовж маршруту та векторів на мапі",
+                checked = settings.animateTargetMotion,
+                testTag = "animate_motion_switch"
+            ) { checked ->
+                onUpdateAnimateTargetMotion(checked)
             }
         }
 

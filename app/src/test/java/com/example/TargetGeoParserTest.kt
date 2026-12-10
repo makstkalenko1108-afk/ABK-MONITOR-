@@ -145,9 +145,15 @@ class TargetGeoParserTest {
     fun boundariesAndAbkCatalogAreCompleteAndValid() {
         assertTrue(OblastPolygonsData.nationalBorder.size >= 50)
         assertEquals(26, OblastPolygonsData.oblasts.size)
-        assertTrue(RaionBoundariesData.raions.size >= 120)
-        assertTrue(CityGazetteerData.cities.size >= 250)
+        assertTrue(RaionBoundariesData.raions.size >= 130)
+        assertEquals(10, RaionBoundariesData.kyivDistricts().size)
+        assertTrue("Expected comprehensive settlements gazetteer >= 500, got ${CityGazetteerData.cities.size}", CityGazetteerData.cities.size >= 500)
+        val kyivOblastCount = CityGazetteerData.cities.count { it.oblastId == "kyiv_oblast" }
+        assertTrue("Expected Kyiv Oblast settlements >= 150, got $kyivOblastCount", kyivOblastCount >= 150)
         assertTrue(DefaultChannelsCatalog.builtInChannels.any { it.username == "abk_monitor" })
+
+        val uniqueIds = CityGazetteerData.cities.map { it.id }.toSet()
+        assertEquals(CityGazetteerData.cities.size, uniqueIds.size)
 
         OblastPolygonsData.oblasts.forEach { ob ->
             assertTrue("Polygon too small for ${ob.id}", ob.polygon.size >= 6)
@@ -158,6 +164,55 @@ class TargetGeoParserTest {
         CityGazetteerData.cities.forEach { city ->
             assertTrue("City boundary missing for ${city.id}", city.boundaryPolygon.size >= 6)
         }
+    }
+
+    @Test
+    fun kyivCityAlertAppliesToAllTenDistrictsWhileMovingTargetsTrackByDistrictAndWaypoints() {
+        val now = 1_700_000_000_000L
+        val kyivAlert = TargetGeoParser.parseMessage(
+            id = "kyiv_alert_1",
+            channelUsername = "abk_monitor",
+            channelTitle = "ABK_MONITOR",
+            regionHint = null,
+            rawText = "🔴 Повітряна тривога в м. Київ! Всім в укриття.",
+            timestampMillis = now - 120_000L
+        )
+        val kyivUavRoute = TargetGeoParser.parseMessage(
+            id = "kyiv_uav_1",
+            channelUsername = "abk_monitor",
+            channelTitle = "ABK_MONITOR",
+            regionHint = null,
+            rawText = "2х БпЛА над Оболонь, рух через Поділ (Виноградар), курс на Печерськ",
+            timestampMillis = now - 45_000L
+        )
+
+        assertEquals("r_kyiv_obolonskyi", kyivUavRoute.raionId)
+        assertTrue("Expected multi-point waypoints >= 3, got ${kyivUavRoute.routePoints.size}", kyivUavRoute.routePoints.size >= 3)
+
+        val fusion = TargetGeoParser.fuseTargets(
+            messages = listOf(kyivAlert, kyivUavRoute),
+            channelWeights = mapOf("abk_monitor" to 2.0f),
+            nowMillis = now,
+            retentionMinutes = 35
+        )
+
+        // All 10 Kyiv City administrative districts must have CRITICAL alert from city-wide Kyiv alert
+        RaionBoundariesData.kyivDistricts().forEach { district ->
+            assertEquals(
+                "Expected CRITICAL alert in Kyiv district ${district.id}",
+                RegionAlertState.CRITICAL,
+                fusion.raionStatuses[district.id]?.alertState
+            )
+        }
+
+        // Only Оболонський р-н holds the active UAV target count inside Kyiv
+        assertEquals(2, fusion.raionStatuses["r_kyiv_obolonskyi"]?.activeTargetsCount)
+        assertEquals(0, fusion.raionStatuses["r_kyiv_darnytskyi"]?.activeTargetsCount)
+
+        val uavTarget = fusion.targets.first()
+        assertTrue("Expected target waypoints >= 3", uavTarget.waypoints.size >= 3)
+        assertTrue(uavTarget.waypointLabels.any { it.contains("Оболонь") })
+        assertTrue(uavTarget.waypointLabels.any { it.contains("Печерськ") })
     }
 
     @Test

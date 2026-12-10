@@ -87,6 +87,8 @@ data class ParsedTelegramMessage(
     val coordinate: LatLon?,
     val headingDegrees: Float?,
     val headingLabel: String?,
+    val routePoints: List<LatLon> = emptyList(),
+    val routeLabels: List<String> = emptyList(),
     val isSimulated: Boolean = false
 )
 
@@ -110,6 +112,8 @@ data class RadarTarget(
     val destinationLabel: String?,
     val headingDegrees: Float?,
     val headingLabel: String?,
+    val waypoints: List<LatLon> = emptyList(),
+    val waypointLabels: List<String> = emptyList(),
     val lastSeenMillis: Long,
     val confidence: Float,
     val corroboratingChannels: List<String>,
@@ -220,6 +224,8 @@ data class RadarSettings(
     val targetRetentionMinutes: Int = 35,
     val vibrateOnWatchlistThreat: Boolean = true,
     val isDemoMode: Boolean = false,
+    val targetScale: Float = 1.45f,
+    val animateTargetMotion: Boolean = true,
     val homeLocation: HomeLocation = HomeLocation(),
     val layers: MapLayersConfig = MapLayersConfig(),
     val alerts: AlertSettings = AlertSettings()

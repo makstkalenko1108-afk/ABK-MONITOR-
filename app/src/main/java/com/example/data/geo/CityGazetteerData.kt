@@ -44,8 +44,8 @@ object CityGazetteerData {
     private val majorCities: List<CityBoundary> = listOf(
         // === KYIV & KYIV OBLAST ===
         city(
-            "kyiv", "Киев", "Київ", "kyiv_city", "r_kyiv_city", 50.4501, 30.5234, 18.0, CityTier.CAPITAL,
-            listOf("киев", "київ", "киева", "києва", "киеву", "києву", "киевом", "києвом", "троещина", "оболонь", "позняки", "осокорки", "жуляны", "святошин", "дарница", "печерск"),
+            "kyiv", "Киев", "Київ", "kyiv_city", "r_kyiv_shevchenkivskyi", 50.4501, 30.5234, 18.0, CityTier.CAPITAL,
+            listOf("киев", "київ", "киева", "києва", "киеву", "києву", "киевом", "києвом", "м. київ", "г. киев"),
             customPoly = listOf(
                 LatLon(50.585, 30.435), LatLon(50.578, 30.595), LatLon(50.535, 30.725),
                 LatLon(50.465, 30.775), LatLon(50.395, 30.750), LatLon(50.325, 30.655),
@@ -244,8 +244,91 @@ object CityGazetteerData {
         city("yevpatoria", "Евпатория", "Євпаторія", "crimea", "r_crm_yevpatoria", 45.1904, 33.3669, 5.5, CityTier.DISTRICT_TOWN, listOf("евпатория", "євпаторія", "тарханкут"))
     )
 
+    private fun loadFromTsv(): List<CityBoundary> {
+        val stream = javaClass.getResourceAsStream("/ukraine_settlements.tsv")
+            ?: javaClass.classLoader?.getResourceAsStream("ukraine_settlements.tsv")
+            ?: return emptyList()
+
+        val loaded = mutableListOf<CityBoundary>()
+        stream.bufferedReader(Charsets.UTF_8).useLines { lines ->
+            lines.forEach { rawLine ->
+                val line = rawLine.trim()
+                if (line.isEmpty() || line.startsWith("#")) return@forEach
+                val parts = line.split('\t')
+                if (parts.size < 9) return@forEach
+
+                val id = parts[0].trim()
+                val nameRu = parts[1].trim()
+                val nameUk = parts[2].trim()
+                val oblastId = parts[3].trim()
+                val rawRaionId = parts[4].trim()
+                val lat = parts[5].trim().toDoubleOrNull() ?: return@forEach
+                val lon = parts[6].trim().toDoubleOrNull() ?: return@forEach
+                val tier = runCatching { CityTier.valueOf(parts[7].trim()) }.getOrDefault(CityTier.VILLAGE)
+                val radiusKm = parts[8].trim().toDoubleOrNull()
+                    ?: if (tier == CityTier.VILLAGE) 2.4 else 3.8
+                val extraAliases = if (parts.size >= 10) {
+                    parts[9].split(',').map { it.trim().lowercase() }.filter { it.length >= 2 }
+                } else emptyList()
+
+                val center = LatLon(lat, lon)
+                val raionId = if (RaionBoundariesData.findRaionById(rawRaionId) != null) {
+                    rawRaionId
+                } else {
+                    RaionBoundariesData.findNearestRaion(center, oblastId)?.id ?: rawRaionId
+                }
+                val aliases = (listOf(nameRu.lowercase(), nameUk.lowercase()) + extraAliases)
+                    .map { it.trim() }
+                    .filter { it.length >= 2 }
+                    .distinct()
+                val vertices = if (tier == CityTier.VILLAGE) 10 else 14
+
+                loaded.add(
+                    CityBoundary(
+                        id = id,
+                        nameRu = nameRu,
+                        nameUk = nameUk,
+                        oblastId = oblastId,
+                        raionId = raionId,
+                        center = center,
+                        radiusKm = radiusKm,
+                        tier = tier,
+                        boundaryPolygon = GeoMath.generateUrbanPerimeter(
+                            center = center,
+                            radiusKm = radiusKm,
+                            seedHash = abs(id.hashCode()),
+                            vertices = vertices
+                        ),
+                        aliases = aliases
+                    )
+                )
+            }
+        }
+        return loaded
+    }
+
     val cities: List<CityBoundary> by lazy {
-        majorCities + VillagesAndTownsData.settlements
+        val rawAll = majorCities + VillagesAndTownsData.settlements + loadFromTsv()
+        val deduped = mutableListOf<CityBoundary>()
+        val seenIds = mutableSetOf<String>()
+
+        for (entry in rawAll) {
+            if (!seenIds.add(entry.id)) continue
+            val existingIdx = deduped.indexOfFirst { prev ->
+                prev.oblastId == entry.oblastId &&
+                    prev.nameUk.equals(entry.nameUk, ignoreCase = true) &&
+                    GeoMath.distanceKm(prev.center, entry.center) < 8.0
+            }
+            if (existingIdx >= 0) {
+                val prev = deduped[existingIdx]
+                deduped[existingIdx] = prev.copy(
+                    aliases = (prev.aliases + entry.aliases).distinct()
+                )
+            } else {
+                deduped.add(entry)
+            }
+        }
+        deduped
     }
 
     fun findCityById(id: String): CityBoundary? = cities.find { it.id == id }

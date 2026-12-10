@@ -1,0 +1,747 @@
+# ABK_MONITOR Повна база міст, селищ та сіл України
+# Формат: id	nameRu	nameUk	oblastId	raionId	lat	lon	tier	radiusKm	aliases
+# === М. КИЇВ: МІКРОРАЙОНИ ТА ЦЕНТРИ 10 АДМІНІСТРАТИВНИХ РАЙОНІВ ===
+kyiv_shevchenkivskyi	Шевченковский р-н (Центр)	Шевченківський р-н	kyiv_city	r_kyiv_shevchenkivskyi	50.464	30.466	DISTRICT_TOWN	3.5	лукьяновка,лук'янівка,сырец,сирець,нивки,татарка,шулявка
+kyiv_pecherskyi	Печерск	Печерськ	kyiv_city	r_kyiv_pecherskyi	50.427	30.548	DISTRICT_TOWN	3.2	печерський,липки,звіринець,видубичі
+kyiv_podilskyi	Подол (Виноградарь)	Поділ (Виноградар)	kyiv_city	r_kyiv_podilskyi	50.494	30.448	DISTRICT_TOWN	3.5	подільський,подольский,виноградар,виноградарь,куренівка,вітряні гори
+kyiv_obolonskyi	Оболонь	Оболонь	kyiv_city	r_kyiv_obolonskyi	50.525	30.498	DISTRICT_TOWN	3.6	оболонський,мінський масив,оболоні
+kyiv_pushcha_vodytsia	Пуща-Водица	Пуща-Водиця	kyiv_city	r_kyiv_obolonskyi	50.546	30.346	VILLAGE	2.5	пуща водица,пуща водиця
+kyiv_sviatoshynskyi	Святошин (Борщаговка)	Святошин (Борщагівка)	kyiv_city	r_kyiv_sviatoshynskyi	50.458	30.365	DISTRICT_TOWN	3.8	святошино,академмістечко,академгородок,борщагівка,борщаговка,біличі
+kyiv_solomianskyi	Соломенка (Жуляны)	Солом'янка (Жуляни)	kyiv_city	r_kyiv_solomianskyi	50.422	30.445	DISTRICT_TOWN	3.5	солом'янський,жуляни,жуляны,відрадний,караваєві дачі
+kyiv_holosiivskyi	Голосеево (Теремки)	Голосієво (Теремки)	kyiv_city	r_kyiv_holosiivskyi	50.372	30.485	DISTRICT_TOWN	4.0	голосіївський,голосеевский,теремки,корчувате,конча-заспа,деміївка,феофанія
+kyiv_darnytskyi	Позняки (Осокорки)	Позняки (Осокорки)	kyiv_city	r_kyiv_darnytskyi	50.398	30.635	DISTRICT_TOWN	3.8	дарницький,осокорки,харківський масив,позняках
+kyiv_bortnychi	Бортничи	Бортничі	kyiv_city	r_kyiv_darnytskyi	50.375	30.692	VILLAGE	2.6	бортничах
+kyiv_dniprovskyi	Дарница (Левобережная)	Дніпровський р-н (Лівобережна)	kyiv_city	r_kyiv_dniprovskyi	50.456	30.615	DISTRICT_TOWN	3.6	русанівка,березняки,лівобережна,левобережная,дврз,воскресенка,райдужний
+kyiv_troieshchyna	Троещина	Троєщина	kyiv_city	r_kyiv_desnianskyi	50.522	30.612	DISTRICT_TOWN	4.0	деснянський,деснянский,лісовий масив,лесной массив,биківня,троещине,троєщині
+
+# === КИЇВСЬКА ОБЛАСТЬ: БУЧАНСЬКИЙ РАЙОН ===
+ko_vyshneve	Вишнёвое	Вишневе	kyiv_oblast	r_kyiv_bucha	50.387	30.369	DISTRICT_TOWN	3.2	вишневое
+ko_hostomel	Гостомель	Гостомель	kyiv_oblast	r_kyiv_bucha	50.569	30.258	DISTRICT_TOWN	3.2	аэродром гостомель
+ko_borodianka	Бородянка	Бородянка	kyiv_oblast	r_kyiv_bucha	50.644	29.934	DISTRICT_TOWN	3.4	бородянку
+ko_makariv	Макаров	Макарів	kyiv_oblast	r_kyiv_bucha	50.464	29.811	DISTRICT_TOWN	3.4	макарова
+ko_vorzel	Ворзель	Ворзель	kyiv_oblast	r_kyiv_bucha	50.545	30.145	VILLAGE	2.6	
+ko_kotsiubynske	Коцюбинское	Коцюбинське	kyiv_oblast	r_kyiv_bucha	50.488	30.335	VILLAGE	2.4	
+ko_nemishaieve	Немешаево	Немішаєве	kyiv_oblast	r_kyiv_bucha	50.566	30.095	VILLAGE	2.6	
+ko_klavdiievo	Клавдиево-Тарасово	Клавдієво-Тарасове	kyiv_oblast	r_kyiv_bucha	50.583	30.008	VILLAGE	2.6	клавдієво,клавдиево
+ko_piskivka	Песковка	Пісківка	kyiv_oblast	r_kyiv_bucha	50.706	29.596	VILLAGE	2.8	
+ko_sof_borshchahivka	Софиевская Борщаговка	Софіївська Борщагівка	kyiv_oblast	r_kyiv_bucha	50.410	30.367	VILLAGE	2.5	соф борщаговка
+ko_petr_borshchahivka	Петропавловская Борщаговка	Петропавлівська Борщагівка	kyiv_oblast	r_kyiv_bucha	50.435	30.344	VILLAGE	2.5	
+ko_sviatopetrivske	Святопетровское	Святопетрівське	kyiv_oblast	r_kyiv_bucha	50.384	30.321	VILLAGE	2.4	петровское
+ko_bilohorodka	Белогородка	Білогородка	kyiv_oblast	r_kyiv_bucha	50.394	30.231	VILLAGE	2.6	
+ko_horenychi	Гореничи	Гореничі	kyiv_oblast	r_kyiv_bucha	50.418	30.207	VILLAGE	2.4	
+ko_stoianka	Стоянка	Стоянка	kyiv_oblast	r_kyiv_bucha	50.449	30.228	VILLAGE	2.2	
+ko_kapitanivka	Капитановка	Капітанівка	kyiv_oblast	r_kyiv_bucha	50.442	30.181	VILLAGE	2.2	
+ko_dmytrivka_bu	Дмитровка	Дмитрівка	kyiv_oblast	r_kyiv_bucha	50.453	30.191	VILLAGE	2.4	
+ko_myla	Мила	Мила	kyiv_oblast	r_kyiv_bucha	50.444	30.155	VILLAGE	2.2	
+ko_buzova	Бузова	Бузова	kyiv_oblast	r_kyiv_bucha	50.448	30.044	VILLAGE	2.4	
+ko_shpytky	Шпитьки	Шпитьки	kyiv_oblast	r_kyiv_bucha	50.415	30.118	VILLAGE	2.4	
+ko_lychanka	Личанка	Личанка	kyiv_oblast	r_kyiv_bucha	50.391	30.088	VILLAGE	2.2	
+ko_yasnohorodka_bu	Ясногородка	Ясногородка	kyiv_oblast	r_kyiv_bucha	50.351	30.008	VILLAGE	2.4	
+ko_bobrytsia_bu	Бобрица	Бобриця	kyiv_oblast	r_kyiv_bucha	50.355	30.193	VILLAGE	2.2	
+ko_muzychi	Музычи	Музичі	kyiv_oblast	r_kyiv_bucha	50.369	30.110	VILLAGE	2.2	
+ko_mostyshche_bu	Мостище	Мостище	kyiv_oblast	r_kyiv_bucha	50.334	30.068	VILLAGE	2.2	
+ko_horenka	Горенка	Горенка	kyiv_oblast	r_kyiv_bucha	50.556	30.317	VILLAGE	2.4	
+ko_moshchun	Мощун	Мощун	kyiv_oblast	r_kyiv_bucha	50.601	30.314	VILLAGE	2.4	
+ko_ozera	Озёра	Озера	kyiv_oblast	r_kyiv_bucha	50.625	30.224	VILLAGE	2.2	
+ko_blystavytsia	Блиставица	Блиставиця	kyiv_oblast	r_kyiv_bucha	50.604	30.191	VILLAGE	2.2	
+ko_syniak_bu	Синяк	Синяк	kyiv_oblast	r_kyiv_bucha	50.674	30.228	VILLAGE	2.4	
+ko_havrylivka_bu	Гавриловка	Гаврилівка	kyiv_oblast	r_kyiv_bucha	50.665	30.198	VILLAGE	2.2	
+ko_zdvyzhivka	Здвижевка	Здвижівка	kyiv_oblast	r_kyiv_bucha	50.648	30.098	VILLAGE	2.3	
+ko_babyntsi	Бабинцы	Бабинці	kyiv_oblast	r_kyiv_bucha	50.644	30.022	VILLAGE	2.3	
+ko_mykulychi	Микуличи	Микуличі	kyiv_oblast	r_kyiv_bucha	50.579	30.072	VILLAGE	2.2	
+ko_druzhnia	Дружня	Дружня	kyiv_oblast	r_kyiv_bucha	50.659	29.882	VILLAGE	2.2	
+ko_zahaltsi	Загальцы	Загальці	kyiv_oblast	r_kyiv_bucha	50.671	29.782	VILLAGE	2.4	
+ko_myhalky	Мигалки	Мигалки	kyiv_oblast	r_kyiv_bucha	50.674	29.528	VILLAGE	2.2	
+ko_kodra	Кодра	Кодра	kyiv_oblast	r_kyiv_bucha	50.594	29.558	VILLAGE	2.4	
+ko_kopyliv	Копылов	Копилів	kyiv_oblast	r_kyiv_bucha	50.422	29.914	VILLAGE	2.3	
+ko_motyzhyn	Мотыжин	Мотижин	kyiv_oblast	r_kyiv_bucha	50.415	29.969	VILLAGE	2.3	
+ko_korolivka_mk	Королёвка	Королівка	kyiv_oblast	r_kyiv_bucha	50.538	29.718	VILLAGE	2.2	
+ko_lypivka	Липовка	Липівка	kyiv_oblast	r_kyiv_bucha	50.509	29.789	VILLAGE	2.2	
+ko_fasova_mk	Фасова	Фасова	kyiv_oblast	r_kyiv_bucha	50.414	29.749	VILLAGE	2.2	
+ko_rozhiv	Рожев	Рожів	kyiv_oblast	r_kyiv_bucha	50.369	29.669	VILLAGE	2.2	
+ko_sytnyaky	Ситняки	Ситняки	kyiv_oblast	r_kyiv_bucha	50.391	29.654	VILLAGE	2.2	
+ko_nebelytsia	Небелица	Небелиця	kyiv_oblast	r_kyiv_bucha	50.425	29.609	VILLAGE	2.2	
+ko_nalyvaikivka	Наливайковка	Наливайківка	kyiv_oblast	r_kyiv_bucha	50.486	29.736	VILLAGE	2.2	
+ko_plakhtianka	Плахтянка	Плахтянка	kyiv_oblast	r_kyiv_bucha	50.517	29.882	VILLAGE	2.2	
+ko_andriivka_mk	Андреевка	Андріївка	kyiv_oblast	r_kyiv_bucha	50.548	29.825	VILLAGE	2.3	
+ko_chaiky	Чайки	Чайки	kyiv_oblast	r_kyiv_bucha	50.436	30.296	VILLAGE	2.2	
+ko_petrushky	Петрушки	Петрушки	kyiv_oblast	r_kyiv_bucha	50.409	30.168	VILLAGE	2.2	
+
+# === КИЇВСЬКА ОБЛАСТЬ: ВИШГОРОДСЬКИЙ РАЙОН ===
+ko_ivankiv	Иванков	Іванків	kyiv_oblast	r_kyiv_vyshhorod	50.935	29.898	DISTRICT_TOWN	3.6	іванкова
+ko_dymer	Дымер	Димер	kyiv_oblast	r_kyiv_vyshhorod	50.779	30.304	DISTRICT_TOWN	3.2	димера
+ko_novi_petrivtsi	Новые Петровцы	Нові Петрівці	kyiv_oblast	r_kyiv_vyshhorod	50.625	30.448	VILLAGE	2.8	
+ko_stari_petrivtsi	Старые Петровцы	Старі Петрівці	kyiv_oblast	r_kyiv_vyshhorod	50.654	30.431	VILLAGE	2.6	
+ko_liutizh	Лютеж	Лютіж	kyiv_oblast	r_kyiv_vyshhorod	50.684	30.391	VILLAGE	2.6	
+ko_demydov	Демидов	Демидів	kyiv_oblast	r_kyiv_vyshhorod	50.713	30.339	VILLAGE	2.6	демидівка
+ko_kozarovychi	Козаровичи	Козаровичі	kyiv_oblast	r_kyiv_vyshhorod	50.752	30.348	VILLAGE	2.6	
+ko_hlibivka	Глебовка	Глібівка	kyiv_oblast	r_kyiv_vyshhorod	50.812	30.347	VILLAGE	2.5	
+ko_yasnohorodka_vy	Ясногородка	Ясногородка	kyiv_oblast	r_kyiv_vyshhorod	50.858	30.352	VILLAGE	2.4	
+ko_sukholuchchia	Сухолучье	Сухолуччя	kyiv_oblast	r_kyiv_vyshhorod	50.946	30.422	VILLAGE	2.5	
+ko_tolokun	Толокунь	Толокунь	kyiv_oblast	r_kyiv_vyshhorod	50.878	30.408	VILLAGE	2.4	
+ko_khotianivka	Хотяновка	Хотянівка	kyiv_oblast	r_kyiv_vyshhorod	50.619	30.553	VILLAGE	2.4	
+ko_novosilky_vy	Новосёлки	Новосілки	kyiv_oblast	r_kyiv_vyshhorod	50.629	30.601	VILLAGE	2.4	
+ko_nyzhcha_dubechnia	Низшая Дубечня	Нижча Дубечня	kyiv_oblast	r_kyiv_vyshhorod	50.674	30.631	VILLAGE	2.4	
+ko_vyshcha_dubechnia	Высшая Дубечня	Вища Дубечня	kyiv_oblast	r_kyiv_vyshhorod	50.719	30.654	VILLAGE	2.4	
+ko_pirnove	Пирново	Пірнове	kyiv_oblast	r_kyiv_vyshhorod	50.753	30.674	VILLAGE	2.4	
+ko_voropaiv	Воропаев	Воропаїв	kyiv_oblast	r_kyiv_vyshhorod	50.779	30.718	VILLAGE	2.4	
+ko_zhukyn	Жукин	Жукин	kyiv_oblast	r_kyiv_vyshhorod	50.822	30.728	VILLAGE	2.4	
+ko_bodenky	Боденьки	Боденьки	kyiv_oblast	r_kyiv_vyshhorod	50.844	30.752	VILLAGE	2.2	
+ko_lebedivka_vy	Лебедевка	Лебедівка	kyiv_oblast	r_kyiv_vyshhorod	50.697	30.531	VILLAGE	2.3	
+ko_katuzhankа	Катюжанка	Катюжанка	kyiv_oblast	r_kyiv_vyshhorod	50.806	30.147	VILLAGE	2.6	
+ko_fenevychi	Феневичи	Феневичі	kyiv_oblast	r_kyiv_vyshhorod	50.847	30.085	VILLAGE	2.5	
+ko_lytvynivka	Литвиновка	Литвинівка	kyiv_oblast	r_kyiv_vyshhorod	50.726	30.205	VILLAGE	2.3	
+ko_abramivka	Абрамовка	Абрамівка	kyiv_oblast	r_kyiv_vyshhorod	50.715	30.078	VILLAGE	2.2	
+ko_pribirsk	Приборск	Прибірськ	kyiv_oblast	r_kyiv_vyshhorod	51.011	29.972	VILLAGE	2.4	
+ko_orane	Ораное	Оране	kyiv_oblast	r_kyiv_vyshhorod	51.031	30.132	VILLAGE	2.4	
+ko_sukachi	Сукачи	Сукачі	kyiv_oblast	r_kyiv_vyshhorod	50.905	29.932	VILLAGE	2.2	
+ko_kuhari	Кухари	Кухарі	kyiv_oblast	r_kyiv_vyshhorod	50.817	29.605	VILLAGE	2.4	
+ko_blidcha	Блидча	Блідча	kyiv_oblast	r_kyiv_vyshhorod	50.849	29.749	VILLAGE	2.2	
+ko_obukhovychi	Обуховичи	Обуховичі	kyiv_oblast	r_kyiv_vyshhorod	51.055	29.798	VILLAGE	2.4	
+ko_shpili	Шпили	Шпилі	kyiv_oblast	r_kyiv_vyshhorod	50.988	29.882	VILLAGE	2.2	
+ko_krasiatychi	Красятичи	Красятичі	kyiv_oblast	r_kyiv_vyshhorod	51.076	29.635	VILLAGE	2.8	поліське
+ko_vovchkiv	Волчков	Вовчків	kyiv_oblast	r_kyiv_vyshhorod	51.112	29.555	VILLAGE	2.2	
+ko_hornostaipil	Горностайполь	Горностайпіль	kyiv_oblast	r_kyiv_vyshhorod	51.076	30.245	VILLAGE	2.5	
+ko_strakholissia	Страхолесье	Страхолісся	kyiv_oblast	r_kyiv_vyshhorod	51.076	30.391	VILLAGE	2.4	
+ko_dytiatky	Дитятки	Дитятки	kyiv_oblast	r_kyiv_vyshhorod	51.115	30.155	VILLAGE	2.4	
+ko_chornobyl	Чернобыль	Чорнобиль	kyiv_oblast	r_kyiv_vyshhorod	51.276	30.222	DISTRICT_TOWN	3.6	чорнобиль,чернобыль
+ko_prypiat	Припять	Прип'ять	kyiv_oblast	r_kyiv_vyshhorod	51.406	30.054	DISTRICT_TOWN	3.2	чаэс,чаес
+
+# === КИЇВСЬКА ОБЛАСТЬ: БРОВАРСЬКИЙ РАЙОН ===
+ko_berezan	Березань	Березань	kyiv_oblast	r_kyiv_brovary	50.312	31.482	DISTRICT_TOWN	3.5	березані
+ko_baryshivka	Барышевка	Баришівка	kyiv_oblast	r_kyiv_brovary	50.354	31.326	DISTRICT_TOWN	3.2	баришівки
+ko_zhurivka	Згуровка	Згурівка	kyiv_oblast	r_kyiv_brovary	50.489	31.773	DISTRICT_TOWN	3.0	
+ko_velyka_dymerka	Великая Дымерка	Велика Димерка	kyiv_oblast	r_kyiv_brovary	50.592	30.916	VILLAGE	2.8	димерка
+ko_kalynivka_br	Калиновка (Бров.)	Калинівка	kyiv_oblast	r_kyiv_brovary	50.562	30.822	VILLAGE	2.6	калинівка бровар
+ko_kalyta	Калита	Калита	kyiv_oblast	r_kyiv_brovary	50.742	31.031	VILLAGE	2.6	
+ko_zazymia	Зазимье	Зазим'я	kyiv_oblast	r_kyiv_brovary	50.562	30.674	VILLAGE	2.5	
+ko_pohreby_br	Погребы	Погреби	kyiv_oblast	r_kyiv_brovary	50.548	30.640	VILLAGE	2.4	
+ko_pukhivka	Пуховка	Пухівка	kyiv_oblast	r_kyiv_brovary	50.610	30.720	VILLAGE	2.5	
+ko_rozhny	Рожны	Рожни	kyiv_oblast	r_kyiv_brovary	50.659	30.728	VILLAGE	2.4	
+ko_litky	Летки	Літки	kyiv_oblast	r_kyiv_brovary	50.696	30.746	VILLAGE	2.5	
+ko_litochky	Леточки	Літочки	kyiv_oblast	r_kyiv_brovary	50.737	30.779	VILLAGE	2.3	
+ko_kniazhychi	Княжичи	Княжичі	kyiv_oblast	r_kyiv_brovary	50.459	30.785	VILLAGE	2.5	
+ko_trebukhiv	Требухов	Требухів	kyiv_oblast	r_kyiv_brovary	50.481	30.897	VILLAGE	2.6	
+ko_krasylivka_br	Красиловка	Красилівка	kyiv_oblast	r_kyiv_brovary	50.525	30.892	VILLAGE	2.4	
+ko_hoholiv	Гоголев	Гоголів	kyiv_oblast	r_kyiv_brovary	50.523	31.022	VILLAGE	2.5	
+ko_rusaniv	Русанов	Русанів	kyiv_oblast	r_kyiv_brovary	50.504	31.148	VILLAGE	2.4	
+ko_svitylnia	Светильня	Світильня	kyiv_oblast	r_kyiv_brovary	50.556	31.084	VILLAGE	2.3	
+ko_ploske_br	Плоское	Плоске	kyiv_oblast	r_kyiv_brovary	50.555	31.031	VILLAGE	2.3	
+ko_bobryk	Бобрик	Бобрик	kyiv_oblast	r_kyiv_brovary	50.654	31.082	VILLAGE	2.4	
+ko_shevchenkove_br	Шевченково	Шевченкове	kyiv_oblast	r_kyiv_brovary	50.642	31.034	VILLAGE	2.4	
+ko_semypolky	Семиполки	Семиполки	kyiv_oblast	r_kyiv_brovary	50.720	30.935	VILLAGE	2.5	
+ko_bohdanivka_br	Богдановка	Богданівка	kyiv_oblast	r_kyiv_brovary	50.629	30.916	VILLAGE	2.4	
+ko_mokrets	Мокрец	Мокрець	kyiv_oblast	r_kyiv_brovary	50.684	31.158	VILLAGE	2.3	
+ko_rudnia_br	Рудня	Рудня	kyiv_oblast	r_kyiv_brovary	50.649	30.987	VILLAGE	2.2	
+ko_veselynivka	Веселиновка	Веселинівка	kyiv_oblast	r_kyiv_brovary	50.256	31.265	VILLAGE	2.3	
+ko_lukashi	Лукаши	Лукаші	kyiv_oblast	r_kyiv_brovary	50.453	31.425	VILLAGE	2.3	
+ko_korzhi	Коржи	Коржі	kyiv_oblast	r_kyiv_brovary	50.334	31.384	VILLAGE	2.3	
+ko_morozivka	Морозовка	Морозівка	kyiv_oblast	r_kyiv_brovary	50.351	31.201	VILLAGE	2.4	
+ko_bziv	Бзов	Бзів	kyiv_oblast	r_kyiv_brovary	50.333	31.148	VILLAGE	2.3	
+ko_dernovka	Дерновка	Дернівка	kyiv_oblast	r_kyiv_brovary	50.365	31.366	VILLAGE	2.2	
+ko_lukianivka	Лукьяновка	Лук'янівка	kyiv_oblast	r_kyiv_brovary	50.491	31.375	VILLAGE	2.3	
+ko_nov_oleksandrivka	Новая Александровка	Нова Олександрівка	kyiv_oblast	r_kyiv_brovary	50.562	31.682	VILLAGE	2.3	
+ko_usivka	Усовка	Усівка	kyiv_oblast	r_kyiv_brovary	50.464	31.564	VILLAGE	2.2	
+ko_stara_orzhytsia	Старая Оржица	Стара Оржиця	kyiv_oblast	r_kyiv_brovary	50.402	31.946	VILLAGE	2.3	
+ko_turivka	Туровка	Турівка	kyiv_oblast	r_kyiv_brovary	50.528	31.958	VILLAGE	2.3	
+
+# === КИЇВСЬКА ОБЛАСТЬ: БОРИСПІЛЬСЬКИЙ РАЙОН ===
+ko_voronkiv	Вороньков	Вороньків	kyiv_oblast	r_kyiv_boryspil	50.214	30.898	VILLAGE	2.7	
+ko_shchaslyve	Счастливое	Щасливе	kyiv_oblast	r_kyiv_boryspil	50.376	30.788	VILLAGE	2.4	
+ko_hora	Гора	Гора	kyiv_oblast	r_kyiv_boryspil	50.369	30.865	VILLAGE	2.5	
+ko_chubynske	Чубинское	Чубинське	kyiv_oblast	r_kyiv_boryspil	50.382	30.844	VILLAGE	2.3	
+ko_prolisky	Пролески	Проліски	kyiv_oblast	r_kyiv_boryspil	50.391	30.774	VILLAGE	2.2	
+ko_vel_oleksandrivka_bo	Большая Александровка	Велика Олександрівка	kyiv_oblast	r_kyiv_boryspil	50.393	30.831	VILLAGE	2.4	
+ko_martusivka	Мартусовка	Мартусівка	kyiv_oblast	r_kyiv_boryspil	50.312	30.858	VILLAGE	2.3	
+ko_revne	Ревное	Ревне	kyiv_oblast	r_kyiv_boryspil	50.289	30.838	VILLAGE	2.4	
+ko_hnidyn	Гнедин	Гнідин	kyiv_oblast	r_kyiv_boryspil	50.326	30.715	VILLAGE	2.5	
+ko_vyshenky	Вишенки	Вишеньки	kyiv_oblast	r_kyiv_boryspil	50.294	30.728	VILLAGE	2.5	
+ko_protsiv	Процево	Проців	kyiv_oblast	r_kyiv_boryspil	50.228	30.801	VILLAGE	2.5	
+ko_kyiliv	Кийлов	Кийлів	kyiv_oblast	r_kyiv_boryspil	50.146	30.875	VILLAGE	2.4	
+ko_holovuriv	Головуров	Головурів	kyiv_oblast	r_kyiv_boryspil	50.174	30.946	VILLAGE	2.4	
+ko_soshnykiv	Сошников	Сошників	kyiv_oblast	r_kyiv_boryspil	50.095	31.095	VILLAGE	2.4	
+ko_stare	Старое	Старе	kyiv_oblast	r_kyiv_boryspil	50.148	31.058	VILLAGE	2.4	
+ko_ivankiv_bo	Иванков (Бор.)	Іванків	kyiv_oblast	r_kyiv_boryspil	50.323	31.061	VILLAGE	2.5	
+ko_rohoziv	Рогозов	Рогозів	kyiv_oblast	r_kyiv_boryspil	50.232	31.045	VILLAGE	2.5	
+ko_liubartsi	Любарцы	Любарці	kyiv_oblast	r_kyiv_boryspil	50.254	31.148	VILLAGE	2.5	
+ko_senkivka	Сеньковка	Сеньківка	kyiv_oblast	r_kyiv_boryspil	50.453	31.031	VILLAGE	2.4	
+ko_dudarkiv	Дударков	Дударків	kyiv_oblast	r_kyiv_boryspil	50.443	30.949	VILLAGE	2.5	
+ko_kuchakiv	Кучаков	Кучаків	kyiv_oblast	r_kyiv_boryspil	50.369	31.101	VILLAGE	2.4	
+ko_tsybli	Цибли	Циблі	kyiv_oblast	r_kyiv_boryspil	49.988	31.564	VILLAGE	2.5	
+ko_divychky	Девички	Дівички	kyiv_oblast	r_kyiv_boryspil	50.092	31.268	VILLAGE	2.4	
+ko_yerkivtsi	Ерковцы	Єрківці	kyiv_oblast	r_kyiv_boryspil	50.118	31.261	VILLAGE	2.4	
+ko_stovpiahy	Столпяги	Стовп'яги	kyiv_oblast	r_kyiv_boryspil	50.036	31.348	VILLAGE	2.3	
+ko_tashan	Ташань	Ташань	kyiv_oblast	r_kyiv_boryspil	50.044	31.832	VILLAGE	2.5	
+ko_vel_karatul	Великая Каратуль	Велика Каратуль	kyiv_oblast	r_kyiv_boryspil	50.104	31.592	VILLAGE	2.3	
+ko_khotski	Хоцки	Хоцьки	kyiv_oblast	r_kyiv_boryspil	49.908	31.651	VILLAGE	2.4	
+ko_studenyky	Студеники	Студеники	kyiv_oblast	r_kyiv_boryspil	50.194	31.651	VILLAGE	2.4	
+ko_pereiaslavske	Переяславское	Переяславське	kyiv_oblast	r_kyiv_boryspil	50.254	31.689	VILLAGE	2.4	
+ko_kapustyntsi	Капустинцы	Капустинці	kyiv_oblast	r_kyiv_boryspil	50.095	31.898	VILLAGE	2.3	
+ko_supoiivka	Супоевка	Супоївка	kyiv_oblast	r_kyiv_boryspil	50.296	31.946	VILLAGE	2.3	
+ko_dvirkiwshchyna	Дворковщина	Двірківщина	kyiv_oblast	r_kyiv_boryspil	50.258	31.894	VILLAGE	2.3	
+ko_panfily	Панфилы	Панфіли	kyiv_oblast	r_kyiv_boryspil	50.214	31.734	VILLAGE	2.3	
+
+# === КИЇВСЬКА ОБЛАСТЬ: ОБУХІВСЬКИЙ РАЙОН ===
+ko_kagarlyk	Кагарлык	Кагарлик	kyiv_oblast	r_kyiv_obukhiv	49.855	30.824	DISTRICT_TOWN	3.6	кагарлика
+ko_myronivka	Мироновка	Миронівка	kyiv_oblast	r_kyiv_obukhiv	49.654	30.985	DISTRICT_TOWN	3.6	миронівки
+ko_bohuslav	Богуслав	Богуслав	kyiv_oblast	r_kyiv_obukhiv	49.546	30.875	DISTRICT_TOWN	3.6	богуслава
+ko_rzhyshchiv	Ржищев	Ржищів	kyiv_oblast	r_kyiv_obukhiv	49.963	31.045	DISTRICT_TOWN	3.4	ржищева
+ko_ukrainka	Украинка	Українка	kyiv_oblast	r_kyiv_obukhiv	50.146	30.742	DISTRICT_TOWN	3.4	трипілля,триполье
+ko_kozyn_ob	Козин	Козин	kyiv_oblast	r_kyiv_obukhiv	50.214	30.654	VILLAGE	2.7	плюти
+ko_trypillia	Триполье	Трипілля	kyiv_oblast	r_kyiv_obukhiv	50.119	30.774	VILLAGE	2.5	трипіллі
+ko_khalepia	Халепье	Халеп'я	kyiv_oblast	r_kyiv_obukhiv	50.098	30.822	VILLAGE	2.3	
+ko_vytachiv	Витачов	Витачів	kyiv_oblast	r_kyiv_obukhiv	50.111	30.880	VILLAGE	2.3	
+ko_staiky	Стайки	Стайки	kyiv_oblast	r_kyiv_obukhiv	50.068	30.905	VILLAGE	2.4	
+ko_hrebeni	Гребени	Гребені	kyiv_oblast	r_kyiv_obukhiv	50.038	30.961	VILLAGE	2.2	
+ko_hermanivka	Германовка	Германівка	kyiv_oblast	r_kyiv_obukhiv	49.969	30.542	VILLAGE	2.5	
+ko_hryhorivka_ob	Григоровка	Григорівка	kyiv_oblast	r_kyiv_obukhiv	50.056	30.614	VILLAGE	2.3	
+ko_pidhirtsi	Подгорцы	Підгірці	kyiv_oblast	r_kyiv_obukhiv	50.231	30.562	VILLAGE	2.4	
+ko_khodosivka	Ходосовка	Ходосівка	kyiv_oblast	r_kyiv_obukhiv	50.271	30.524	VILLAGE	2.4	
+ko_lisnyky	Лесники	Лісники	kyiv_oblast	r_kyiv_obukhiv	50.304	30.514	VILLAGE	2.4	
+ko_bezradychi	Новые Безрадичи	Нові Безрадичі	kyiv_oblast	r_kyiv_obukhiv	50.205	30.558	VILLAGE	2.4	безрадичі
+ko_kopachiv	Копачов	Копачів	kyiv_oblast	r_kyiv_obukhiv	50.104	30.482	VILLAGE	2.4	
+ko_vel_dmytrovychi	Великие Дмитровичи	Великі Дмитровичі	kyiv_oblast	r_kyiv_obukhiv	50.197	30.525	VILLAGE	2.3	
+ko_hlevakha	Глеваха	Глеваха	kyiv_oblast	r_kyiv_obukhiv	50.267	30.324	VILLAGE	2.8	
+ko_kalynivka_va	Калиновка (Вас.)	Калинівка	kyiv_oblast	r_kyiv_obukhiv	50.234	30.228	VILLAGE	2.6	калинівка васильк
+ko_danylivka_va	Даниловка	Данилівка	kyiv_oblast	r_kyiv_obukhiv	50.264	30.211	VILLAGE	2.4	
+ko_krushynka	Крушинка	Крушинка	kyiv_oblast	r_kyiv_obukhiv	50.236	30.371	VILLAGE	2.3	
+ko_putrivka	Путровка	Путрівка	kyiv_oblast	r_kyiv_obukhiv	50.209	30.289	VILLAGE	2.4	
+ko_zdorivka	Здоровка	Здорівка	kyiv_oblast	r_kyiv_obukhiv	50.198	30.258	VILLAGE	2.3	
+ko_barakhty	Барахты	Барахти	kyiv_oblast	r_kyiv_obukhiv	50.119	30.369	VILLAGE	2.3	
+ko_mytnytsia	Мытница	Митниця	kyiv_oblast	r_kyiv_obukhiv	50.088	30.228	VILLAGE	2.4	
+ko_ksaverivka	Ксаверовка	Ксаверівка	kyiv_oblast	r_kyiv_obukhiv	50.044	30.214	VILLAGE	2.3	
+ko_hrebinky	Гребёнки	Гребінки	kyiv_oblast	r_kyiv_obukhiv	49.956	30.175	VILLAGE	2.7	
+ko_losiatyn	Лосятин	Лосятин	kyiv_oblast	r_kyiv_obukhiv	49.936	30.242	VILLAGE	2.3	
+ko_vin_stavy	Винницкие Ставы	Вінницькі Стави	kyiv_oblast	r_kyiv_obukhiv	49.994	30.265	VILLAGE	2.3	
+ko_karapyshi	Карапыши	Карапиші	kyiv_oblast	r_kyiv_obukhiv	49.654	30.824	VILLAGE	2.5	
+ko_rosava	Росава	Росава	kyiv_oblast	r_kyiv_obukhiv	49.669	30.946	VILLAGE	2.4	
+ko_potik	Поток	Потік	kyiv_oblast	r_kyiv_obukhiv	49.708	31.028	VILLAGE	2.4	
+ko_maslivka	Масловка	Маслівка	kyiv_oblast	r_kyiv_obukhiv	49.719	31.148	VILLAGE	2.4	
+ko_pustovity	Пустовиты	Пустовіти	kyiv_oblast	r_kyiv_obukhiv	49.726	30.858	VILLAGE	2.3	
+ko_zelenky	Зеленьки	Зеленьки	kyiv_oblast	r_kyiv_obukhiv	49.766	30.882	VILLAGE	2.4	
+ko_khokhitva	Хохитва	Хохітва	kyiv_oblast	r_kyiv_obukhiv	49.517	30.892	VILLAGE	2.3	
+ko_isaiky	Исайки	Ісайки	kyiv_oblast	r_kyiv_obukhiv	49.493	30.818	VILLAGE	2.3	
+ko_shchuchynka	Балыко-Щучинка	Балико-Щучинка	kyiv_oblast	r_kyiv_obukhiv	49.953	31.115	VILLAGE	2.3	
+
+# === КИЇВСЬКА ОБЛАСТЬ: ФАСТІВСЬКИЙ РАЙОН ===
+ko_boiarka	Боярка	Боярка	kyiv_oblast	r_kyiv_fastiv	50.329	30.296	DISTRICT_TOWN	3.6	боярки
+ko_hatne	Гатное	Гатне	kyiv_oblast	r_kyiv_fastiv	50.354	30.398	VILLAGE	2.5	
+ko_chabany	Чабаны	Чабани	kyiv_oblast	r_kyiv_fastiv	50.342	30.422	VILLAGE	2.5	
+ko_vita_poshtova	Вита-Почтовая	Віта-Поштова	kyiv_oblast	r_kyiv_fastiv	50.312	30.391	VILLAGE	2.4	
+ko_tarasivka_fa	Тарасовка	Тарасівка	kyiv_oblast	r_kyiv_fastiv	50.343	30.324	VILLAGE	2.5	
+ko_khotiv	Хотов	Хотів	kyiv_oblast	r_kyiv_fastiv	50.332	30.464	VILLAGE	2.5	
+ko_kruglik	Круглик	Круглик	kyiv_oblast	r_kyiv_fastiv	50.298	30.448	VILLAGE	2.3	
+ko_markhalivka	Мархалевка	Мархалівка	kyiv_oblast	r_kyiv_fastiv	50.273	30.371	VILLAGE	2.3	
+ko_maliutianka	Малютянка	Малютянка	kyiv_oblast	r_kyiv_fastiv	50.295	30.242	VILLAGE	2.3	
+ko_zabiria	Заборье	Забір'я	kyiv_oblast	r_kyiv_fastiv	50.314	30.214	VILLAGE	2.4	
+ko_zhornivka	Жорновка	Жорнівка	kyiv_oblast	r_kyiv_fastiv	50.318	30.148	VILLAGE	2.3	
+ko_dzvinkove	Звонковое	Дзвінкове	kyiv_oblast	r_kyiv_fastiv	50.298	30.088	VILLAGE	2.3	
+ko_plesetske	Плесецкое	Плесецьке	kyiv_oblast	r_kyiv_fastiv	50.228	30.118	VILLAGE	2.5	
+ko_kalynivka_fa	Калиновка (Фаст.)	Калинівка	kyiv_oblast	r_kyiv_fastiv	50.224	30.205	VILLAGE	2.5	
+ko_borova_fa	Боровая	Борова	kyiv_oblast	r_kyiv_fastiv	50.172	30.105	VILLAGE	2.6	мотовилівка
+ko_motovylivka	Мотовиловка	Мотовилівка	kyiv_oblast	r_kyiv_fastiv	50.148	30.118	VILLAGE	2.5	велика мотовилівка
+ko_byshiv	Бышев	Бишів	kyiv_oblast	r_kyiv_fastiv	50.264	29.882	VILLAGE	2.7	
+ko_yasnohorodka_fa	Ясногородка	Ясногородка	kyiv_oblast	r_kyiv_fastiv	50.273	29.969	VILLAGE	2.4	
+ko_hruzke	Грузское	Грузьке	kyiv_oblast	r_kyiv_fastiv	50.289	29.749	VILLAGE	2.3	
+ko_lyshnia	Лишня	Лишня	kyiv_oblast	r_kyiv_fastiv	50.298	29.882	VILLAGE	2.3	
+ko_vepryk	Веприк	Веприк	kyiv_oblast	r_kyiv_fastiv	50.104	29.782	VILLAGE	2.4	
+ko_didivshchyna	Дедовщина	Дідівщина	kyiv_oblast	r_kyiv_fastiv	50.148	29.749	VILLAGE	2.3	
+ko_kozhanka	Кожанка	Кожанка	kyiv_oblast	r_kyiv_fastiv	49.972	29.766	VILLAGE	2.6	
+ko_trylisy	Трилесы	Триліси	kyiv_oblast	r_kyiv_fastiv	49.994	29.844	VILLAGE	2.4	
+ko_pivni	Пивни	Півні	kyiv_oblast	r_kyiv_fastiv	50.008	29.718	VILLAGE	2.3	
+ko_fastivets	Фастовец	Фастівець	kyiv_oblast	r_kyiv_fastiv	50.056	30.044	VILLAGE	2.3	
+ko_dorohynka	Дорогинка	Дорогинка	kyiv_oblast	r_kyiv_fastiv	50.197	29.916	VILLAGE	2.3	
+ko_tomashivka	Томашовка	Томашівка	kyiv_oblast	r_kyiv_fastiv	50.174	29.812	VILLAGE	2.3	
+ko_vel_snitynka	Великая Снетинка	Велика Снітинка	kyiv_oblast	r_kyiv_fastiv	50.095	29.972	VILLAGE	2.4	
+ko_sorochyi_brid	Сорочий Брод	Сорочий Брід	kyiv_oblast	r_kyiv_fastiv	50.155	30.008	VILLAGE	2.2	
+
+# === КИЇВСЬКА ОБЛАСТЬ: БІЛОЦЕРКІВСЬКИЙ РАЙОН ===
+ko_skvyra	Сквира	Сквира	kyiv_oblast	r_kyiv_bila_tserkva	49.731	29.654	DISTRICT_TOWN	3.6	сквири
+ko_tarashcha	Тараща	Тараща	kyiv_oblast	r_kyiv_bila_tserkva	49.555	30.498	DISTRICT_TOWN	3.5	таращі
+ko_tetiiv	Тетиев	Тетіїв	kyiv_oblast	r_kyiv_bila_tserkva	49.369	29.689	DISTRICT_TOWN	3.5	тетієва
+ko_uzyn	Узин	Узин	kyiv_oblast	r_kyiv_bila_tserkva	49.824	30.442	DISTRICT_TOWN	3.3	узина
+ko_rokytne_ko	Ракитное	Рокитне	kyiv_oblast	r_kyiv_bila_tserkva	49.688	30.478	DISTRICT_TOWN	3.2	рокитного
+ko_stavyshche	Ставище	Ставище	kyiv_oblast	r_kyiv_bila_tserkva	49.391	30.191	DISTRICT_TOWN	3.2	ставища
+ko_volodarka	Володарка	Володарка	kyiv_oblast	r_kyiv_bila_tserkva	49.519	29.914	DISTRICT_TOWN	3.2	володарки
+ko_medvyn	Медвин	Медвин	kyiv_oblast	r_kyiv_bila_tserkva	49.418	30.782	VILLAGE	2.5	
+ko_ozerna	Озёрная	Озерна	kyiv_oblast	r_kyiv_bila_tserkva	49.644	30.118	VILLAGE	2.5	
+ko_fursy	Фурсы	Фурси	kyiv_oblast	r_kyiv_bila_tserkva	49.794	29.985	VILLAGE	2.5	
+ko_shkarivka	Шкаровка	Шкарівка	kyiv_oblast	r_kyiv_bila_tserkva	49.754	30.181	VILLAGE	2.4	
+ko_terezyne	Терезино	Терезине	kyiv_oblast	r_kyiv_bila_tserkva	49.858	30.112	VILLAGE	2.3	
+ko_trushky	Трушки	Трушки	kyiv_oblast	r_kyiv_bila_tserkva	49.748	29.998	VILLAGE	2.3	
+ko_mal_vilshanka	Малая Ольшанка	Мала Вільшанка	kyiv_oblast	r_kyiv_bila_tserkva	49.732	30.148	VILLAGE	2.3	
+ko_drozdу	Дрозды	Дрозди	kyiv_oblast	r_kyiv_bila_tserkva	49.878	29.985	VILLAGE	2.3	
+ko_ostriiky	Острийки	Острійки	kyiv_oblast	r_kyiv_bila_tserkva	49.792	30.324	VILLAGE	2.3	
+ko_syniava	Синява	Синява	kyiv_oblast	r_kyiv_bila_tserkva	49.654	30.464	VILLAGE	2.4	
+ko_olshanytsia	Ольшаница	Ольшаниця	kyiv_oblast	r_kyiv_bila_tserkva	49.708	30.618	VILLAGE	2.4	
+ko_zhytni_hory	Житные Горы	Житні Гори	kyiv_oblast	r_kyiv_bila_tserkva	49.732	30.448	VILLAGE	2.4	
+ko_busheve	Бушево	Бушеве	kyiv_oblast	r_kyiv_bila_tserkva	49.622	30.601	VILLAGE	2.3	
+ko_ostriv	Остров	Острів	kyiv_oblast	r_kyiv_bila_tserkva	49.648	30.384	VILLAGE	2.3	
+ko_shamraiivka	Шамраевка	Шамраївка	kyiv_oblast	r_kyiv_bila_tserkva	49.772	29.832	VILLAGE	2.4	
+ko_pustovarivka	Пустоваровка	Пустоварівка	kyiv_oblast	r_kyiv_bila_tserkva	49.669	29.782	VILLAGE	2.3	
+ko_buky_skv	Буки	Буки	kyiv_oblast	r_kyiv_bila_tserkva	49.835	29.654	VILLAGE	2.4	
+ko_rude_selo	Рудое Село	Руде Село	kyiv_oblast	r_kyiv_bila_tserkva	49.594	29.749	VILLAGE	2.3	
+ko_kashperivka	Кашперовка	Кашперівка	kyiv_oblast	r_kyiv_bila_tserkva	49.424	29.734	VILLAGE	2.4	
+ko_denykhivka	Дениховка	Денихівка	kyiv_oblast	r_kyiv_bila_tserkva	49.288	29.812	VILLAGE	2.4	
+ko_piatyhory	Пятигоры	П'ятигори	kyiv_oblast	r_kyiv_bila_tserkva	49.333	29.935	VILLAGE	2.4	
+ko_rozkishna	Роскошная	Розкішна	kyiv_oblast	r_kyiv_bila_tserkva	49.409	30.181	VILLAGE	2.3	
+ko_kivshovata	Ковшеватая	Ківшовата	kyiv_oblast	r_kyiv_bila_tserkva	49.488	30.582	VILLAGE	2.4	
+ko_luka_ta	Лука	Лука	kyiv_oblast	r_kyiv_bila_tserkva	49.555	30.718	VILLAGE	2.3	
+ko_tomylivka	Томиловка	Томилівка	kyiv_oblast	r_kyiv_bila_tserkva	49.742	30.242	VILLAGE	2.3	
+ko_pishchana	Песчаная	Піщана	kyiv_oblast	r_kyiv_bila_tserkva	49.718	30.165	VILLAGE	2.3	
+ko_khrapachi	Храпачи	Храпачі	kyiv_oblast	r_kyiv_bila_tserkva	49.832	30.254	VILLAGE	2.2	
+ko_chepyliivka	Чепилиевка	Чепиліївка	kyiv_oblast	r_kyiv_bila_tserkva	49.754	30.354	VILLAGE	2.2	
+ko_sukholisy	Сухолесы	Сухоліси	kyiv_oblast	r_kyiv_bila_tserkva	49.782	30.408	VILLAGE	2.2	
+ko_makiivka_ko	Макеевка	Макіївка	kyiv_oblast	r_kyiv_bila_tserkva	49.878	30.448	VILLAGE	2.2	
+ko_hlushky	Глушки	Глушки	kyiv_oblast	r_kyiv_bila_tserkva	49.878	30.205	VILLAGE	2.2	
+
+# === ЧЕРНІГІВСЬКА ОБЛАСТЬ (ВСІ РАЙОНИ) ===
+ch_horodnia	Городня	Городня	chernihiv	r_chn_chernihiv	51.891	31.594	DISTRICT_TOWN	3.4	
+ch_ripky	Репки	Ріпки	chernihiv	r_chn_chernihiv	51.797	31.092	VILLAGE	2.6	добрянка
+ch_dobrianka	Добрянка	Добрянка	chernihiv	r_chn_chernihiv	52.061	31.186	VILLAGE	2.4	
+ch_kozelets	Козелец	Козелець	chernihiv	r_chn_chernihiv	50.913	31.115	DISTRICT_TOWN	3.2	
+ch_oster	Остёр	Остер	chernihiv	r_chn_chernihiv	50.950	30.878	DISTRICT_TOWN	3.2	
+ch_desna	Десна	Десна	chernihiv	r_chn_chernihiv	50.928	30.761	VILLAGE	2.8	
+ch_kulykivka	Куликовка	Куликівка	chernihiv	r_chn_chernihiv	51.374	31.644	VILLAGE	2.6	
+ch_berezna	Березна	Березна	chernihiv	r_chn_chernihiv	51.571	31.782	VILLAGE	2.5	
+ch_sedniv	Седнев	Седнів	chernihiv	r_chn_chernihiv	51.645	31.564	VILLAGE	2.4	
+ch_liubech	Любеч	Любеч	chernihiv	r_chn_chernihiv	51.702	30.659	VILLAGE	2.5	
+ch_mykhailo_kots	Михайло-Коцюбинское	Михайло-Коцюбинське	chernihiv	r_chn_chernihiv	51.448	31.074	VILLAGE	2.4	
+ch_honcharivske	Гончаровское	Гончарівське	chernihiv	r_chn_chernihiv	51.302	30.925	VILLAGE	2.5	
+ch_snovsk	Сновск	Сновськ	chernihiv	r_chn_koriukivka	51.825	31.954	DISTRICT_TOWN	3.4	щорс
+ch_sosnytsia	Сосница	Сосниця	chernihiv	r_chn_koriukivka	51.525	32.498	VILLAGE	2.6	
+ch_kholmy	Холмы	Холми	chernihiv	r_chn_koriukivka	51.874	32.605	VILLAGE	2.4	
+ch_bobrovytsia	Бобровица	Бобровиця	chernihiv	r_chn_nizhyn	50.745	31.385	DISTRICT_TOWN	3.2	
+ch_nosivka	Носовка	Носівка	chernihiv	r_chn_nizhyn	50.932	31.582	DISTRICT_TOWN	3.2	
+ch_borzna	Борзна	Борзна	chernihiv	r_chn_nizhyn	51.253	32.428	DISTRICT_TOWN	3.2	
+ch_baturyп	Батурин	Батурин	chernihiv	r_chn_nizhyn	51.341	32.878	VILLAGE	2.6	батурин
+ch_losynivka	Лосиновка	Лосинівка	chernihiv	r_chn_nizhyn	50.836	31.918	VILLAGE	2.4	
+ch_komarivka	Комаровка	Комарівка	chernihiv	r_chn_nizhyn	51.248	32.135	VILLAGE	2.3	
+ch_semeniivka	Семёновка	Семенівка	chernihiv	r_chn_novhorod	52.178	32.582	DISTRICT_TOWN	3.4	
+ch_korop	Короп	Короп	chernihiv	r_chn_novhorod	51.566	32.958	VILLAGE	2.6	
+ch_ponornytsia	Понорница	Понорниця	chernihiv	r_chn_novhorod	51.720	32.852	VILLAGE	2.3	
+ch_gremiach	Гремяч	Грем'яч	chernihiv	r_chn_novhorod	52.334	33.285	VILLAGE	2.3	
+ch_ichnia	Ичня	Ічня	chernihiv	r_chn_pryluky	50.862	32.394	DISTRICT_TOWN	3.2	
+ch_varva	Варва	Варва	chernihiv	r_chn_pryluky	50.494	32.718	VILLAGE	2.6	
+ch_talalaivka	Талалаевка	Талалаївка	chernihiv	r_chn_pryluky	50.834	33.148	VILLAGE	2.5	
+ch_sribne	Сребное	Срібне	chernihiv	r_chn_pryluky	50.664	32.918	VILLAGE	2.5	
+ch_ladan	Ладан	Ладан	chernihiv	r_chn_pryluky	50.520	32.582	VILLAGE	2.5	
+ch_parafiivka	Парафиевка	Парафіївка	chernihiv	r_chn_pryluky	50.875	32.648	VILLAGE	2.4	
+
+# === СУМСЬКА ОБЛАСТЬ ===
+sm_vorozhba	Ворожба	Ворожба	sumy	r_sum_sumy	51.174	34.228	DISTRICT_TOWN	3.0	
+sm_krasnopillia	Краснополье	Краснопілля	sumy	r_sum_sumy	50.774	35.258	VILLAGE	2.7	
+sm_khhotin	Хотень	Хотінь	sumy	r_sum_sumy	51.074	34.782	VILLAGE	2.4	
+sm_yunakivka	Юнаковка	Юнаківка	sumy	r_sum_sumy	51.112	35.028	VILLAGE	2.4	
+sm_stepanivka_sm	Степановка	Степанівка	sumy	r_sum_sumy	50.945	34.624	VILLAGE	2.4	
+sm_nyzy	Низы	Низи	sumy	r_sum_sumy	50.774	34.774	VILLAGE	2.3	
+sm_myropillia	Мирополье	Миропілля	sumy	r_sum_sumy	51.028	35.254	VILLAGE	2.4	
+sm_buryn	Бурынь	Буринь	sumy	r_sum_konotop	51.197	33.831	DISTRICT_TOWN	3.2	
+sm_duboviazivka	Дубовязовка	Дубов'язівка	sumy	r_sum_konotop	51.124	33.368	VILLAGE	2.4	
+sm_vel_pysarivka	Великая Писаревка	Велика Писарівка	sumy	r_sum_okhtyrka	50.424	35.482	VILLAGE	2.6	
+sm_chupakhivka	Чупаховка	Чупахівка	sumy	r_sum_okhtyrka	50.382	34.594	VILLAGE	2.3	
+sm_kyrykivka	Кириковка	Кириківка	sumy	r_sum_okhtyrka	50.354	35.128	VILLAGE	2.3	
+sm_lypova_dolyna	Липовая Долина	Липова Долина	sumy	r_sum_romny	50.562	33.791	VILLAGE	2.5	
+sm_nedryhailiv	Недригайлов	Недригайлів	sumy	r_sum_romny	50.835	33.882	VILLAGE	2.5	
+sm_seredyna_buda	Середина-Буда	Середина-Буда	sumy	r_sum_shostka	52.186	34.035	DISTRICT_TOWN	3.2	
+sm_yampil_sm	Ямполь	Ямпіль	sumy	r_sum_shostka	51.948	33.782	VILLAGE	2.6	
+sm_svesa	Свесса	Свеса	sumy	r_sum_shostka	51.946	33.935	VILLAGE	2.5	
+sm_znob_novhorodske	Знобь-Новгородское	Зноб-Новгородське	sumy	r_sum_shostka	52.274	33.594	VILLAGE	2.4	
+sm_voronizh	Воронеж	Вороніж	sumy	r_sum_shostka	51.766	33.465	VILLAGE	2.5	
+sm_esman	Эсмань	Есмань	sumy	r_sum_shostka	51.774	34.064	VILLAGE	2.4	
+
+# === ЖИТОМИРСЬКА ОБЛАСТЬ ===
+zh_ozernе	Озёрное	Озерне	zhytomyr	r_zhy_zhytomyr	50.174	28.728	VILLAGE	2.6	озерне
+zh_oliivka	Олиевка	Оліївка	zhytomyr	r_zhy_zhytomyr	50.312	28.665	VILLAGE	2.3	
+zh_horoshiv	Хорошев	Хорошів	zhytomyr	r_zhy_zhytomyr	50.594	28.448	DISTRICT_TOWN	3.0	володарск-волынский
+zh_cherniakhiv	Черняхов	Черняхів	zhytomyr	r_zhy_zhytomyr	50.453	28.668	VILLAGE	2.6	
+zh_romaniv	Романов	Романів	zhytomyr	r_zhy_zhytomyr	50.148	27.935	VILLAGE	2.6	
+zh_liubar	Любар	Любар	zhytomyr	r_zhy_zhytomyr	49.918	27.766	VILLAGE	2.6	
+zh_brusyliv	Брусилов	Брусилів	zhytomyr	r_zhy_zhytomyr	50.282	29.528	VILLAGE	2.6	
+zh_andrushivka	Андрушёвка	Андрушівка	zhytomyr	r_zhy_berdychiv	50.025	29.028	DISTRICT_TOWN	3.2	
+zh_ruzhyn	Ружин	Ружин	zhytomyr	r_zhy_berdychiv	49.724	29.228	VILLAGE	2.6	
+zh_hryshkivtsi	Гришковцы	Гришковець	zhytomyr	r_zhy_berdychiv	49.935	28.582	VILLAGE	2.4	гришківці
+zh_yemilchyne	Емильчино	Ємільчине	zhytomyr	r_zhy_zviahel	50.874	27.805	VILLAGE	2.7	
+zh_horodnytsia	Городница	Городниця	zhytomyr	r_zhy_zviahel	50.808	27.324	VILLAGE	2.4	
+zh_narodychi	Народичи	Народичі	zhytomyr	r_zhy_korosten	51.205	29.082	VILLAGE	2.5	
+zh_irshansk	Иршанск	Іршанськ	zhytomyr	r_zhy_korosten	50.748	28.728	VILLAGE	2.5	
+zh_luhyny	Лугины	Лугини	zhytomyr	r_zhy_korosten	51.082	28.405	VILLAGE	2.5	
+zh_chopovychi	Чоповичи	Чоповичі	zhytomyr	r_zhy_korosten	50.835	28.954	VILLAGE	2.3	
+
+# === ВІННИЦЬКА ОБЛАСТЬ ===
+vn_lypovets	Липовец	Липовець	vinnytsia	r_vin_vinnytsia	49.214	29.058	DISTRICT_TOWN	3.0	
+vn_tyvriv	Тывров	Тиврів	vinnytsia	r_vin_vinnytsia	49.011	28.505	VILLAGE	2.5	
+vn_stryzhavka	Стрижавка	Стрижавка	vinnytsia	r_vin_vinnytsia	49.309	28.482	VILLAGE	2.5	
+vn_lityn	Литин	Літин	vinnytsia	r_vin_vinnytsia	49.328	28.082	VILLAGE	2.6	
+vn_orativ	Оратов	Оратів	vinnytsia	r_vin_vinnytsia	49.188	29.528	VILLAGE	2.5	
+vn_voronovytsia	Вороновица	Вороновиця	vinnytsia	r_vin_vinnytsia	49.105	28.682	VILLAGE	2.4	
+vn_teplyk	Теплик	Теплик	vinnytsia	r_vin_haisyn	48.665	29.749	VILLAGE	2.6	
+vn_trostianets_vn	Тростянец	Тростянець	vinnytsia	r_vin_haisyn	48.511	29.228	VILLAGE	2.6	
+vn_chechelnyk	Чечельник	Чечельник	vinnytsia	r_vin_haisyn	48.214	29.348	VILLAGE	2.5	
+vn_dashiv	Дашев	Дашів	vinnytsia	r_vin_haisyn	49.005	29.428	VILLAGE	2.4	
+vn_shpykiv	Шпиков	Шпиків	vinnytsia	r_vin_tulchyn	48.782	28.565	VILLAGE	2.4	
+vn_tomashpil	Томашполь	Томашпіль	vinnytsia	r_vin_tulchyn	48.546	28.514	VILLAGE	2.5	
+vn_kryzhopil	Крыжополь	Крижопіль	vinnytsia	r_vin_tulchyn	48.382	28.865	VILLAGE	2.6	
+vn_vapniarka	Вапнярка	Вапнярка	vinnytsia	r_vin_tulchyn	48.532	28.749	VILLAGE	2.5	
+vn_pishchanka_vn	Песчанка	Піщанка	vinnytsia	r_vin_tulchyn	48.204	28.888	VILLAGE	2.4	
+vn_bratslav	Брацлав	Брацлав	vinnytsia	r_vin_tulchyn	48.828	28.946	VILLAGE	2.5	
+vn_sharhorod	Шаргород	Шаргород	vinnytsia	r_vin_zhmerynka	48.748	28.082	DISTRICT_TOWN	3.0	
+vn_kopaihorod	Копайгород	Копайгород	vinnytsia	r_vin_zhmerynka	48.854	27.798	VILLAGE	2.3	
+vn_yampil_vn	Ямполь	Ямпіль	vinnytsia	r_vin_mohyliv	48.248	28.274	DISTRICT_TOWN	3.0	
+vn_murow_kurylivtsi	Мурованые Куриловцы	Муровані Курилівці	vinnytsia	r_vin_mohyliv	48.724	27.514	VILLAGE	2.5	
+vn_chernivtsi_vn	Черневцы	Чернівці	vinnytsia	r_vin_mohyliv	48.545	28.105	VILLAGE	2.4	
+vn_hlukhivtsi	Глуховцы	Глухівці	vinnytsia	r_vin_khmilnyk	49.774	28.718	VILLAGE	2.3	
+
+# === ЧЕРКАСЬКА ОБЛАСТЬ ===
+ck_kaniv	Канев	Канів	cherkasy	r_chk_cherkasy	49.748	31.464	DISTRICT_TOWN	3.5	канівська гес
+ck_korsun	Корсунь-Шевченковский	Корсунь-Шевченківський	cherkasy	r_chk_cherkasy	49.418	31.274	DISTRICT_TOWN	3.4	корсунь
+ck_horodyshche	Городище	Городище	cherkasy	r_chk_cherkasy	49.288	31.448	DISTRICT_TOWN	3.2	
+ck_kamianka_ck	Каменка	Кам'янка	cherkasy	r_chk_cherkasy	49.032	32.098	DISTRICT_TOWN	3.2	
+ck_chyhyryn	Чигирин	Чигирин	cherkasy	r_chk_cherkasy	49.082	32.654	DISTRICT_TOWN	3.2	
+ck_chornobai	Чернобай	Чорнобай	cherkasy	r_chk_zolotonosha	49.665	32.324	VILLAGE	2.6	
+ck_drabiv	Драбов	Драбів	cherkasy	r_chk_zolotonosha	49.958	32.148	VILLAGE	2.6	
+ck_helmiaziv	Гельмязов	Гельмязів	cherkasy	r_chk_zolotonosha	49.818	31.832	VILLAGE	2.4	
+ck_shramkivka	Шрамковка	Шрамківка	cherkasy	r_chk_zolotonosha	50.145	32.128	VILLAGE	2.3	
+ck_shpola	Шпола	Шпола	cherkasy	r_chk_zvenyhorodka	49.005	31.394	DISTRICT_TOWN	3.4	
+ck_vatutine	Багачево (Ватутино)	Багачеве	cherkasy	r_chk_zvenyhorodka	49.018	31.064	DISTRICT_TOWN	3.2	ватутіне,ватутино
+ck_talne	Тальное	Тальне	cherkasy	r_chk_zvenyhorodka	48.888	30.698	DISTRICT_TOWN	3.4	
+ck_lysyanka	Лысянка	Лисянка	cherkasy	r_chk_zvenyhorodka	49.254	30.824	VILLAGE	2.6	
+ck_yerky	Ерки	Єрки	cherkasy	r_chk_zvenyhorodka	48.988	30.994	VILLAGE	2.4	
+ck_katerynopil	Калинополь (Катеринополь)	Калинопіль	cherkasy	r_chk_zvenyhorodka	48.805	30.878	VILLAGE	2.5	катеринополь
+ck_zhashkiv	Жашков	Жашків	cherkasy	r_chk_uman	49.248	30.105	DISTRICT_TOWN	3.5	
+ck_khrystynivka	Христиновка	Христинівка	cherkasy	r_chk_uman	48.814	29.968	DISTRICT_TOWN	3.3	
+ck_monastyryshche	Монастырище	Монастирище	cherkasy	r_chk_uman	48.988	29.805	DISTRICT_TOWN	3.2	
+ck_mankivka	Маньковка	Маньківка	cherkasy	r_chk_uman	48.954	30.335	VILLAGE	2.6	
+ck_babanka	Бабанка	Бабанка	cherkasy	r_chk_uman	48.705	30.448	VILLAGE	2.3	
+
+# === ПОЛТАВСЬКА ОБЛАСТЬ ===
+pl_karlivka	Карловка	Карлівка	poltava	r_pol_poltava	49.454	35.128	DISTRICT_TOWN	3.2	
+pl_kobeliaky	Кобеляки	Кобеляки	poltava	r_pol_poltava	49.148	34.205	DISTRICT_TOWN	3.2	
+pl_zinkiv	Зеньков	Зіньків	poltava	r_pol_poltava	50.205	34.365	DISTRICT_TOWN	3.2	
+pl_dykanka	Диканька	Диканька	poltava	r_pol_poltava	49.824	34.528	VILLAGE	2.6	
+pl_reshetylivka	Решетиловка	Решетилівка	poltava	r_pol_poltava	49.562	34.074	DISTRICT_TOWN	3.0	
+pl_novi_sanzhary	Новые Санжары	Нові Санжари	poltava	r_pol_poltava	49.333	34.318	VILLAGE	2.6	
+pl_chutove	Чутово	Чутове	poltava	r_pol_poltava	49.718	35.168	VILLAGE	2.5	
+pl_kotelva	Котельва	Котельва	poltava	r_pol_poltava	50.062	34.758	VILLAGE	2.6	
+pl_opishnia	Опошня	Опішня	poltava	r_pol_poltava	49.958	34.614	VILLAGE	2.4	
+pl_horishni_plavni	Горишние Плавни	Горішні Плавні	poltava	r_pol_kremenchuk	49.018	33.648	DISTRICT_TOWN	3.6	комсомольск
+pl_hlobyne	Глобино	Глобине	poltava	r_pol_kremenchuk	49.388	33.258	DISTRICT_TOWN	3.2	
+pl_hradyzk	Градижск	Градизьк	poltava	r_pol_kremenchuk	49.235	33.135	VILLAGE	2.6	
+pl_kozelshchyna	Козельщина	Козельщина	poltava	r_pol_kremenchuk	49.214	33.832	VILLAGE	2.5	
+pl_semenivka_pl	Семёновка	Семенівка	poltava	r_pol_kremenchuk	49.588	33.182	VILLAGE	2.5	
+pl_khorol	Хорол	Хорол	poltava	r_pol_lubny	49.782	33.268	DISTRICT_TOWN	3.4	
+pl_pyriatyn	Пирятин	Пирятин	poltava	r_pol_lubny	50.236	32.505	DISTRICT_TOWN	3.4	
+pl_hrebinka	Гребёнка	Гребінка	poltava	r_pol_lubny	50.118	32.435	DISTRICT_TOWN	3.2	
+pl_orzhytsia	Оржица	Оржиця	poltava	r_pol_lubny	49.794	32.698	VILLAGE	2.5	
+pl_chornukhy	Чернухи	Чорнухи	poltava	r_pol_lubny	50.268	32.946	VILLAGE	2.4	
+pl_hadiach	Гадяч	Гадяч	poltava	r_pol_myrhorod	50.365	33.994	DISTRICT_TOWN	3.4	
+pl_lokhvytsia	Лохвица	Лохвиця	poltava	r_pol_myrhorod	50.358	33.268	DISTRICT_TOWN	3.2	
+pl_zavodske	Заводское	Заводське	poltava	r_pol_myrhorod	50.405	33.382	DISTRICT_TOWN	3.0	
+pl_shyshaky	Шишаки	Шишаки	poltava	r_pol_myrhorod	49.874	34.018	VILLAGE	2.5	
+pl_velyka_bahachka	Великая Багачка	Велика Багачка	poltava	r_pol_myrhorod	49.788	33.718	VILLAGE	2.5	
+
+# === ХАРКІВСЬКА ОБЛАСТЬ ===
+kh_derhachi	Дергачи	Дергачі	kharkiv	r_kha_kharkiv	50.112	36.118	DISTRICT_TOWN	3.4	
+kh_merefa	Мерефа	Мерефа	kharkiv	r_kha_kharkiv	49.818	36.058	DISTRICT_TOWN	3.4	
+kh_pivdenne_kh	Пивденное	Південне	kharkiv	r_kha_kharkiv	49.882	36.068	DISTRICT_TOWN	3.0	
+kh_nova_vodolaha	Новая Водолага	Нова Водолага	kharkiv	r_kha_kharkiv	49.718	35.874	VILLAGE	2.7	
+kh_lyptsi	Липцы	Липці	kharkiv	r_kha_kharkiv	50.205	36.418	VILLAGE	2.6	
+kh_kozacha_lopan	Казачья Лопань	Козача Лопань	kharkiv	r_kha_kharkiv	50.334	36.174	VILLAGE	2.5	
+kh_tsyrkuny	Циркуны	Циркуни	kharkiv	r_kha_kharkiv	50.088	36.382	VILLAGE	2.4	
+kh_slobozhanske_ch	Слобожанское	Слобожанське	kharkiv	r_kha_chuhuiv	49.594	36.528	VILLAGE	2.6	комсомольське
+kh_pechenehy	Печенеги	Печеніги	kharkiv	r_kha_chuhuiv	49.874	36.935	VILLAGE	2.6	
+kh_staryi_saltiv	Старый Салтов	Старий Салтів	kharkiv	r_kha_chuhuiv	50.074	36.805	VILLAGE	2.5	
+kh_eshar	Эсхар	Есхар	kharkiv	r_kha_chuhuiv	49.794	36.594	VILLAGE	2.4	
+kh_malynivka_ch	Малиновка	Малинівка	kharkiv	r_kha_chuhuiv	49.798	36.734	VILLAGE	2.4	
+kh_barvinkove	Барвенково	Барвінкове	kharkiv	r_kha_izium	48.905	37.018	DISTRICT_TOWN	3.2	
+kh_borova_iz	Боровая	Борова	kharkiv	r_kha_izium	49.378	37.624	VILLAGE	2.6	
+kh_donets_iz	Донец	Донець	kharkiv	r_kha_izium	49.511	36.554	VILLAGE	2.4	
+kh_savyntsi	Савинцы	Савинці	kharkiv	r_kha_izium	49.405	37.064	VILLAGE	2.4	
+kh_valky	Валки	Валки	kharkiv	r_kha_bohodukhiv	49.835	35.618	DISTRICT_TOWN	3.2	
+kh_zolochiv_kh	Золочев	Золочів	kharkiv	r_kha_bohodukhiv	50.282	35.982	VILLAGE	2.7	
+kh_krasnokutsk	Краснокутск	Краснокутськ	kharkiv	r_kha_bohodukhiv	50.055	35.154	VILLAGE	2.6	
+kh_kolomak	Коломак	Коломак	kharkiv	r_kha_bohodukhiv	49.835	35.305	VILLAGE	2.4	
+kh_berestyn	Берестин (Красноград)	Берестин	kharkiv	r_kha_berestyn	49.371	35.458	DISTRICT_TOWN	3.6	красноград
+kh_kehychivka	Кегичёвка	Кегичівка	kharkiv	r_kha_berestyn	49.282	35.758	VILLAGE	2.5	
+kh_sakhnovshchyna	Сахновщина	Сахновщина	kharkiv	r_kha_berestyn	49.148	35.874	VILLAGE	2.5	
+kh_zachepylivka	Зачепиловка	Зачепилівка	kharkiv	r_kha_berestyn	49.194	35.248	VILLAGE	2.4	
+kh_zlatopil	Златополь (Первомайский)	Златопіль	kharkiv	r_kha_lozova	49.388	36.218	DISTRICT_TOWN	3.5	первомайський
+kh_blyzniuky	Близнюки	Близнюки	kharkiv	r_kha_lozova	48.854	36.554	VILLAGE	2.5	
+kh_paniutyne	Панютино	Панютине	kharkiv	r_kha_lozova	48.935	36.265	VILLAGE	2.4	
+kh_vel_burluk	Великий Бурлук	Великий Бурлук	kharkiv	r_kha_kupiansk	50.055	37.382	VILLAGE	2.6	
+kh_dvorichna	Двуречная	Дворічна	kharkiv	r_kha_kupiansk	49.848	37.674	VILLAGE	2.5	
+kh_shevchenkove_kp	Шевченково	Шевченкове	kharkiv	r_kha_kupiansk	49.688	37.174	VILLAGE	2.5	
+kh_kovsharivka	Ковшаровка	Ківшарівка	kharkiv	r_kha_kupiansk	49.624	37.694	VILLAGE	2.5	
+
+# === ДНІПРОПЕТРОВСЬКА ОБЛАСТЬ ===
+dn_slobozhanske_dn	Слобожанское	Слобожанське	dnipro	r_dni_dnipro	48.532	35.074	VILLAGE	2.6	ювілейне
+dn_pidhorodne	Подгородное	Підгородне	dnipro	r_dni_dnipro	48.574	35.105	DISTRICT_TOWN	3.2	
+dn_novopokrovka_dn	Новопокровка	Новопокровка	dnipro	r_dni_dnipro	48.045	34.605	VILLAGE	2.5	
+dn_solone	Солёное	Солоне	dnipro	r_dni_dnipro	48.205	34.865	VILLAGE	2.6	
+dn_tsarychanka	Царичанка	Царичанка	dnipro	r_dni_dnipro	48.938	34.482	VILLAGE	2.6	
+dn_obukhivka_dn	Обуховка	Обухівка	dnipro	r_dni_dnipro	48.554	34.865	VILLAGE	2.4	кіровське
+dn_verkhnodniprovsk	Верхнеднепровск	Верхньодніпровськ	dnipro	r_dni_kamianske	48.645	34.335	DISTRICT_TOWN	3.3	
+dn_vilnohirsk	Вольногорск	Вільногірськ	dnipro	r_dni_kamianske	48.478	34.028	DISTRICT_TOWN	3.3	
+dn_piatykhatky	Пятихатки	П'ятихатки	dnipro	r_dni_kamianske	48.414	33.705	DISTRICT_TOWN	3.3	
+dn_krynychky	Кринички	Кринички	dnipro	r_dni_kamianske	48.374	34.465	VILLAGE	2.5	
+dn_apostolove	Апостолово	Апостолове	dnipro	r_dni_kryvyi_rih	47.665	33.718	DISTRICT_TOWN	3.3	
+dn_zelenodolsk	Зеленодольск	Зеленодольськ	dnipro	r_dni_kryvyi_rih	47.562	33.648	DISTRICT_TOWN	3.2	
+dn_shyroke	Широкое	Широке	dnipro	r_dni_kryvyi_rih	47.688	33.265	VILLAGE	2.5	
+dn_sofiivka_dn	Софиевка	Софіївка	dnipro	r_dni_kryvyi_rih	48.055	33.865	VILLAGE	2.5	
+dn_lozuvatka	Лозоватка	Лозуватка	dnipro	r_dni_kryvyi_rih	48.058	33.298	VILLAGE	2.4	
+dn_marhanets	Марганец	Марганець	dnipro	r_dni_nikopol	47.648	34.624	DISTRICT_TOWN	3.6	
+dn_pokrov_dn	Покров	Покров	dnipro	r_dni_nikopol	47.654	34.082	DISTRICT_TOWN	3.6	орджонікідзе
+dn_tomakivka	Томаковка	Томаківка	dnipro	r_dni_nikopol	47.818	34.749	VILLAGE	2.6	
+dn_chortomlyk	Чертомлык	Чортомлик	dnipro	r_dni_nikopol	47.624	34.148	VILLAGE	2.3	
+dn_mahdalynivka	Магдалиновка	Магдалинівка	dnipro	r_dni_samar	48.918	34.918	VILLAGE	2.6	
+dn_pereshchepyne	Перещепино	Перещепине	dnipro	r_dni_samar	49.014	35.365	DISTRICT_TOWN	3.0	
+dn_hubynykha	Губиниха	Губиниха	dnipro	r_dni_samar	48.805	35.254	VILLAGE	2.4	
+dn_ternivka	Терновка	Тернівка	dnipro	r_dni_pavlohrad	48.524	36.074	DISTRICT_TOWN	3.5	
+dn_yuriivka_dn	Юрьевка	Юр'ївка	dnipro	r_dni_pavlohrad	48.734	36.018	VILLAGE	2.5	
+dn_mezhyrich	Межирич	Межиріч	dnipro	r_dni_pavlohrad	48.554	35.718	VILLAGE	2.3	
+dn_shakhtarske	Шахтёрское	Шахтарське	dnipro	r_dni_synelnykove	48.348	36.405	DISTRICT_TOWN	3.5	першотравенськ
+dn_mezhova	Межевая	Межова	dnipro	r_dni_synelnykove	48.254	36.734	VILLAGE	2.6	
+dn_petropavlivka_dn	Петропавловка	Петропавлівка	dnipro	r_dni_synelnykove	48.453	36.448	VILLAGE	2.6	
+dn_pokrovske_dn	Покровское	Покровське	dnipro	r_dni_synelnykove	47.982	36.228	VILLAGE	2.6	
+dn_vasylkivka	Васильковка	Васильківка	dnipro	r_dni_synelnykove	48.205	36.018	VILLAGE	2.6	
+dn_prosiana	Просяная	Просяна	dnipro	r_dni_synelnykove	48.148	36.335	VILLAGE	2.4	
+dn_ilarionove	Яворницкое (Илларионово)	Яворницьке	dnipro	r_dni_synelnykove	48.405	35.274	VILLAGE	2.4	іларіонове
+
+# === ЗАПОРІЗЬКА ОБЛАСТЬ ===
+zp_vilniansk	Вольнянск	Вільнянськ	zaporizhzhia	r_zap_zaporizhzhia	47.946	35.432	DISTRICT_TOWN	3.2	
+zp_novomykolaivka	Новониколаевка	Новомиколаївка	zaporizhzhia	r_zap_zaporizhzhia	47.974	35.914	VILLAGE	2.6	
+zp_komyshuvakha	Камышеваха	Комишуваха	zaporizhzhia	r_zap_zaporizhzhia	47.714	35.514	VILLAGE	2.5	
+zp_kushuhum	Кушугум	Кушугум	zaporizhzhia	r_zap_zaporizhzhia	47.705	35.214	VILLAGE	2.5	балабине
+zp_bilenke	Беленькое	Біленьке	zaporizhzhia	r_zap_zaporizhzhia	47.624	35.048	VILLAGE	2.4	
+zp_dniprorudne	Днепрорудное	Дніпрорудне	zaporizhzhia	r_zap_vasylivka	47.382	34.988	DISTRICT_TOWN	3.2	
+zp_mykhailivka_zp	Михайловка	Михайлівка	zaporizhzhia	r_zap_vasylivka	47.274	35.224	VILLAGE	2.6	
+zp_stepnohirsk	Степногорск	Степногірськ	zaporizhzhia	r_zap_vasylivka	47.588	35.365	VILLAGE	2.5	
+zp_orikhiv	Орехов	Оріхів	zaporizhzhia	r_zap_polohy	47.568	35.782	DISTRICT_TOWN	3.3	
+zp_huliaipole	Гуляйполе	Гуляйполе	zaporizhzhia	r_zap_polohy	47.665	36.265	DISTRICT_TOWN	3.3	
+zp_komysh_zoria	Камыш-Заря	Комиш-Зоря	zaporizhzhia	r_zap_polohy	47.333	36.705	VILLAGE	2.4	
+zp_mal_tokmachka	Малая Токмачка	Мала Токмачка	zaporizhzhia	r_zap_polohy	47.532	35.898	VILLAGE	2.3	
+zp_yakymivka	Акимовка	Якимівка	zaporizhzhia	r_zap_melitopol	46.697	35.164	VILLAGE	2.7	
+zp_kyrylivka	Кирилловка	Кирилівка	zaporizhzhia	r_zap_melitopol	46.374	35.365	VILLAGE	2.6	
+zp_pryazovske	Приазовское	Приазовське	zaporizhzhia	r_zap_melitopol	46.734	35.635	VILLAGE	2.5	
+zp_vesele	Весёлое	Веселе	zaporizhzhia	r_zap_melitopol	47.018	34.918	VILLAGE	2.6	
+zp_prymorsk	Приморск	Приморськ	zaporizhzhia	r_zap_berdiansk	46.734	36.348	DISTRICT_TOWN	3.2	
+zp_chernihivka	Черниговка	Чернігівка	zaporizhzhia	r_zap_berdiansk	47.188	36.205	VILLAGE	2.5	
+
+# === ДОНЕЦЬКА ТА ЛУГАНСЬКА ОБЛАСТІ ===
+dn_krasnohorivka	Красногоровка	Красногорівка	donetsk	r_don_pokrovsk	48.005	37.514	DISTRICT_TOWN	3.0	
+dn_novohrodivka	Новогродовка	Новогродівка	donetsk	r_don_pokrovsk	48.197	37.335	DISTRICT_TOWN	3.0	
+dn_ukrain_do	Украинск	Українськ	donetsk	r_don_pokrovsk	48.095	37.365	DISTRICT_TOWN	2.9	
+dn_hirnyk	Горняк	Гірник	donetsk	r_don_pokrovsk	48.055	37.365	DISTRICT_TOWN	2.8	
+dn_oleksandrivka_do	Александровка	Олександрівка	donetsk	r_don_kramatorsk	48.718	36.905	VILLAGE	2.5	
+dn_mykolaivka_do	Николаевка	Миколаївка	donetsk	r_don_kramatorsk	48.854	37.768	DISTRICT_TOWN	3.0	
+dn_sviatohirsk	Святогорск	Святогірськ	donetsk	r_don_kramatorsk	49.035	37.564	DISTRICT_TOWN	3.0	
+dn_chasiv_yar	Часов Яр	Часів Яр	donetsk	r_don_bakhmut	48.591	37.835	DISTRICT_TOWN	3.0	
+dn_toretsk	Торецк	Торецьк	donetsk	r_don_bakhmut	48.395	37.848	DISTRICT_TOWN	3.3	
+dn_siversk	Северск	Сіверськ	donetsk	r_don_bakhmut	48.868	38.105	DISTRICT_TOWN	3.0	
+dn_soledar	Соледар	Соледар	donetsk	r_don_bakhmut	48.697	38.064	DISTRICT_TOWN	2.9	
+dn_velyka_novosilka	Великая Новосёлка	Велика Новосілка	donetsk	r_don_volnovakha	47.842	36.835	VILLAGE	2.7	
+dn_mangush	Мангуш	Мангуш	donetsk	r_don_mariupol	47.058	37.314	VILLAGE	2.6	
+dn_nikolske	Никольское	Нікольське	donetsk	r_don_mariupol	47.205	37.314	VILLAGE	2.6	
+dn_yenakiieve	Енакиево	Єнакієве	donetsk	r_don_horlivka	48.234	38.205	DISTRICT_TOWN	3.8	
+dn_khrestivka	Крестовка	Хрестівка	donetsk	r_don_horlivka	48.148	38.365	DISTRICT_TOWN	3.2	кіровське
+dn_snizhne	Снежное	Сніжне	donetsk	r_don_horlivka	48.032	38.765	DISTRICT_TOWN	3.5	
+dn_khartsyzk	Харцызск	Харцизьк	donetsk	r_don_donetsk	48.042	38.148	DISTRICT_TOWN	3.6	
+dn_avdiivka	Авдеевка	Авдіївка	donetsk	r_don_pokrovsk	48.138	37.749	DISTRICT_TOWN	3.2	
+lh_kreminna	Кременная	Кремінна	luhansk	r_luh_sievier	49.048	38.228	DISTRICT_TOWN	3.2	
+lh_popasna	Попасная	Попасна	luhansk	r_luh_sievier	48.634	38.374	DISTRICT_TOWN	3.2	
+lh_troitske_lh	Троицкое	Троїцьке	luhansk	r_luh_svatove	49.905	38.305	VILLAGE	2.6	
+lh_bilokurakyne	Белокуракино	Білокуракине	luhansk	r_luh_svatove	49.532	38.718	VILLAGE	2.6	
+lh_bilovodsk	Беловодск	Біловодськ	luhansk	r_luh_starobilsk	49.205	39.574	VILLAGE	2.6	
+lh_milove	Меловое	Мілове	luhansk	r_luh_starobilsk	49.374	40.132	VILLAGE	2.6	
+lh_novopskov	Айдар (Новопсков)	Айдар	luhansk	r_luh_starobilsk	49.532	39.098	VILLAGE	2.6	новопсков
+lh_shchastia	Счастье	Щастя	luhansk	r_luh_shchastia	48.738	39.228	DISTRICT_TOWN	3.0	
+lh_stanytsia_lh	Станица Луганская	Станиця Луганська	luhansk	r_luh_shchastia	48.665	39.465	VILLAGE	2.7	
+lh_antratsyt	Антрацит	Антрацит	luhansk	r_luh_rovenky	48.118	39.088	DISTRICT_TOWN	3.6	
+lh_krasnyi_luch	Хрустальный	Хрустальний	luhansk	r_luh_rovenky	48.132	38.928	DISTRICT_TOWN	3.8	красный луч
+lh_stakhanov	Кадиевка	Кадіївка	luhansk	r_luh_alchevsk	48.568	38.654	DISTRICT_TOWN	3.8	стаханов
+lh_krasnodon	Сорокино	Сорокине	luhansk	r_luh_dovzhansk	48.298	39.734	DISTRICT_TOWN	3.6	краснодон
+
+# === КІРОВОГРАДСЬКА ОБЛАСТЬ ===
+kr_znamenka_2	Знаменка Вторая	Знам'янка Друга	kirovohrad	r_kir_kropyvnytskyi	48.724	32.582	VILLAGE	2.4	
+kr_oleksandrivka_kr	Александровка	Олександрівка	kirovohrad	r_kir_kropyvnytskyi	48.965	32.234	VILLAGE	2.6	
+kr_novhorodka	Новгородка (Каменец)	Кам'янець	kirovohrad	r_kir_kropyvnytskyi	48.362	32.648	VILLAGE	2.6	новгородка
+kr_kompaniivka	Компанеевка	Компаніївка	kirovohrad	r_kir_kropyvnytskyi	48.248	32.205	VILLAGE	2.5	
+kr_ustynivka	Устиновка	Устинівка	kirovohrad	r_kir_kropyvnytskyi	47.954	32.535	VILLAGE	2.5	
+kr_subottsi	Субботцы	Суботці	kirovohrad	r_kir_kropyvnytskyi	48.654	32.498	VILLAGE	2.3	
+kr_pobuzke	Побугское	Побузьке	kirovohrad	r_kir_holovanivsk	48.165	30.598	VILLAGE	2.5	
+kr_blagovishchenske	Благовещенское	Благовіщенське	kirovohrad	r_kir_holovanivsk	48.333	30.228	DISTRICT_TOWN	3.0	ульяновка
+kr_novoarkhanhelsk	Новоархангельск	Новоархангельськ	kirovohrad	r_kir_holovanivsk	48.665	30.824	VILLAGE	2.6	
+kr_vilshanka	Ольшанка	Вільшанка	kirovohrad	r_kir_holovanivsk	48.248	30.865	VILLAGE	2.5	
+kr_zavallia	Завалье	Завалля	kirovohrad	r_kir_holovanivsk	48.205	30.008	VILLAGE	2.4	
+kr_novomyrhorod	Новомиргород	Новомиргород	kirovohrad	r_kir_novoukrainka	48.782	31.648	DISTRICT_TOWN	3.2	
+kr_dobrovelychkivka	Добровеличковка	Добровеличківка	kirovohrad	r_kir_novoukrainka	48.374	31.165	VILLAGE	2.6	
+kr_smoline	Смолино	Смоліне	kirovohrad	r_kir_novoukrainka	48.594	31.182	VILLAGE	2.5	
+kr_petrove	Петрово	Петрове	kirovohrad	r_kir_oleksandriia	48.348	33.265	VILLAGE	2.6	
+kr_onufriivka	Онуфриевка	Онуфріївка	kirovohrad	r_kir_oleksandriia	48.898	33.448	VILLAGE	2.5	
+kr_pavlis	Павлыш	Павлиш	kirovohrad	r_kir_oleksandriia	48.918	33.365	VILLAGE	2.4	
+kr_pantaivka	Пантаевка	Пантаївка	kirovohrad	r_kir_oleksandriia	48.674	32.898	VILLAGE	2.4	
+
+# === ОДЕСЬКА ОБЛАСТЬ ===
+od_bilyaivka	Беляевка	Біляївка	odesa	r_ode_odesa	46.482	30.205	DISTRICT_TOWN	3.4	
+od_ovidiopol	Овидиополь	Овідіополь	odesa	r_ode_odesa	46.248	30.435	DISTRICT_TOWN	3.2	
+od_teplodar	Теплодар	Теплодар	odesa	r_ode_odesa	46.505	30.324	DISTRICT_TOWN	3.0	
+od_dobroslav	Доброслав	Доброслав	odesa	r_ode_odesa	46.818	30.946	VILLAGE	2.6	комінтернівське
+od_avanhard	Авангард	Авангард	odesa	r_ode_odesa	46.465	30.618	VILLAGE	2.5	
+od_tairove	Таирово	Таїрове	odesa	r_ode_odesa	46.365	30.635	VILLAGE	2.4	
+od_fontanka	Фонтанка	Фонтанка	odesa	r_ode_odesa	46.562	30.865	VILLAGE	2.5	
+od_chabanka	Черноморское	Чорноморське	odesa	r_ode_odesa	46.588	30.935	VILLAGE	2.4	чабанка
+od_kuchurhan	Кучурган	Кучурган	odesa	r_ode_rozdelna	46.724	29.972	VILLAGE	2.5	
+od_lymanske	Лиманское	Лиманське	odesa	r_ode_rozdelna	46.665	29.969	VILLAGE	2.5	
+od_vel_mykhailivka	Великая Михайловка	Велика Михайлівка	odesa	r_ode_rozdelna	47.074	29.854	VILLAGE	2.6	
+od_zatoka	Затока	Затока	odesa	r_ode_bilhorod	46.074	30.464	VILLAGE	2.8	затоці
+od_karolino_buhaz	Каролино-Бугаз	Кароліно-Бугаз	odesa	r_ode_bilhorod	46.148	30.528	VILLAGE	2.5	
+od_serhiivka	Сергеевка	Сергіївка	odesa	r_ode_bilhorod	46.024	30.365	VILLAGE	2.5	
+od_sarata	Сарата	Сарата	odesa	r_ode_bilhorod	46.018	29.665	VILLAGE	2.6	
+od_starokozache	Староказачье	Старокозаче	odesa	r_ode_bilhorod	46.333	29.985	VILLAGE	2.4	
+od_prymorske_od	Приморское	Приморське	odesa	r_ode_bilhorod	45.705	29.805	VILLAGE	2.4	
+od_borodyno	Буджак (Бородино)	Буджак	odesa	r_ode_bolhrad	46.298	29.242	VILLAGE	2.4	бородіно
+od_suvorove	Катлабуг (Суворово)	Катлабуг	odesa	r_ode_izmail	45.574	28.972	VILLAGE	2.5	суворове
+od_orlivka	Орловка	Орлівка	odesa	r_ode_izmail	45.324	28.435	VILLAGE	2.4	
+od_zmiinyi	о. Змеиный	о. Зміїний	odesa	r_ode_izmail	45.255	30.204	VILLAGE	2.4	зміїний,змеиный
+od_ananiiv	Ананьев	Ананьїв	odesa	r_ode_podilsk	47.724	29.969	DISTRICT_TOWN	3.0	
+od_savran	Саврань	Саврань	odesa	r_ode_podilsk	48.132	30.082	VILLAGE	2.6	
+od_okny	Окны	Окни	odesa	r_ode_podilsk	47.532	29.464	VILLAGE	2.5	красні окни
+od_mykolaivka_od	Николаевка	Миколаївка	odesa	r_ode_berezivka	47.548	30.749	VILLAGE	2.5	
+od_ivanivka_od	Ивановка	Іванівка	odesa	r_ode_berezivka	46.974	30.464	VILLAGE	2.5	
+od_petrivka_od	Буялык	Буялик	odesa	r_ode_berezivka	46.918	30.705	VILLAGE	2.4	петрівка
+
+# === МИКОЛАЇВСЬКА ТА ХЕРСОНСЬКА ОБЛАСТІ ===
+mk_rybakivka	Рыбаковка	Рибаківка	mykolaiv	r_myk_mykolaiv	46.624	31.354	VILLAGE	2.4	
+mk_olshanske	Ольшанское	Ольшанське	mykolaiv	r_myk_mykolaiv	47.174	31.749	VILLAGE	2.4	
+mk_voskresenske	Воскресенское	Воскресенське	mykolaiv	r_myk_mykolaiv	47.005	32.148	VILLAGE	2.4	
+mk_bereznehuvate	Березнеговатое	Березнегувате	mykolaiv	r_myk_bashtanka	47.305	32.854	VILLAGE	2.6	
+mk_yelanets	Еланец	Єланець	mykolaiv	r_myk_voznesensk	47.705	31.848	VILLAGE	2.6	
+mk_bratske	Братское	Братське	mykolaiv	r_myk_voznesensk	47.865	31.574	VILLAGE	2.6	
+mk_oleksandrivka_mk	Александровка	Олександрівка	mykolaiv	r_myk_voznesensk	47.697	31.265	VILLAGE	2.4	
+mk_arbuzynsky	Мигия	Мигія	mykolaiv	r_myk_pervomaisk	48.032	30.946	VILLAGE	2.3	
+kh_antonivka	Антоновка	Антонівка	kherson	r_khe_kherson	46.682	32.734	VILLAGE	2.5	антонівський міст
+kh_komyshany	Камышаны	Комишани	kherson	r_khe_kherson	46.635	32.514	VILLAGE	2.4	
+kh_stanislav	Станислав	Станіслав	kherson	r_khe_kherson	46.562	32.148	VILLAGE	2.4	
+kh_daryivka	Дарьевка	Дар'ївка	kherson	r_khe_kherson	46.748	32.782	VILLAGE	2.3	
+kh_tiahynka	Тягинка	Тягинка	kherson	r_khe_beryslav	46.782	33.048	VILLAGE	2.4	
+kh_kozakke	Казацкое	Козацьке	kherson	r_khe_kakhovka	46.788	33.335	VILLAGE	2.4	веселе
+kh_hornastaivka	Горностаевка	Горностаївка	kherson	r_khe_kakhovka	47.005	33.734	VILLAGE	2.6	
+kh_vel_lepetikha	Великая Лепетиха	Велика Лепетиха	kherson	r_khe_kakhovka	47.165	33.935	VILLAGE	2.6	
+kh_askaniia	Аскания-Нова	Асканія-Нова	kherson	r_khe_kakhovka	46.454	33.865	VILLAGE	2.6	
+kh_tavriisk	Таврийск	Таврійськ	kherson	r_khe_kakhovka	46.754	33.418	DISTRICT_TOWN	3.0	
+kh_lazurne	Лазурное	Лазурне	kherson	r_khe_skadovsk	46.082	32.528	VILLAGE	2.5	
+kh_zaliznyi_port	Железный Порт	Залізний Порт	kherson	r_khe_skadovsk	46.124	32.288	VILLAGE	2.5	
+kh_khorly	Хорлы	Хорли	kherson	r_khe_skadovsk	46.082	33.298	VILLAGE	2.3	
+kh_ivanivka_kh	Ивановка	Іванівка	kherson	r_khe_henichesk	46.718	34.548	VILLAGE	2.5	
+kh_nyzhni_sirohozy	Нижние Серогозы	Нижні Сірогози	kherson	r_khe_henichesk	46.848	34.374	VILLAGE	2.5	
+kh_novooleksiivka	Новоалексеевка	Новоолексіївка	kherson	r_khe_henichesk	46.224	34.635	VILLAGE	2.5	
+
+# === ЗАХІДНА УКРАЇНА (ХМЕЛЬНИЦЬКА, РІВНЕНСЬКА, ВОЛИНСЬКА, ЛЬВІВСЬКА, ТЕРНОПІЛЬСЬКА, ІФ, ЧЕРНІВЦІ, ЗАКАРПАТТЯ) ===
+km_derazhnia	Деражня	Деражня	khmelnytskyi	r_khm_khmelnytskyi	49.265	27.435	DISTRICT_TOWN	3.0	
+km_letychiv	Летичев	Летичів	khmelnytskyi	r_khm_khmelnytskyi	49.388	27.624	VILLAGE	2.6	
+km_stara_syniava	Старая Синява	Стара Синява	khmelnytskyi	r_khm_khmelnytskyi	49.594	27.614	VILLAGE	2.5	
+km_teofipol	Теофиполь	Теофіполь	khmelnytskyi	r_khm_khmelnytskyi	49.835	26.405	VILLAGE	2.6	
+km_vinkivtsi	Виньковцы	Віньківці	khmelnytskyi	r_khm_khmelnytskyi	49.032	27.228	VILLAGE	2.5	
+km_yarmolyntsi	Ярмолинцы	Ярмолинці	khmelnytskyi	r_khm_khmelnytskyi	49.194	26.835	VILLAGE	2.6	
+km_bilohiria	Белогорье	Білогір'я	khmelnytskyi	r_khm_shepetivka	50.005	26.405	VILLAGE	2.5	
+km_hrytsiv	Грицев	Гриців	khmelnytskyi	r_khm_shepetivka	49.974	27.228	VILLAGE	2.4	
+km_nova_ushytsia	Новая Ушица	Нова Ушиця	khmelnytskyi	r_khm_kamianets	48.835	27.268	VILLAGE	2.6	
+km_chemerivtsi	Чемеровцы	Чемерівці	khmelnytskyi	r_khm_kamianets	49.011	26.354	VILLAGE	2.6	
+rv_klevan	Клевань	Клевань	rivne	r_rivne_rivne	50.748	25.972	VILLAGE	2.6	
+rv_korets	Корец	Корець	rivne	r_rivne_rivne	50.618	27.165	DISTRICT_TOWN	3.0	
+rv_hoshcha	Гоща	Гоща	rivne	r_rivne_rivne	50.594	26.674	VILLAGE	2.6	
+rv_volodymyrets	Владимирец	Володимирець	rivne	r_rivne_varash	51.418	26.148	VILLAGE	2.6	
+rv_zarichne	Заречное	Зарічне	rivne	r_rivne_varash	51.814	26.128	VILLAGE	2.6	
+rv_radyvyliv	Радивилов	Радивилів	rivne	r_rivne_dubno	50.124	25.254	DISTRICT_TOWN	3.0	
+rv_mlyniv	Млинов	Млинів	rivne	r_rivne_dubno	50.511	25.605	VILLAGE	2.6	
+rv_demydivka	Демидовка	Демидівка	rivne	r_rivne_dubno	50.424	25.335	VILLAGE	2.4	
+rv_rokytne_rv	Рокитное	Рокитне	rivne	r_rivne_sarny	51.282	27.214	VILLAGE	2.7	
+rv_dubrovytsia	Дубровица	Дубровиця	rivne	r_rivne_sarny	51.574	26.564	DISTRICT_TOWN	3.0	
+rv_klesiv	Клесов	Клесів	rivne	r_rivne_sarny	51.318	26.898	VILLAGE	2.5	
+vl_rozhyshe	Рожище	Рожище	volyn	r_volyn_lutsk	50.911	25.268	DISTRICT_TOWN	3.0	
+vl_kivertsi	Киверцы	Ківерці	volyn	r_volyn_lutsk	50.835	25.464	DISTRICT_TOWN	3.0	
+vl_horokhiv	Горохов	Горохів	volyn	r_volyn_lutsk	50.494	24.766	DISTRICT_TOWN	3.0	
+vl_berestechko	Берестечко	Берестечко	volyn	r_volyn_lutsk	50.354	25.112	DISTRICT_TOWN	2.8	
+vl_torchyn	Торчин	Торчин	volyn	r_volyn_lutsk	50.766	25.005	VILLAGE	2.5	
+vl_ustyluh	Устилуг	Устилуг	volyn	r_volyn_volodymyr	50.858	24.154	DISTRICT_TOWN	2.8	
+vl_ivanychi	Иваничи	Іваничі	volyn	r_volyn_volodymyr	50.635	24.365	VILLAGE	2.5	
+vl_shatsk	Шацк	Шацьк	volyn	r_volyn_kovel	51.494	23.928	VILLAGE	2.7	світязь
+vl_turiisk	Турийск	Турійськ	volyn	r_volyn_kovel	51.088	24.535	VILLAGE	2.6	
+vl_stara_vyzhivka	Старая Выжевка	Стара Вижівка	volyn	r_volyn_kovel	51.435	24.435	VILLAGE	2.5	
+vl_liubeshiv	Любешов	Любешів	volyn	r_volyn_kamin	51.766	25.498	VILLAGE	2.6	
+lv_vynnyky	Винники	Винники	lviv	r_lviv_lviv	49.814	24.132	DISTRICT_TOWN	3.0	
+lv_briukhovychi	Брюховичи	Брюховичі	lviv	r_lviv_lviv	49.905	23.946	VILLAGE	2.5	
+lv_kamianka_buzka	Каменка-Бугская	Кам'янка-Бузька	lviv	r_lviv_lviv	50.105	24.348	DISTRICT_TOWN	3.0	
+lv_pustomyty	Пустомыты	Пустомити	lviv	r_lviv_lviv	49.718	23.905	DISTRICT_TOWN	3.0	
+lv_peremyshliany	Перемышляны	Перемишляни	lviv	r_lviv_lviv	49.665	24.558	DISTRICT_TOWN	3.0	
+lv_bibirka	Бобрка	Бібрка	lviv	r_lviv_lviv	49.635	24.288	DISTRICT_TOWN	2.8	
+lv_mostyska	Мостиска	Мостиська	lviv	r_lviv_yavoriv	49.794	23.148	DISTRICT_TOWN	3.0	
+lv_rava_ruska	Рава-Русская	Рава-Руська	lviv	r_lviv_lviv	50.234	23.624	DISTRICT_TOWN	3.0	
+lv_shklo	Шкло	Шкло	lviv	r_lviv_yavoriv	49.954	23.535	VILLAGE	2.4	
+lv_sokal	Сокаль	Сокаль	lviv	r_lviv_sheptytskyi	50.482	24.282	DISTRICT_TOWN	3.2	
+lv_radekhiv	Радехов	Радехів	lviv	r_lviv_sheptytskyi	50.282	24.635	DISTRICT_TOWN	3.0	
+lv_belz	Белз	Белз	lviv	r_lviv_sheptytskyi	50.382	24.008	DISTRICT_TOWN	2.8	
+lv_busk	Буск	Буськ	lviv	r_lviv_zolochiv	49.965	24.614	DISTRICT_TOWN	3.0	
+lv_mykolaiv_lv	Николаев	Миколаїв	lviv	r_lviv_stryi	49.524	23.982	DISTRICT_TOWN	3.2	
+lv_zhidachiv	Жидачов	Жидачів	lviv	r_lviv_stryi	49.388	24.148	DISTRICT_TOWN	3.0	
+lv_khodoriv	Ходоров	Ходорів	lviv	r_lviv_stryi	49.405	24.314	DISTRICT_TOWN	3.0	
+lv_slavske	Славское	Славсько	lviv	r_lviv_stryi	48.848	23.448	VILLAGE	2.6	славське
+lv_turka	Турка	Турка	lviv	r_lviv_sambir	49.154	23.028	DISTRICT_TOWN	3.0	
+lv_staryi_sambir	Старый Самбор	Старий Самбір	lviv	r_lviv_sambir	49.443	23.005	DISTRICT_TOWN	3.0	
+lv_novyi_rozdil	Новый Роздол	Новий Розділ	lviv	r_lviv_stryi	49.465	24.132	DISTRICT_TOWN	3.2	
+tr_zbarazh	Збараж	Збараж	ternopil	r_ter_ternopil	49.665	25.782	DISTRICT_TOWN	3.2	
+tr_pidvolochysk	Подволочиск	Підволочиськ	ternopil	r_ter_ternopil	49.532	26.135	VILLAGE	2.6	
+tr_kozova	Козова	Козова	ternopil	r_ter_ternopil	49.435	25.148	VILLAGE	2.6	
+tr_pidhaitsi	Подгайцы	Підгайці	ternopil	r_ter_ternopil	49.274	25.135	DISTRICT_TOWN	2.8	
+tr_zboriv	Зборов	Зборів	ternopil	r_ter_ternopil	49.665	25.135	DISTRICT_TOWN	3.0	
+tr_pochaiv	Почаев	Почаїв	ternopil	r_ter_kremenets	50.005	25.505	DISTRICT_TOWN	3.0	
+tr_shumsk	Шумск	Шумськ	ternopil	r_ter_kremenets	50.118	26.118	DISTRICT_TOWN	3.0	
+tr_lanivtsi	Лановцы	Ланівці	ternopil	r_ter_kremenets	49.865	26.082	DISTRICT_TOWN	2.9	
+tr_borshchiv	Борщёв	Борщів	ternopil	r_ter_chortkiv	48.805	26.048	DISTRICT_TOWN	3.0	
+tr_zalishchyky	Залещики	Заліщики	ternopil	r_ter_chortkiv	48.645	25.734	DISTRICT_TOWN	3.0	
+tr_monastyryska	Монастыриска	Монастириська	ternopil	r_ter_chortkiv	49.088	25.165	DISTRICT_TOWN	2.9	
+tr_husiatyn	Гусятин	Гусятин	ternopil	r_ter_chortkiv	49.074	26.198	VILLAGE	2.6	
+tr_kopychyntsi	Копычинцы	Копичинці	ternopil	r_ter_chortkiv	49.105	25.914	DISTRICT_TOWN	2.9	
+if_rohatyn	Рогатин	Рогатин	ivano_frankivsk	r_ifr_ivano	49.411	24.605	DISTRICT_TOWN	3.0	
+if_halych	Галич	Галич	ivano_frankivsk	r_ifr_ivano	49.124	24.728	DISTRICT_TOWN	3.0	
+if_tysmenytsia	Тысменица	Тисмениця	ivano_frankivsk	r_ifr_ivano	48.905	24.848	DISTRICT_TOWN	3.0	
+if_tlumach	Тлумач	Тлумач	ivano_frankivsk	r_ifr_ivano	48.865	24.998	DISTRICT_TOWN	3.0	
+if_bolekhiv	Болехов	Болехів	ivano_frankivsk	r_ifr_kalush	49.065	23.848	DISTRICT_TOWN	3.0	
+if_rozhniativ	Рожнятов	Рожнятів	ivano_frankivsk	r_ifr_kalush	48.935	24.154	VILLAGE	2.5	
+if_horodenka	Городенка	Городенка	ivano_frankivsk	r_ifr_kolomyia	48.665	25.498	DISTRICT_TOWN	3.0	
+if_deliatyn	Делятин	Делятин	ivano_frankivsk	r_ifr_nadvirna	48.532	24.624	VILLAGE	2.6	
+if_vorokhta	Ворохта	Ворохта	ivano_frankivsk	r_ifr_nadvirna	48.288	24.564	VILLAGE	2.5	
+if_verkhovyna	Верховина	Верховина	ivano_frankivsk	r_ifr_verkhovyna	48.148	24.835	VILLAGE	2.6	
+if_yabluniv	Яблонов	Яблунів	ivano_frankivsk	r_ifr_kosiv	48.405	24.935	VILLAGE	2.4	
+cv_kitsman	Кицмань	Кіцмань	chernivtsi	r_chv_chernivtsi	48.443	25.758	DISTRICT_TOWN	3.0	
+cv_novoselytsia	Новоселица	Новоселиця	chernivtsi	r_chv_chernivtsi	48.214	26.265	DISTRICT_TOWN	3.0	
+cv_zastavna	Заставна	Заставна	chernivtsi	r_chv_chernivtsi	48.524	25.848	DISTRICT_TOWN	3.0	
+cv_hlyboka	Глубокая	Глибока	chernivtsi	r_chv_chernivtsi	48.088	25.928	VILLAGE	2.6	
+cv_kelmentsi	Кельменцы	Кельменці	chernivtsi	r_chv_dnistrovskyi	48.465	26.835	VILLAGE	2.6	
+cv_sokyriany	Сокиряны	Сокиряни	chernivtsi	r_chv_dnistrovskyi	48.448	27.418	DISTRICT_TOWN	3.0	
+cv_putyla	Путила	Путила	chernivtsi	r_chv_vyzhnytsia	47.994	25.088	VILLAGE	2.6	
+zk_svaliava	Свалява	Свалява	zakarpattia	r_zak_mukachevo	48.546	22.985	DISTRICT_TOWN	3.2	
+zk_volovets	Воловец	Воловець	zakarpattia	r_zak_mukachevo	48.718	23.182	VILLAGE	2.5	
+zk_irshava	Иршава	Іршава	zakarpattia	r_zak_khust	48.318	23.035	DISTRICT_TOWN	3.0	
+zk_mizhhiria	Межгорье	Міжгір'я	zakarpattia	r_zak_khust	48.532	23.498	VILLAGE	2.6	
+zk_perechyn	Перечин	Перечин	zakarpattia	r_zak_uzhhorod	48.738	22.464	DISTRICT_TOWN	2.9	
+zk_vel_bereznyi	Великий Березный	Великий Березний	zakarpattia	r_zak_uzhhorod	48.894	22.454	VILLAGE	2.5	
+zk_solotvyno	Солотвино	Солотвино	zakarpattia	r_zak_tiachiv	47.954	23.865	VILLAGE	2.6	
+zk_yasynia	Ясиня	Ясіня	zakarpattia	r_zak_rakhiv	48.268	24.348	VILLAGE	2.6	
+
+# === АР КРИМ ===
+cr_bilohirsk	Белогорск	Білогірськ	crimea	r_crm_bilohirsk	45.054	34.598	DISTRICT_TOWN	3.2	
+cr_sudak	Судак	Судак	crimea	r_crm_feodosia	44.854	34.974	DISTRICT_TOWN	3.4	
+cr_koktebel	Коктебель	Коктебель	crimea	r_crm_feodosia	44.962	35.242	VILLAGE	2.5	
+cr_staryi_krym	Старый Крым	Старий Крим	crimea	r_crm_feodosia	45.032	35.092	DISTRICT_TOWN	3.0	
+cr_shcholkine	Щёлкино	Щолкіне	crimea	r_crm_kerch	45.428	35.824	DISTRICT_TOWN	3.0	казантип
+cr_lenine	Еди-Кую (Ленино)	Єди-Кую	crimea	r_crm_kerch	45.298	35.768	VILLAGE	2.6	леніне,ленино
+cr_hvardiiske	Гвардейское	Гвардійське	crimea	r_crm_simferopol	45.118	34.018	VILLAGE	2.7	авіабаза гвардійське
+cr_mykolaivka_cr	Николаевка	Миколаївка	crimea	r_crm_simferopol	44.965	33.614	VILLAGE	2.4	
+cr_krasnohvardiiske	Курман	Курман	crimea	r_crm_kurman	45.494	34.288	VILLAGE	2.7	красногвардейское
+cr_nyzhnohirskyi	Нижнегорский	Нижньогірський	crimea	r_crm_bilohirsk	45.443	34.734	VILLAGE	2.6	
+cr_rozdelne_cr	Раздольное	Роздольне	crimea	r_crm_perekop	45.774	33.488	VILLAGE	2.6	
+cr_olek_kacha	Кача	Кача	crimea	r_crm_bakhchysarai	44.774	33.548	VILLAGE	2.6	аеродром кача
+cr_inkerman	Инкерман	Інкерман	crimea	r_crm_bakhchysarai	44.614	33.605	DISTRICT_TOWN	3.0	
+cr_foros	Форос	Форос	crimea	r_crm_yalta	44.388	33.782	VILLAGE	2.4	
+cr_hursuf	Гурзуф	Гурзуф	crimea	r_crm_yalta	44.546	34.282	VILLAGE	2.4	

@@ -102,7 +102,7 @@ class LiveAlertsFetcher {
                 if (matchedOblast != null) {
                     results.add(
                         LiveRegionAlert(
-                            raionId = if (matchedOblast.id == "kyiv_city") "r_kyiv_city" else null,
+                            raionId = null,
                             oblastId = matchedOblast.id,
                             regionName = regionName,
                             startedAtMillis = startedAt,
@@ -134,7 +134,7 @@ class LiveAlertsFetcher {
 
             results.add(
                 LiveRegionAlert(
-                    raionId = if (matchedOblast.id == "kyiv_city") "r_kyiv_city" else null,
+                    raionId = null,
                     oblastId = matchedOblast.id,
                     regionName = key,
                     startedAtMillis = startedAt,

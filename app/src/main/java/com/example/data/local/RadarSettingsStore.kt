@@ -3,6 +3,7 @@ package com.example.data.local
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -28,6 +29,8 @@ class RadarSettingsStore(private val context: Context) {
         val RETENTION_MINUTES = intPreferencesKey("retention_minutes")
         val VIBRATE_WATCHLIST = booleanPreferencesKey("vibrate_watchlist")
         val DEMO_MODE = booleanPreferencesKey("demo_mode")
+        val TARGET_SCALE = floatPreferencesKey("target_scale")
+        val ANIMATE_TARGET_MOTION = booleanPreferencesKey("animate_target_motion")
 
         val HOME_CITY_ID = stringPreferencesKey("home_city_id")
         val HOME_RAION_ID = stringPreferencesKey("home_raion_id")
@@ -92,6 +95,8 @@ class RadarSettingsStore(private val context: Context) {
             targetRetentionMinutes = prefs[Keys.RETENTION_MINUTES] ?: 35,
             vibrateOnWatchlistThreat = prefs[Keys.VIBRATE_WATCHLIST] ?: true,
             isDemoMode = prefs[Keys.DEMO_MODE] ?: false,
+            targetScale = (prefs[Keys.TARGET_SCALE] ?: 1.45f).coerceIn(0.8f, 2.2f),
+            animateTargetMotion = prefs[Keys.ANIMATE_TARGET_MOTION] ?: true,
             homeLocation = homeLocation,
             layers = MapLayersConfig(
                 showNationalBorder = prefs[Keys.LAYER_NATIONAL] ?: true,
@@ -136,6 +141,14 @@ class RadarSettingsStore(private val context: Context) {
 
     suspend fun updateDemoMode(enabled: Boolean) {
         context.radarDataStore.edit { it[Keys.DEMO_MODE] = enabled }
+    }
+
+    suspend fun updateTargetScale(scale: Float) {
+        context.radarDataStore.edit { it[Keys.TARGET_SCALE] = scale.coerceIn(0.8f, 2.2f) }
+    }
+
+    suspend fun updateAnimateTargetMotion(enabled: Boolean) {
+        context.radarDataStore.edit { it[Keys.ANIMATE_TARGET_MOTION] = enabled }
     }
 
     suspend fun updateHomeLocation(home: HomeLocation, autoScope: Boolean = true) {

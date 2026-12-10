@@ -3,6 +3,7 @@ package com.example.data.telegram
 import com.example.data.geo.CityBoundary
 import com.example.data.geo.CityGazetteerData
 import com.example.data.geo.GeoMath
+import com.example.data.geo.LatLon
 import com.example.data.geo.OblastPolygonsData
 import com.example.data.geo.RaionBoundariesData
 import com.example.data.model.LiveRegionAlert
@@ -36,10 +37,59 @@ object TargetGeoParser {
         RegexOption.IGNORE_CASE
     )
 
-    private val aliasEntries: List<Pair<String, CityBoundary>> by lazy {
-        CityGazetteerData.cities.flatMap { city ->
-            city.aliases.map { alias -> alias.lowercase() to city }
-        }.sortedByDescending { it.first.length }
+    private data class TokenSpan(val start: Int, val normalized: String)
+
+    private val aliasIndex: Map<String, List<CityBoundary>> by lazy {
+        val map = LinkedHashMap<String, MutableList<CityBoundary>>(CityGazetteerData.cities.size * 3)
+        for (city in CityGazetteerData.cities) {
+            for (rawAlias in city.aliases) {
+                val key = normalizePhraseKey(rawAlias)
+                if (key.length >= 2) {
+                    val list = map.getOrPut(key) { mutableListOf() }
+                    if (list.none { it.id == city.id }) {
+                        list.add(city)
+                    }
+                }
+            }
+        }
+        map
+    }
+
+    private fun normalizePhraseKey(raw: String): String {
+        val sb = StringBuilder(raw.length)
+        var lastSpace = true
+        for (ch in raw.lowercase()) {
+            if (ch.isLetterOrDigit() || ch == '\'' || ch == '’' || ch == '-') {
+                sb.append(if (ch == '’') '\'' else ch)
+                lastSpace = false
+            } else if (!lastSpace) {
+                sb.append(' ')
+                lastSpace = true
+            }
+        }
+        return sb.toString().trim()
+    }
+
+    private fun tokenize(lower: String): List<TokenSpan> {
+        val result = ArrayList<TokenSpan>(24)
+        var start = -1
+        val sb = StringBuilder()
+        for (i in lower.indices) {
+            val ch = lower[i]
+            val isTokenChar = ch.isLetterOrDigit() || ch == '\'' || ch == '’' || ch == '-'
+            if (isTokenChar) {
+                if (start < 0) start = i
+                sb.append(if (ch == '’') '\'' else ch)
+            } else if (start >= 0) {
+                result.add(TokenSpan(start, sb.toString()))
+                sb.setLength(0)
+                start = -1
+            }
+        }
+        if (start >= 0) {
+            result.add(TokenSpan(start, sb.toString()))
+        }
+        return result
     }
 
     fun parseMessage(
@@ -55,25 +105,6 @@ object TargetGeoParser {
         val threatType = classifyThreat(lower)
         val quantity = extractQuantity(lower)
 
-        val mentionedCities = findMentionedCities(lower)
-        var primaryCity = mentionedCities.firstOrNull()
-        var targetCity: CityBoundary? = null
-
-        val courseMatch = coursePhraseRegex.find(lower)
-        val courseTargetPhrase = courseMatch?.groupValues?.getOrNull(1)?.trim()
-        if (courseTargetPhrase != null) {
-            targetCity = aliasEntries.firstOrNull { (alias, _) ->
-                courseTargetPhrase.contains(alias)
-            }?.second
-        }
-        if (targetCity == null && mentionedCities.size >= 2) {
-            targetCity = mentionedCities[1]
-        }
-        if (primaryCity == targetCity && mentionedCities.size >= 2) {
-            primaryCity = mentionedCities[0]
-            targetCity = mentionedCities[1]
-        }
-
         val explicitlyMatchedRaions = RaionBoundariesData.raions.filter { raion ->
             raion.aliases.any { alias ->
                 if (alias.length <= 5) findWordStart(lower, alias) >= 0 else lower.contains(alias)
@@ -85,8 +116,46 @@ object TargetGeoParser {
             }
         }
 
-        val cityRaionIds = mentionedCities.map { it.raionId }
-        val mentionedRaionIds = (explicitlyMatchedRaions.map { it.id } + cityRaionIds).distinct()
+        val preferredOblasts = (
+            explicitlyMatchedOblasts.map { it.id } +
+                explicitlyMatchedRaions.map { it.oblastId } +
+                listOfNotNull(regionHint)
+            ).toSet()
+
+        val mentionedCities = findMentionedCities(lower, preferredOblasts)
+        var primaryCity = mentionedCities.firstOrNull()
+        var targetCity: CityBoundary? = null
+
+        val courseMatch = coursePhraseRegex.find(lower)
+        val courseTargetPhrase = courseMatch?.groupValues?.getOrNull(1)?.trim()
+        if (courseTargetPhrase != null) {
+            val phraseKey = normalizePhraseKey(courseTargetPhrase)
+            val courseTokens = phraseKey.split(' ').filter { it.isNotBlank() }
+            outer@ for (len in minOf(3, courseTokens.size) downTo 1) {
+                for (i in 0..(courseTokens.size - len)) {
+                    val key = courseTokens.subList(i, i + len).joinToString(" ")
+                    val cands = aliasIndex[key]
+                    if (cands != null) {
+                        targetCity = disambiguateCandidate(cands, preferredOblasts, mentionedCities)
+                        break@outer
+                    }
+                }
+            }
+        }
+        if (targetCity == null && mentionedCities.size >= 2) {
+            targetCity = mentionedCities.last()
+        }
+        if (primaryCity == targetCity && mentionedCities.size >= 2) {
+            primaryCity = mentionedCities[0]
+            targetCity = mentionedCities.last()
+        }
+
+        // CRITICAL: city "kyiv" alone does NOT restrict alerts to one Kyiv district —
+        // city-wide alerts apply to all 10 Kyiv City districts unless specific microdistricts/raions were mentioned!
+        val specificCityRaionIds = mentionedCities
+            .filter { it.id != "kyiv" }
+            .map { it.raionId }
+        val specificRaionIds = (explicitlyMatchedRaions.map { it.id } + specificCityRaionIds).distinct()
 
         val matchedOblast = primaryCity?.oblastId?.let { OblastPolygonsData.findOblastById(it) }
             ?: explicitlyMatchedRaions.firstOrNull()?.oblastId?.let { OblastPolygonsData.findOblastById(it) }
@@ -102,9 +171,32 @@ object TargetGeoParser {
         }
 
         val coordinate = primaryCity?.center ?: explicitlyMatchedRaions.firstOrNull()?.center ?: matchedOblast?.center
-        val resolvedRaionId = primaryCity?.raionId
-            ?: explicitlyMatchedRaions.firstOrNull()?.id
-            ?: coordinate?.let { RaionBoundariesData.findNearestRaion(it, matchedOblast?.id)?.id }
+        val resolvedRaionId = when {
+            primaryCity != null && primaryCity.id != "kyiv" -> primaryCity.raionId
+            explicitlyMatchedRaions.isNotEmpty() -> explicitlyMatchedRaions.first().id
+            primaryCity != null -> primaryCity.raionId
+            else -> coordinate?.let { RaionBoundariesData.findNearestRaion(it, matchedOblast?.id)?.id }
+        }
+
+        // Ordered point-to-point route extracted from message settlements
+        val routeCities = buildList {
+            addAll(mentionedCities)
+            if (targetCity != null && none { it.id == targetCity.id }) {
+                add(targetCity)
+            }
+        }
+        val routePoints = mutableListOf<LatLon>()
+        val routeLabels = mutableListOf<String>()
+        for (rc in routeCities) {
+            if (routePoints.isEmpty() || GeoMath.distanceKm(routePoints.last(), rc.center) >= 1.5) {
+                routePoints.add(rc.center)
+                routeLabels.add(rc.nameUk)
+            }
+        }
+        if (routePoints.isEmpty() && coordinate != null) {
+            routePoints.add(coordinate)
+            routeLabels.add(primaryCity?.nameUk ?: explicitlyMatchedRaions.firstOrNull()?.nameUk ?: matchedOblast?.nameUk ?: "")
+        }
 
         val (headingDeg, headingLabel) = resolveHeading(lower, primaryCity, targetCity)
 
@@ -118,7 +210,7 @@ object TargetGeoParser {
             quantity = quantity,
             oblastId = matchedOblast?.id,
             raionId = resolvedRaionId,
-            mentionedRaionIds = mentionedRaionIds,
+            mentionedRaionIds = specificRaionIds,
             mentionedOblastIds = mentionedOblastIds,
             cityId = primaryCity?.id,
             cityNameRu = primaryCity?.nameUk,
@@ -127,8 +219,80 @@ object TargetGeoParser {
             coordinate = coordinate,
             headingDegrees = headingDeg,
             headingLabel = headingLabel,
+            routePoints = routePoints,
+            routeLabels = routeLabels,
             isSimulated = isSimulated
         )
+    }
+
+    private fun disambiguateCandidate(
+        candidates: List<CityBoundary>,
+        preferredOblasts: Set<String>,
+        contextCities: List<CityBoundary>
+    ): CityBoundary {
+        if (candidates.size == 1) return candidates.first()
+        candidates.firstOrNull { it.oblastId in preferredOblasts }?.let { return it }
+        val contextOblasts = contextCities.map { it.oblastId }.toSet()
+        candidates.firstOrNull { it.oblastId in contextOblasts }?.let { return it }
+        // Prefer larger administrative tier / Kyiv Oblast hub if still ambiguous
+        return candidates.minWith(
+            compareBy<CityBoundary> { it.tier.ordinal }
+                .thenBy { if (it.oblastId == "kyiv_oblast" || it.oblastId == "kyiv_city") 0 else 1 }
+        )
+    }
+
+    private fun findMentionedCities(
+        lower: String,
+        preferredOblasts: Set<String>
+    ): List<CityBoundary> {
+        val tokens = tokenize(lower)
+        if (tokens.isEmpty()) return emptyList()
+
+        val rawMatches = ArrayList<Pair<Int, List<CityBoundary>>>()
+        var i = 0
+        while (i < tokens.size) {
+            var matchedLen = 0
+            var matchedCandidates: List<CityBoundary>? = null
+
+            val maxLen = minOf(3, tokens.size - i)
+            for (len in maxLen downTo 1) {
+                val phrase = buildString {
+                    for (k in 0 until len) {
+                        if (k > 0) append(' ')
+                        append(tokens[i + k].normalized)
+                    }
+                }
+                val cands = aliasIndex[phrase]
+                if (cands != null) {
+                    matchedLen = len
+                    matchedCandidates = cands
+                    break
+                }
+            }
+            if (matchedCandidates != null) {
+                rawMatches.add(tokens[i].start to matchedCandidates)
+                i += matchedLen
+            } else {
+                i++
+            }
+        }
+
+        if (rawMatches.isEmpty()) return emptyList()
+
+        // First pass: resolve unambiguous cities to enrich context oblast hints
+        val resolvedContext = rawMatches
+            .filter { it.second.size == 1 }
+            .map { it.second.first() }
+
+        val ordered = mutableListOf<CityBoundary>()
+        val usedIds = mutableSetOf<String>()
+        for ((_, cands) in rawMatches.sortedBy { it.first }) {
+            val chosen = disambiguateCandidate(cands, preferredOblasts, resolvedContext + ordered)
+            if (usedIds.add(chosen.id)) {
+                ordered.add(chosen)
+            }
+        }
+        return ordered
     }
 
     private fun classifyThreat(lower: String): ThreatType {
@@ -143,7 +307,7 @@ object TargetGeoParser {
             lower,
             "повітряна тривога", "повітряної тривоги", "повітряну тривогу",
             "воздушная тревога", "воздушной тревоги", "воздушную тревогу",
-            "тривога в", "тривога:", "тревога в", "тревога:",
+            "тривога в", "тривога у", "тривога:", "тревога в", "тревога:",
             "оголошено тривогу", "объявлена тревога",
             "підвищена небезпека", "загроза для", "угроза для"
         )
@@ -170,20 +334,6 @@ object TargetGeoParser {
         }
         if (containsAny(lower, "група", "группа", "несколько", "кілька", "рой", "десятки")) return 3
         return 1
-    }
-
-    private fun findMentionedCities(lower: String): List<CityBoundary> {
-        val found = mutableListOf<Pair<Int, CityBoundary>>()
-        val usedIds = mutableSetOf<String>()
-        for ((alias, city) in aliasEntries) {
-            if (city.id in usedIds) continue
-            val idx = findWordStart(lower, alias)
-            if (idx >= 0) {
-                usedIds.add(city.id)
-                found.add(idx to city)
-            }
-        }
-        return found.sortedBy { it.first }.map { it.second }
     }
 
     private fun findWordStart(text: String, word: String): Int {
@@ -259,7 +409,7 @@ object TargetGeoParser {
             }
         }
 
-        // 1. Telegram air-raid alert declarations (for districts/oblasts without specific moving weapon)
+        // 1. Telegram air-raid alert declarations (city-wide Kyiv applies to all 10 Kyiv districts)
         val telegramActiveAlertRaions = mutableMapOf<String, Pair<ThreatType, Long>>()
         for (msg in recentForAlerts) {
             if (msg.threatType != ThreatType.AIR_ALERT) continue
@@ -285,21 +435,20 @@ object TargetGeoParser {
             }
         }
 
-        // 2. Official real-time LiveAlertsFetcher alerts (pinpoint District alerts + Oblast fallback)
+        // 2. Official real-time LiveAlertsFetcher alerts (pinpoint District alerts + Kyiv/Oblast-wide fallback)
         val liveDistrictAlertRaions = mutableMapOf<String, LiveRegionAlert>()
         val oblastsWithLiveDistricts = liveAlerts.mapNotNull { if (it.raionId != null) it.oblastId else null }.toSet()
         for (alert in liveAlerts) {
             if (alert.raionId != null) {
                 liveDistrictAlertRaions[alert.raionId] = alert
             } else if (alert.oblastId != null && alert.oblastId !in oblastsWithLiveDistricts) {
-                // Oblast-wide alert when district-level breakdown wasn't reported separately
                 RaionBoundariesData.raions.filter { it.oblastId == alert.oblastId }.forEach { r ->
                     liveDistrictAlertRaions.putIfAbsent(r.id, alert)
                 }
             }
         }
 
-        // 3. Moving / discrete airborne target clustering
+        // 3. Moving / discrete airborne target clustering with chronological point-to-point waypoints
         val activeDetections = recentTargets.filter { msg ->
             val oblastClear = msg.oblastId?.let { latestClearByOblast[it] } ?: 0L
             val raionClear = msg.raionId?.let { latestClearByRaion[it] } ?: 0L
@@ -330,6 +479,7 @@ object TargetGeoParser {
 
         val rawTargets = clusters.mapIndexed { index, cluster ->
             val newest = cluster.maxBy { it.timestampMillis }
+            val chronological = cluster.sortedBy { it.timestampMillis }
             val channels = cluster.map { it.channelUsername }.distinct()
             val totalWeight = channels.sumOf { (channelWeights[it] ?: 1.0f).toDouble() }.toFloat()
             val ageMinutes = ((nowMillis - newest.timestampMillis) / 60_000f).coerceAtLeast(0f)
@@ -337,16 +487,47 @@ object TargetGeoParser {
             val confidence = ((0.52f + (totalWeight - 1f) * 0.18f).coerceIn(0.55f, 0.99f) * recencyFactor)
                 .coerceIn(0.40f, 0.99f)
 
-            val bestCity = cluster.firstNotNullOfOrNull { it.cityNameRu }
-            val bestRaion = cluster.firstNotNullOfOrNull { it.raionId }
+            val bestCity = newest.cityNameRu ?: cluster.firstNotNullOfOrNull { it.cityNameRu }
+            val bestRaion = (newest.raionId ?: cluster.firstNotNullOfOrNull { it.raionId })
                 ?.let { RaionBoundariesData.findRaionById(it)?.nameUk }
-            val bestOblast = cluster.firstNotNullOfOrNull { it.oblastId }
+            val bestOblast = (newest.oblastId ?: cluster.firstNotNullOfOrNull { it.oblastId })
                 ?.let { OblastPolygonsData.findOblastById(it)?.nameUk }
             val locationLabel = bestCity ?: bestRaion ?: bestOblast ?: "Сектор спостереження"
 
-            val destLabel = cluster.firstNotNullOfOrNull { it.targetCityNameRu }
-            val headingDeg = cluster.firstNotNullOfOrNull { it.headingDegrees }
-            val headingLbl = cluster.firstNotNullOfOrNull { it.headingLabel }
+            // Build chronological multi-point route across waypoints
+            val waypoints = mutableListOf<LatLon>()
+            val waypointLabels = mutableListOf<String>()
+            for (m in chronological) {
+                val pts = if (m.routePoints.isNotEmpty()) {
+                    m.routePoints.zip(m.routeLabels.ifEmpty { List(m.routePoints.size) { "" } })
+                } else {
+                    listOfNotNull(m.coordinate?.let { it to (m.cityNameRu ?: "") })
+                }
+                for ((pt, lbl) in pts) {
+                    val lastPt = waypoints.lastOrNull()
+                    val tooClose = lastPt != null && GeoMath.distanceKm(lastPt, pt) < 2.2
+                    if (!tooClose) {
+                        waypoints.add(pt)
+                        if (lbl.isNotBlank()) waypointLabels.add(lbl)
+                    } else if (lbl.isNotBlank() && waypointLabels.lastOrNull().isNullOrBlank()) {
+                        if (waypointLabels.isNotEmpty()) {
+                            waypointLabels[waypointLabels.lastIndex] = lbl
+                        } else {
+                            waypointLabels.add(lbl)
+                        }
+                    }
+                }
+            }
+
+            val destLabel = newest.targetCityNameRu ?: cluster.firstNotNullOfOrNull { it.targetCityNameRu }
+            val computedHeadingDeg = newest.headingDegrees
+                ?: cluster.firstNotNullOfOrNull { it.headingDegrees }
+                ?: if (waypoints.size >= 2) {
+                    GeoMath.bearingDegrees(waypoints[waypoints.size - 2], waypoints.last())
+                } else null
+            val headingLbl = newest.headingLabel
+                ?: cluster.firstNotNullOfOrNull { it.headingLabel }
+                ?: if (waypointLabels.size >= 2) "→ ${waypointLabels.last()}" else null
             val maxQty = cluster.maxOf { it.quantity }
 
             RadarTarget(
@@ -359,8 +540,10 @@ object TargetGeoParser {
                 cityId = newest.cityId,
                 locationLabel = locationLabel,
                 destinationLabel = destLabel,
-                headingDegrees = headingDeg,
+                headingDegrees = computedHeadingDeg,
                 headingLabel = headingLbl,
+                waypoints = waypoints,
+                waypointLabels = waypointLabels.distinct(),
                 lastSeenMillis = newest.timestampMillis,
                 confidence = confidence,
                 corroboratingChannels = channels,
@@ -387,10 +570,11 @@ object TargetGeoParser {
                     .mapNotNull { target ->
                         val distKm = GeoMath.distanceKm(target.coordinate, raion.center)
                         val maxRangeKm = if (target.threatType.estimatedSpeedKmh >= 700) 360.0 else 190.0
-                        if (distKm !in 12.0..maxRangeKm) return@mapNotNull null
+                        val minRangeKm = if (raion.oblastId == "kyiv_city") 2.5 else 12.0
+                        if (distKm !in minRangeKm..maxRangeKm) return@mapNotNull null
                         val bearingToRaion = GeoMath.bearingDegrees(target.coordinate, raion.center)
                         val deltaAngle = GeoMath.angularDifferenceDegrees(target.headingDegrees!!, bearingToRaion)
-                        if (deltaAngle > 26f) return@mapNotNull null
+                        if (deltaAngle > 28f) return@mapNotNull null
                         val etaMin = ((distKm / target.threatType.estimatedSpeedKmh) * 60.0).roundToInt().coerceAtLeast(1)
                         Triple(etaMin, target.threatType, target.locationLabel)
                     }
@@ -433,14 +617,15 @@ object TargetGeoParser {
             val speed = target.threatType.estimatedSpeedKmh
             if (heading != null && speed > 0) {
                 val maxRange = if (speed >= 700) 360.0 else 210.0
+                val minRange = if (target.oblastId == "kyiv_city") 2.5 else 12.0
                 val nextRaion = RaionBoundariesData.raions
                     .filter { it.id != target.raionId }
                     .mapNotNull { raion ->
                         val dist = GeoMath.distanceKm(target.coordinate, raion.center)
-                        if (dist !in 15.0..maxRange) return@mapNotNull null
+                        if (dist !in minRange..maxRange) return@mapNotNull null
                         val brng = GeoMath.bearingDegrees(target.coordinate, raion.center)
                         val diff = GeoMath.angularDifferenceDegrees(heading, brng)
-                        if (diff > 24f) return@mapNotNull null
+                        if (diff > 26f) return@mapNotNull null
                         val etaMin = ((dist / speed) * 60.0).roundToInt().coerceAtLeast(1)
                         Triple(etaMin, raion.nameUk, dist)
                     }
@@ -512,7 +697,7 @@ object TargetGeoParser {
         else -> RegionAlertState.CLEAR
     }
 
-    fun resolveHomeCoordinate(home: com.example.data.model.HomeLocation): com.example.data.geo.LatLon? {
+    fun resolveHomeCoordinate(home: com.example.data.model.HomeLocation): LatLon? {
         if (!home.isConfigured) return null
         return home.cityId?.let { CityGazetteerData.findCityById(it)?.center }
             ?: home.raionId?.let { RaionBoundariesData.findRaionById(it)?.center }
@@ -530,14 +715,17 @@ object TargetGeoParser {
         val homeRaion = home.raionId?.let { RaionBoundariesData.findRaionById(it) }
         val homeCoord = resolveHomeCoordinate(home)
 
+        val wholeKyivHome = home.cityId == "kyiv" || home.raionId == "r_kyiv_city" ||
+            (home.oblastId == "kyiv_city" && home.raionId == null && home.cityId == null)
         val matchesCity = home.cityId != null && target.cityId == home.cityId
-        val matchesRaion = home.raionId != null && target.raionId == home.raionId
+        val matchesRaion = home.raionId != null && home.raionId != "r_kyiv_city" && target.raionId == home.raionId
+        val matchesWholeKyiv = wholeKyivHome && target.oblastId == "kyiv_city"
         val matchesOblastDirect = home.raionId == null && home.cityId == null &&
             home.oblastId != null && target.oblastId == home.oblastId
         val ballisticSameOblast = target.threatType == ThreatType.BALLISTIC &&
             home.oblastId != null && target.oblastId == home.oblastId
 
-        if (matchesCity || matchesRaion || matchesOblastDirect || ballisticSameOblast) {
+        if (matchesCity || matchesRaion || matchesWholeKyiv || matchesOblastDirect || ballisticSameOblast) {
             return com.example.data.model.HomeRelevance(
                 isRelevant = true,
                 isDirectHit = true,
@@ -552,8 +740,11 @@ object TargetGeoParser {
         val matchesDestRaion = target.destinationLabel != null && homeRaion != null &&
             (homeRaion.nameUk.contains(target.destinationLabel, ignoreCase = true) ||
                 homeRaion.nameRu.contains(target.destinationLabel, ignoreCase = true))
+        val waypointNearHome = homeCoord != null && target.waypoints.any { wp ->
+            GeoMath.distanceKm(wp, homeCoord) <= 24.0
+        }
 
-        if (matchesDestCity || matchesDestRaion) {
+        if (matchesDestCity || matchesDestRaion || waypointNearHome) {
             val distKm = homeCoord?.let { GeoMath.distanceKm(target.coordinate, it) } ?: 50.0
             val speed = target.threatType.estimatedSpeedKmh.coerceAtLeast(150)
             val eta = ((distKm / speed) * 60.0).roundToInt().coerceAtLeast(1)
@@ -585,11 +776,10 @@ object TargetGeoParser {
             }
         }
 
-        // Nearby extreme threat within 35 km radius even without known heading
         if (homeCoord != null && GeoMath.distanceKm(target.coordinate, homeCoord) <= 35.0) {
-            val speed = target.threatType.estimatedSpeedKmh.coerceAtLeast(150)
+            val spd = target.threatType.estimatedSpeedKmh.coerceAtLeast(150)
             val distKm = GeoMath.distanceKm(target.coordinate, homeCoord)
-            val eta = ((distKm / speed) * 60.0).roundToInt().coerceAtLeast(1)
+            val eta = ((distKm / spd) * 60.0).roundToInt().coerceAtLeast(1)
             return com.example.data.model.HomeRelevance(
                 isRelevant = true,
                 isDirectHit = false,
@@ -612,7 +802,13 @@ object TargetGeoParser {
     ): Boolean {
         if (!home.isConfigured) return true
         if (home.cityId != null && (msg.cityId == home.cityId || msg.targetCityId == home.cityId)) return true
-        if (home.raionId != null && (msg.raionId == home.raionId || home.raionId in msg.mentionedRaionIds)) return true
+        if (home.raionId != null && home.raionId != "r_kyiv_city" &&
+            (msg.raionId == home.raionId || home.raionId in msg.mentionedRaionIds)
+        ) return true
+
+        val wholeKyivHome = (home.cityId == "kyiv" || home.raionId == "r_kyiv_city") &&
+            (msg.oblastId == "kyiv_city" || "kyiv_city" in msg.mentionedOblastIds)
+        if (wholeKyivHome) return true
 
         val onlyOblastConfigured = home.cityId == null && home.raionId == null
         val isWholeOblastMsg = msg.mentionedRaionIds.isEmpty() &&
@@ -632,6 +828,9 @@ object TargetGeoParser {
         val msgCoord = msg.coordinate
         val heading = msg.headingDegrees
         val speed = msg.threatType.estimatedSpeedKmh
+        if (homeCoord != null && msg.routePoints.any { GeoMath.distanceKm(it, homeCoord) <= 24.0 }) {
+            return true
+        }
         if (homeCoord != null && msgCoord != null) {
             val distKm = GeoMath.distanceKm(msgCoord, homeCoord)
             if (distKm <= 35.0 && msg.threatType != ThreatType.INFO) return true
@@ -648,14 +847,17 @@ object TargetGeoParser {
 
     fun generateShowcaseMessages(nowMillis: Long): List<ParsedTelegramMessage> {
         val scenarios = listOf(
-            2 to "3х БпЛА в районі Біла Церква, курс на Київ. Проходять Васильків.",
-            1 to "2х ударних БпЛА в районі Кременчук, курс на Черкаси.",
-            1 to "Крилата ракета в районі Кропивницький, курс на Вінниця!",
+            1 to "Повітряна тривога у м. Київ! Увага всім районам столиці.",
+            1 to "2х БпЛА над Оболонь, проліт через Поділ (Виноградар), курс на Печерськ.",
+            2 to "3х БпЛА: Біла Церква -> Узин -> Васильків -> Глеваха, курс на Київ.",
+            2 to "1х БпЛА з боку Бровари через Велика Димерка у бік Троєщина.",
+            1 to "2х ударних БпЛА у районі Кременчук через Сміла, курс на Черкаси.",
+            1 to "Крилата ракета в районі Кропивницький, курс на Умань та Вінниця!",
             2 to "Пуски КАБ у напрямку Харків та Чугуїв, в укриття!",
             3 to "4х БпЛА з акваторії моря у бік Одеса та Затока.",
             4 to "Розвід-БпЛА Орлан у районі Кривий Ріг.",
             5 to "Зафіксовано зліт МіГ-31К, балістична загроза для Житомир та Рівне.",
-            6 to "Повітряна тривога в Сумський район, Конотопський район та Шосткинський район!",
+            6 to "Повітряна тривога в Сумський район та Шосткинський район!",
             8 to "Львів: на даний момент чисто, локаційно загроз немає."
         )
         return scenarios.mapIndexed { idx, (minsAgo, text) ->
