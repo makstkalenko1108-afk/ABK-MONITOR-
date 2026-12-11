@@ -229,7 +229,6 @@ data class RadarSettings(
     val isDemoMode: Boolean = false,
     val targetScale: Float = 1.45f,
     val animateTargetMotion: Boolean = true,
-    val analyticsEnabled: Boolean = true,
     val homeLocation: HomeLocation = HomeLocation(),
     val layers: MapLayersConfig = MapLayersConfig(),
     val alerts: AlertSettings = AlertSettings()

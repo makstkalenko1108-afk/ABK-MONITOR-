@@ -9,7 +9,6 @@ import android.os.VibratorManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.alerts.RadarAlertEngine
-import com.example.analytics.AnalyticsTracker
 import com.example.data.geo.CityBoundary
 import com.example.data.geo.CityGazetteerData
 import com.example.data.geo.LatLon
@@ -270,12 +269,6 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     init {
-        AnalyticsTracker.initialize(application, enabled = true)
-        viewModelScope.launch {
-            repository.settingsFlow.collect { settings ->
-                AnalyticsTracker.setCollectionEnabled(settings.analyticsEnabled)
-            }
-        }
         viewModelScope.launch {
             repository.ensureInitialized()
             refreshNow()
@@ -307,13 +300,6 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
                     summary = summary
                 )
             }
-            val snap = uiState.value
-            AnalyticsTracker.logRadarRefresh(
-                targetsCount = snap.allTargets.size,
-                alertRaionsCount = snap.activeAlertRaionsCount,
-                isDemo = snap.settings.isDemoMode,
-                silent = silent
-            )
             if (!silent) {
                 val msg = if (summary.onlineChannels > 0 || summary.liveAlertsCount > 0) {
                     "ABK_MONITOR: оновлено (тривог: ${summary.liveAlertsCount}, подій: ${summary.fetchedPosts})"
@@ -326,20 +312,11 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setThreatFilter(type: ThreatType?) {
-        val next = if (filterState.value == type) null else type
-        filterState.value = next
-        AnalyticsTracker.logThreatFilter(next?.name ?: "ALL")
+        filterState.value = if (filterState.value == type) null else type
     }
 
     fun selectTarget(target: RadarTarget?) {
         selectionState.value = MapSelection(targetId = target?.id)
-        if (target != null) {
-            AnalyticsTracker.logTargetInspected(
-                threatType = target.threatType.name,
-                location = target.locationLabel,
-                estimatedSpeedKmh = target.estimatedSpeedKmh
-            )
-        }
     }
 
     fun selectCity(city: CityBoundary?) {
@@ -415,7 +392,6 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
                 displayLabel = city.nameUk
             )
             repository.updateHomeLocation(home, autoScope = true)
-            AnalyticsTracker.logHomeSectorChanged(city.nameUk, "city")
             focusOnCoordinate(city.center, 2.7f)
             showBanner("Моє місто: ${city.nameUk}. Сповіщення налаштовано під ваш сектор")
         }
@@ -430,7 +406,6 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
                 displayLabel = raion.nameUk
             )
             repository.updateHomeLocation(home, autoScope = true)
-            AnalyticsTracker.logHomeSectorChanged(raion.nameUk, "raion")
             focusOnCoordinate(raion.center, 2.4f)
             showBanner("Мій район: ${raion.nameUk}. Сповіщення налаштовано під ваш сектор")
         }
@@ -445,7 +420,6 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
                 displayLabel = oblast.nameUk
             )
             repository.updateHomeLocation(home, autoScope = true)
-            AnalyticsTracker.logHomeSectorChanged(oblast.nameUk, "oblast")
             focusOnCoordinate(oblast.center, 1.9f)
             showBanner("Мій регіон: ${oblast.nameUk}. Сповіщення налаштовано під ваш сектор")
         }
@@ -454,7 +428,6 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     fun clearHomeLocation() {
         viewModelScope.launch {
             repository.updateHomeLocation(HomeLocation(), autoScope = true)
-            AnalyticsTracker.logHomeSectorChanged("all_ukraine", "cleared")
             showBanner("Прив'язку до міста знято — показано всю Україну")
         }
     }
@@ -473,7 +446,6 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleChannel(username: String, enabled: Boolean) {
         viewModelScope.launch {
             repository.toggleChannel(username, enabled)
-            AnalyticsTracker.logChannelToggled(username, enabled)
         }
     }
 
@@ -481,7 +453,6 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val res = repository.addCustomChannel(input, title)
             res.onSuccess { ch ->
-                AnalyticsTracker.logChannelAdded(ch.username)
                 showBanner("Канал @${ch.username} додано (${ch.syncStatus.labelRu})")
             }.onFailure { err ->
                 showBanner(err.message ?: "Помилка додавання каналу")
@@ -524,7 +495,6 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     fun updateDemoMode(enabled: Boolean) {
         viewModelScope.launch {
             repository.updateDemoMode(enabled)
-            AnalyticsTracker.logDemoModeChanged(enabled)
             showBanner(
                 if (enabled) "Увімкнено демо-режим симуляції цілей"
                 else "Демо-режим вимкнено, показано лише реальні дані"
@@ -538,17 +508,6 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateAnimateTargetMotion(enabled: Boolean) {
         viewModelScope.launch { repository.updateAnimateTargetMotion(enabled) }
-    }
-
-    fun updateAnalyticsEnabled(enabled: Boolean) {
-        viewModelScope.launch {
-            AnalyticsTracker.setCollectionEnabled(enabled)
-            repository.updateAnalyticsEnabled(enabled)
-            showBanner(
-                if (enabled) "Google Analytics (GA4) увімкнено"
-                else "Google Analytics (GA4) призупинено"
-            )
-        }
     }
 
     fun updateLayers(transform: (MapLayersConfig) -> MapLayersConfig) {
