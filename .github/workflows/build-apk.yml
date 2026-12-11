@@ -62,7 +62,7 @@ jobs:
           if [ -f debug.keystore.base64 ]; then
             tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore || true
           fi
-          if [ ! -s debug.keystore ]; then
+          if [ ! -s debug.keystore ] || ! keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey >/dev/null 2>&1; then
             rm -f debug.keystore
             keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           fi
@@ -74,11 +74,20 @@ jobs:
 
       - name: Build Debug APK
         run: |
+          set +e
           if [ -f ./gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
             chmod +x ./gradlew
-            ./gradlew assembleDebug --no-daemon --stacktrace --max-workers=2 -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+            ./gradlew assembleDebug --no-daemon --console=plain --max-workers=2 -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1536m -Dfile.encoding=UTF-8" 2>&1 | tee /tmp/gradle-build.log
+            STATUS=${PIPESTATUS[0]}
           else
-            gradle assembleDebug --no-daemon --stacktrace --max-workers=2 -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+            gradle assembleDebug --no-daemon --console=plain --max-workers=2 -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1536m -Dfile.encoding=UTF-8" 2>&1 | tee /tmp/gradle-build.log
+            STATUS=${PIPESTATUS[0]}
+          fi
+          set -e
+          if [ "$STATUS" -ne 0 ]; then
+            echo "=== GRADLE FAILURE SUMMARY ==="
+            awk '/FAILURE: Build failed/{flag=1} flag{print; if (++count > 40) exit}' /tmp/gradle-build.log || tail -n 60 /tmp/gradle-build.log
+            exit "$STATUS"
           fi
 
       - name: Upload APK Artifact
