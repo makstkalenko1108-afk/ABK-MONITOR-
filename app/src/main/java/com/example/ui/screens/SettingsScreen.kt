@@ -63,6 +63,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.example.analytics.AnalyticsTracker
 import com.example.data.geo.CityBoundary
 import com.example.data.geo.OblastBoundary
 import com.example.data.geo.RaionBoundary
@@ -99,6 +100,7 @@ fun SettingsScreen(
     onUpdateDemoMode: (Boolean) -> Unit,
     onUpdateTargetScale: (Float) -> Unit,
     onUpdateAnimateTargetMotion: (Boolean) -> Unit,
+    onUpdateAnalyticsEnabled: (Boolean) -> Unit,
     onUpdateAlertSettings: ((AlertSettings) -> AlertSettings) -> Unit,
     onTestAudioAlert: () -> Unit,
     onTestNotification: () -> Unit,
@@ -616,6 +618,23 @@ fun SettingsScreen(
                     Text("Імпорт JSON", color = TextPrimary)
                 }
             }
+        }
+
+        // 5. Google Analytics (GA4)
+        SettingsCard(title = "Google Analytics (GA4)") {
+            Text(
+                text = "${AnalyticsTracker.GA4_PROPERTY_NAME} • Property ID: ${AnalyticsTracker.GA4_PROPERTY_ID}",
+                style = MaterialTheme.typography.labelMedium,
+                color = RadarGreen
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            AlertSwitchRow(
+                title = "Збір телеметрії та подій GA4",
+                subtitle = "Перегляди екранів, оновлення радара, активність у чаті та фільтри загроз",
+                checked = settings.analyticsEnabled,
+                testTag = "analytics_enabled_switch",
+                onCheckedChange = onUpdateAnalyticsEnabled
+            )
         }
 
         Spacer(modifier = Modifier.height(16.dp))
