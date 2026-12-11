@@ -248,10 +248,10 @@ class RadarRepository(context: Context) {
         channels: List<TelegramChannelInfo>
     ): List<ParsedTelegramMessage> {
         val channelMap = channels.associateBy { it.username }
-        return posts.mapNotNull { post ->
+        return posts.flatMap { post ->
             val ch = channelMap[post.channelUsername]
-            if (ch != null && !ch.isEnabled) return@mapNotNull null
-            TargetGeoParser.parseMessage(
+            if (ch != null && !ch.isEnabled) return@flatMap emptyList()
+            TargetGeoParser.parseMessageSegments(
                 id = post.id,
                 channelUsername = post.channelUsername,
                 channelTitle = post.channelTitle,

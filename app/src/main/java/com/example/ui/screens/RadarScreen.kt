@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -34,17 +35,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LocationCity
-import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
@@ -64,6 +63,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -74,12 +74,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.R
 import com.example.data.geo.CityBoundary
 import com.example.data.geo.CityTier
@@ -94,10 +100,15 @@ import com.example.data.model.RaionStatus
 import com.example.data.model.RegionAlertState
 import com.example.data.model.RegionStatus
 import com.example.data.model.ThreatType
+import com.example.data.repository.ChatRepository
 import com.example.data.telegram.TargetGeoParser
+import com.example.ui.ChatStreamState
+import com.example.ui.ChatViewModel
 import com.example.ui.RadarUiState
+import com.example.ui.auth.authStateFlow
 import com.example.ui.components.HomeLocationPickerSheet
 import com.example.ui.components.RadarMapCanvas
+import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.RadarBorderBright
 import com.example.ui.theme.RadarBorderSubtle
 import com.example.ui.theme.RadarCyan
@@ -106,11 +117,17 @@ import com.example.ui.theme.RadarGreen
 import com.example.ui.theme.RadarSurface
 import com.example.ui.theme.RadarSurfaceElevated
 import com.example.ui.theme.RadarSurfaceHighlight
-import com.example.ui.theme.TextMuted
+import com.example.ui.theme.TacticalCoordBg
+import com.example.ui.theme.TacticalCoordBorder
+import com.example.ui.theme.TacticalPanelBg
+import com.example.ui.theme.TacticalPanelBorderRed
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.ThreatAlertYellow
 import com.example.ui.theme.ThreatBallisticRed
 import com.example.ui.theme.ThreatUavAmber
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -140,6 +157,8 @@ fun RadarScreen(
     onUpdateLayers: ((MapLayersConfig) -> MapLayersConfig) -> Unit,
     onUpdateAnimateMotion: (Boolean) -> Unit,
     onEnableDemoMode: (Boolean) -> Unit,
+    onShareTargetToChat: (RadarTarget) -> Unit = {},
+    onOpenChat: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var currentZoom by remember { mutableFloatStateOf(1.04f) }
@@ -152,7 +171,7 @@ fun RadarScreen(
     val homeColor = when (uiState.homeSectorAlertState) {
         RegionAlertState.CRITICAL -> ThreatBallisticRed
         RegionAlertState.WARNING -> ThreatUavAmber
-        RegionAlertState.WATCH -> RadarCyan
+        RegionAlertState.WATCH -> ThreatAlertYellow
         RegionAlertState.CLEAR -> if (home.isConfigured) RadarGreen else RadarCyan
     }
 
@@ -253,11 +272,32 @@ fun RadarScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                val skyClear = uiState.totalTargetUnits == 0 && uiState.activeAlertRaionsCount == 0
+                                Surface(
+                                    color = if (skyClear) TacticalCoordBg else ThreatBallisticRed.copy(alpha = 0.22f),
+                                    shape = RoundedCornerShape(4.dp),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (skyClear) TacticalCoordBorder else TacticalPanelBorderRed
+                                    )
+                                ) {
+                                    Text(
+                                        text = if (skyClear) "ЧИСТЕ НЕБО" else "АКТИВНО: ${uiState.totalTargetUnits}",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontSize = 9.5.sp
+                                        ),
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (skyClear) RadarGreen else Color(0xFFFCA5A5),
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
                                 if (uiState.settings.isDemoMode) {
-                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Spacer(modifier = Modifier.width(5.dp))
                                     Surface(
                                         color = ThreatUavAmber.copy(alpha = 0.2f),
-                                        shape = RoundedCornerShape(6.dp),
+                                        shape = RoundedCornerShape(4.dp),
                                         border = BorderStroke(1.dp, ThreatUavAmber.copy(alpha = 0.8f))
                                     ) {
                                         Text(
@@ -453,6 +493,67 @@ fun RadarScreen(
                     }
                 }
             }
+
+            // Compact Red / Yellow Alert Legend Pill
+            Surface(
+                color = RadarSurface.copy(alpha = 0.80f),
+                shape = RoundedCornerShape(999.dp),
+                border = BorderStroke(1.dp, RadarBorderSubtle.copy(alpha = 0.85f)),
+                modifier = Modifier.testTag("map_alert_legend_pill")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(ThreatBallisticRed)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "Червона — тривога/ракета",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(ThreatUavAmber)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "Жовта — БпЛА/курс",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+                    }
+                }
+            }
+
+            // Floating Top-Left Tactical Terminal Inspector (shown when a target marker is tapped)
+            val selectedTarget = uiState.selectedTarget
+            AnimatedVisibility(
+                visible = selectedTarget != null,
+                enter = fadeIn() + slideInVertically(animationSpec = spring()) { -it / 4 },
+                exit = fadeOut() + slideOutVertically(animationSpec = spring()) { -it / 4 }
+            ) {
+                if (selectedTarget != null) {
+                    TargetDetailCard(
+                        target = selectedTarget,
+                        homeLocation = home,
+                        onShareToChat = { onShareTargetToChat(selectedTarget) },
+                        onClose = onClearSelection,
+                        modifier = Modifier.widthIn(max = 315.dp)
+                    )
+                }
+            }
         }
 
         // 3. Right Floating Vertical Control Rail
@@ -563,29 +664,33 @@ fun RadarScreen(
             }
         }
 
-        // 4. Bottom Dock: Inspector Cards OR Home Sector Live Summary
+        val hasBottomDetail = uiState.selectedCity != null ||
+            uiState.selectedRaion != null ||
+            uiState.selectedOblast != null
+
+        // 3b. Translucent Live Mini-Chat Feed Overlay above Bottom Dock (left of Coordinate HUD)
+        if (!hasBottomDetail) {
+            RadarLiveChatOverlay(
+                onOpenChat = onOpenChat,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 12.dp, bottom = 92.dp, end = 166.dp)
+            )
+        }
+
+        // 4. Bottom Dock: Regional Inspector Cards OR Home Sector Live Summary
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
-            val hasSelection = uiState.selectedTarget != null ||
-                uiState.selectedCity != null ||
-                uiState.selectedRaion != null ||
-                uiState.selectedOblast != null
-
             AnimatedVisibility(
-                visible = hasSelection,
+                visible = hasBottomDetail,
                 enter = slideInVertically(animationSpec = spring()) { it } + fadeIn(),
                 exit = slideOutVertically(animationSpec = spring()) { it } + fadeOut()
             ) {
                 when {
-                    uiState.selectedTarget != null -> TargetDetailCard(
-                        target = uiState.selectedTarget,
-                        homeLocation = home,
-                        onClose = onClearSelection
-                    )
                     uiState.selectedCity != null -> CityDetailCard(
                         city = uiState.selectedCity,
                         targetsInCity = uiState.allTargets.filter { it.cityId == uiState.selectedCity.id },
@@ -623,7 +728,7 @@ fun RadarScreen(
                 }
             }
 
-            if (!hasSelection) {
+            if (!hasBottomDetail) {
                 HomeSectorDockCard(
                     uiState = uiState,
                     onPickHome = { showHomePicker = true },
@@ -722,7 +827,7 @@ private fun HomeSectorDockCard(
         !home.isConfigured -> RadarCyan
         sectorState == RegionAlertState.CRITICAL -> ThreatBallisticRed
         sectorState == RegionAlertState.WARNING || etaMin != null -> ThreatUavAmber
-        sectorState == RegionAlertState.WATCH -> RadarCyan
+        sectorState == RegionAlertState.WATCH -> ThreatAlertYellow
         else -> RadarGreen
     }
 
@@ -842,156 +947,279 @@ private fun LayerSwitchRow(label: String, checked: Boolean, onCheckedChange: (Bo
 }
 
 @Composable
+private fun RadarLiveChatOverlay(
+    onOpenChat: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val currentUser by remember { Firebase.auth.authStateFlow() }
+        .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        val user = currentUser
+        if (user != null) {
+            key(user.uid) {
+                val chatViewModel: ChatViewModel = viewModel(
+                    key = "radar_mini_${user.uid}",
+                    factory = viewModelFactory {
+                        initializer {
+                            ChatViewModel(
+                                repository = ChatRepository(context.applicationContext),
+                                currentUserId = user.uid,
+                                currentUserName = user.displayName?.takeIf { it.isNotBlank() } ?: "Спостерігач"
+                            )
+                        }
+                    }
+                )
+                val chatState by chatViewModel.uiState.collectAsStateWithLifecycle()
+                val recentMessages = when (val stream = chatState.streamState) {
+                    is ChatStreamState.Ready -> stream.messages.takeLast(2)
+                    else -> emptyList()
+                }
+                recentMessages.forEach { msg ->
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0x9E090D0E))
+                            .clickable(onClick = onOpenChat)
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "${msg.senderName}: ",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = RadarCyan,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = msg.text,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
+        Surface(
+            color = Color(0xB8111517),
+            shape = RoundedCornerShape(999.dp),
+            border = BorderStroke(1.dp, RadarBorderSubtle.copy(alpha = 0.85f)),
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .clickable(onClick = onOpenChat)
+                .testTag("radar_open_chat_pill")
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Forum,
+                    contentDescription = "Відкрити чат",
+                    tint = RadarCyan,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (user != null) "Напиши щось..." else "Напиши щось... • Чат",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun TargetDetailCard(
     target: RadarTarget,
     homeLocation: HomeLocation,
-    onClose: () -> Unit
+    onShareToChat: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    val timeStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(target.lastSeenMillis))
-    val confPct = (target.confidence * 100).toInt()
+    val timeStr = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(target.lastSeenMillis))
     val raionName = target.raionId?.let { RaionBoundariesData.findRaionById(it)?.nameUk }
     val relevance = remember(target, homeLocation) {
         if (homeLocation.isConfigured) TargetGeoParser.evaluateHomeRelevance(target, homeLocation) else null
     }
+    val borderColor = if (target.threatType == ThreatType.UAV) TacticalPanelBorderRed else target.threatType.color
+    val monoBody = MaterialTheme.typography.bodySmall.copy(
+        fontFamily = JetBrainsMonoFontFamily,
+        fontSize = 11.sp,
+        lineHeight = 15.sp
+    )
+    val titleLabel = when {
+        target.threatType == ThreatType.UAV && target.quantity > 1 -> "Група БпЛА (${target.quantity}+)"
+        target.quantity > 1 -> "${target.threatType.labelRu} (${target.quantity}+)"
+        else -> target.threatType.labelRu
+    }
 
     Surface(
-        color = RadarSurfaceElevated.copy(alpha = 0.96f),
-        shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(1.5.dp, target.threatType.color),
+        color = TacticalPanelBg,
+        shape = RoundedCornerShape(4.dp),
+        border = BorderStroke(1.2.dp, borderColor),
         tonalElevation = 8.dp,
-        modifier = Modifier.fillMaxWidth()
+        modifier = modifier
     ) {
-        Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-            Box(modifier = Modifier.width(4.dp).fillMaxHeight().background(target.threatType.color))
-            Column(modifier = Modifier.padding(14.dp).weight(1f)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+        Column(modifier = Modifier.padding(start = 11.dp, end = 6.dp, top = 6.dp, bottom = 9.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = titleLabel,
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    ),
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .size(32.dp)
+                        .testTag("close_target_inspector_button")
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Surface(
-                            color = target.threatType.color.copy(alpha = 0.2f),
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text(
-                                text = "${target.threatType.labelRu} ×${target.quantity}",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = target.threatType.color,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = target.locationLabel,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    IconButton(onClick = onClose, modifier = Modifier.minimumInteractiveComponentSize()) {
-                        Icon(Icons.Default.Close, contentDescription = stringResource(R.string.action_close), tint = TextSecondary)
-                    }
-                }
-
-                if (relevance != null && homeLocation.isConfigured) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    val relColor = if (relevance.isRelevant) ThreatBallisticRed else RadarGreen
-                    Surface(
-                        color = relColor.copy(alpha = 0.14f),
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, relColor.copy(alpha = 0.45f))
-                    ) {
-                        Text(
-                            text = if (relevance.isRelevant) {
-                                "${homeLocation.displayLabel}: ${relevance.reasonRu ?: "загроза сектору"}"
-                            } else {
-                                "Для ${homeLocation.displayLabel}: загроза повз ваш сектор"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = relColor,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (target.headingLabel != null) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Explore, contentDescription = null, tint = RadarCyan, modifier = Modifier.size(14.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "Курс: ${target.headingLabel}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = RadarCyan
-                            )
-                        }
-                    }
-                    Text("Точність: $confPct%", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
-                    Text(timeStr, style = MaterialTheme.typography.labelMedium, color = TextSecondary)
-                }
-
-                if (raionName != null) {
-                    Spacer(modifier = Modifier.height(3.dp))
-                    val speedSuffix = if (target.threatType.estimatedSpeedKmh > 0) {
-                        " • Швидкість ~${target.threatType.estimatedSpeedKmh} км/год"
-                    } else ""
-                    Text("Район: $raionName$speedSuffix", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                }
-
-                if (target.waypointLabels.size >= 2) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "Маршрут по точках: ${target.waypointLabels.joinToString(" → ")}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = RadarCyan,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = stringResource(R.string.action_close),
+                        tint = TextPrimary,
+                        modifier = Modifier.size(16.dp)
                     )
                 }
+            }
 
-                if (target.nextApproachingTimeMillis != null && target.nextApproachingEtaMinutes != null) {
-                    val etaClock = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(target.nextApproachingTimeMillis))
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Surface(
-                        color = ThreatUavAmber.copy(alpha = 0.16f),
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, ThreatUavAmber.copy(alpha = 0.55f))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Default.Schedule, contentDescription = null, tint = ThreatUavAmber, modifier = Modifier.size(14.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Розрах. тривога (${target.nextApproachingRegionLabel ?: "наступний район"}): ~$etaClock (${target.nextApproachingEtaMinutes} хв)",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = ThreatUavAmber
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = if (raionName != null && !target.locationLabel.contains(raionName, ignoreCase = true)) {
+                    "${target.locationLabel} ($raionName)"
+                } else target.locationLabel,
+                style = monoBody,
+                color = TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = String.format(Locale.US, "Координати: %.4f, %.4f", target.coordinate.lat, target.coordinate.lon),
+                style = monoBody,
+                color = TextPrimary
+            )
+            val courseText = target.headingDegrees?.let { "${it.toInt()}°" } ?: target.headingLabel ?: "—"
+            Text(
+                text = "Курс: $courseText",
+                style = monoBody,
+                color = TextPrimary
+            )
+            if (target.estimatedSpeedKmh > 0) {
                 Text(
-                    text = target.latestSummary,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextPrimary.copy(alpha = 0.9f),
-                    maxLines = 3,
+                    text = "Швидкість: ~${target.estimatedSpeedKmh} км/год (${target.speedSourceLabel})",
+                    style = monoBody,
+                    color = ThreatUavAmber,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+            Text(
+                text = "Джерел: ${target.corroboratingChannels.size.coerceAtLeast(1)}",
+                style = monoBody,
+                color = TextPrimary
+            )
+            Text(
+                text = "Оновлено: $timeStr",
+                style = monoBody,
+                color = TextPrimary
+            )
+
+            if (relevance != null && homeLocation.isConfigured) {
                 Spacer(modifier = Modifier.height(4.dp))
+                val relColor = if (relevance.isRelevant) ThreatBallisticRed else RadarGreen
                 Text(
-                    text = "Джерело: t.me/ABK_MONITOR",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = RadarCyan.copy(alpha = 0.9f)
+                    text = if (relevance.isRelevant) {
+                        "${homeLocation.displayLabel}: ${relevance.reasonRu ?: "загроза сектору"}"
+                    } else {
+                        "Для ${homeLocation.displayLabel}: повз сектор"
+                    },
+                    style = monoBody.copy(fontSize = 10.sp),
+                    color = relColor
                 )
+            }
+
+            if (target.nextApproachingTimeMillis != null && target.nextApproachingEtaMinutes != null) {
+                val etaClock = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(target.nextApproachingTimeMillis))
+                Text(
+                    text = "Підліт (${target.nextApproachingRegionLabel ?: "далі"}): ~$etaClock (${target.nextApproachingEtaMinutes} хв)",
+                    style = monoBody.copy(fontSize = 10.sp),
+                    color = ThreatUavAmber
+                )
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+            HorizontalDivider(color = TacticalPanelBorderRed.copy(alpha = 0.45f), thickness = 1.dp)
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Text(
+                text = target.latestSummary,
+                style = monoBody,
+                color = TextPrimary,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(end = 5.dp)
+            )
+            Spacer(modifier = Modifier.height(3.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(end = 5.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Підтверджень: ${target.corroboratingChannels.size.coerceAtLeast(1)}.",
+                    style = monoBody,
+                    color = TextSecondary
+                )
+                Surface(
+                    color = RadarCyan.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(4.dp),
+                    border = BorderStroke(1.dp, RadarCyan.copy(alpha = 0.6f)),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable(onClick = onShareToChat)
+                        .testTag("share_target_to_chat_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Forum,
+                            contentDescription = "В чат",
+                            tint = RadarCyan,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "В чат",
+                            style = monoBody.copy(fontWeight = FontWeight.Bold, fontSize = 10.sp),
+                            color = RadarCyan
+                        )
+                    }
+                }
             }
         }
     }
@@ -1113,7 +1341,7 @@ private fun RaionDetailCard(
     val statusColor = when (alertState) {
         RegionAlertState.CRITICAL -> ThreatBallisticRed
         RegionAlertState.WARNING -> ThreatUavAmber
-        RegionAlertState.WATCH -> RadarCyan
+        RegionAlertState.WATCH -> ThreatAlertYellow
         RegionAlertState.CLEAR -> RadarGreen
     }
     Surface(
@@ -1214,7 +1442,7 @@ private fun OblastDetailCard(
     val statusColor = when (alertState) {
         RegionAlertState.CRITICAL -> ThreatBallisticRed
         RegionAlertState.WARNING -> ThreatUavAmber
-        RegionAlertState.WATCH -> RadarCyan
+        RegionAlertState.WATCH -> ThreatAlertYellow
         RegionAlertState.CLEAR -> RadarGreen
     }
     Surface(

@@ -89,6 +89,7 @@ data class ParsedTelegramMessage(
     val headingLabel: String?,
     val routePoints: List<LatLon> = emptyList(),
     val routeLabels: List<String> = emptyList(),
+    val parsedSpeedKmh: Int? = null,
     val isSimulated: Boolean = false
 )
 
@@ -118,6 +119,8 @@ data class RadarTarget(
     val confidence: Float,
     val corroboratingChannels: List<String>,
     val latestSummary: String,
+    val estimatedSpeedKmh: Int = threatType.estimatedSpeedKmh,
+    val speedSourceLabel: String = "за типом",
     val nextApproachingEtaMinutes: Int? = null,
     val nextApproachingTimeMillis: Long? = null,
     val nextApproachingRegionLabel: String? = null,

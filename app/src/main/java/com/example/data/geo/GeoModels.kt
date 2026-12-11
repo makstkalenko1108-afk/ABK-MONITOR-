@@ -106,6 +106,20 @@ object GeoMath {
         return x to y
     }
 
+    fun unprojectNormalized(nx: Float, ny: Float): LatLon {
+        val minLon = 21.85
+        val maxLon = 40.50
+        val minLat = 44.20
+        val maxLat = 52.55
+
+        val lon = minLon + nx.toDouble() * (maxLon - minLon)
+        val mercMin = ln(tan(PI / 4.0 + Math.toRadians(minLat) / 2.0))
+        val mercMax = ln(tan(PI / 4.0 + Math.toRadians(maxLat) / 2.0))
+        val mercY = mercMin + (1.0 - ny.toDouble()) * (mercMax - mercMin)
+        val lat = Math.toDegrees(2.0 * atan2(kotlin.math.exp(mercY), 1.0) - PI / 2.0)
+        return LatLon(lat = lat.coerceIn(40.0, 56.0), lon = lon.coerceIn(18.0, 44.0))
+    }
+
     fun containsPoint(polygon: List<LatLon>, point: LatLon): Boolean {
         if (polygon.size < 3) return false
         var inside = false
