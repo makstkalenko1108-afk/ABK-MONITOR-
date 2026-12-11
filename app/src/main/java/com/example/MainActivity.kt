@@ -18,13 +18,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.DynamicFeed
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.RssFeed
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.outlined.DynamicFeed
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.Radar
@@ -50,17 +48,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -69,11 +63,8 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.example.data.model.ChatRoom
-import com.example.data.model.PendingSharedTarget
 import com.example.ui.RadarViewModel
 import com.example.ui.screens.ChannelsScreen
-import com.example.ui.screens.ChatScreen
 import com.example.ui.screens.FeedScreen
 import com.example.ui.screens.RadarScreen
 import com.example.ui.screens.RegionsScreen
@@ -93,7 +84,6 @@ import kotlinx.serialization.Serializable
 
 @Serializable data object RouteRadar
 @Serializable data object RouteFeed
-@Serializable data object RouteChat
 @Serializable data object RouteChannels
 @Serializable data object RouteRegions
 @Serializable data object RouteSettings
@@ -126,8 +116,6 @@ fun SkyRadarApp(viewModel: RadarViewModel = viewModel()) {
     val currentDestination = navBackStackEntry?.destination
     val snackbarHostState = remember { SnackbarHostState() }
 
-    var pendingSharedTarget by remember { mutableStateOf<PendingSharedTarget?>(null) }
-
     LaunchedEffect(uiState.statusBanner) {
         val msg = uiState.statusBanner
         if (msg != null) {
@@ -139,8 +127,7 @@ fun SkyRadarApp(viewModel: RadarViewModel = viewModel()) {
     val tabs = remember {
         listOf(
             NavTabItem(RouteRadar, R.string.nav_radar, Icons.Filled.Radar, Icons.Outlined.Radar, "nav_radar"),
-            NavTabItem(RouteFeed, R.string.nav_feed, Icons.Filled.DynamicFeed, Icons.Outlined.DynamicFeed, "nav_feed"),
-            NavTabItem(RouteChat, R.string.nav_chat, Icons.Filled.Forum, Icons.Outlined.Forum, "nav_chat"),
+            NavTabItem(RouteFeed, R.string.nav_feed, Icons.Filled.Forum, Icons.Outlined.Forum, "nav_feed"),
             NavTabItem(RouteRegions, R.string.nav_regions, Icons.Filled.Map, Icons.Outlined.Map, "nav_regions"),
             NavTabItem(RouteChannels, R.string.nav_channels, Icons.Filled.RssFeed, Icons.Outlined.RssFeed, "nav_channels"),
             NavTabItem(RouteSettings, R.string.nav_settings, Icons.Filled.Settings, Icons.Outlined.Settings, "nav_settings")
@@ -225,10 +212,8 @@ fun SkyRadarApp(viewModel: RadarViewModel = viewModel()) {
                                         label = {
                                             Text(
                                                 text = stringResource(tab.labelRes),
-                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                overflow = TextOverflow.Ellipsis
+                                                style = MaterialTheme.typography.labelSmall,
+                                                maxLines = 1
                                             )
                                         },
                                         colors = NavigationBarItemDefaults.colors(
@@ -313,16 +298,7 @@ fun SkyRadarApp(viewModel: RadarViewModel = viewModel()) {
                                 onToggleWatchlist = { k, id, name -> viewModel.toggleWatchlist(k, id, name) },
                                 onUpdateLayers = { viewModel.updateLayers(it) },
                                 onUpdateAnimateMotion = { viewModel.updateAnimateTargetMotion(it) },
-                                onEnableDemoMode = { viewModel.updateDemoMode(it) },
-                                onShareTargetToChat = { target ->
-                                    pendingSharedTarget = PendingSharedTarget(
-                                        label = target.locationLabel,
-                                        threatType = target.threatType,
-                                        coordinate = target.coordinate,
-                                        recommendedRoomId = ChatRoom.recommendForOblast(target.oblastId).id
-                                    )
-                                    navigateToTab(RouteChat)
-                                }
+                                onEnableDemoMode = { viewModel.updateDemoMode(it) }
                             )
                         }
                         composable<RouteFeed> {
@@ -331,16 +307,6 @@ fun SkyRadarApp(viewModel: RadarViewModel = viewModel()) {
                                 onRefresh = { viewModel.refreshNow() },
                                 onLocateOnRadar = { coord ->
                                     viewModel.focusOnCoordinate(coord, zoom = 2.8f)
-                                    navigateToTab(RouteRadar)
-                                }
-                            )
-                        }
-                        composable<RouteChat> {
-                            ChatScreen(
-                                pendingSharedTarget = pendingSharedTarget,
-                                onClearSharedTarget = { pendingSharedTarget = null },
-                                onJumpToTargetOnRadar = { coord ->
-                                    viewModel.focusOnCoordinate(coord, zoom = 3.0f)
                                     navigateToTab(RouteRadar)
                                 }
                             )

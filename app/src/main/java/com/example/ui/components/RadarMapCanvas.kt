@@ -79,7 +79,6 @@ import com.example.ui.theme.RadarGreen
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.ThreatAlertYellow
 import com.example.ui.theme.ThreatBallisticRed
 import com.example.ui.theme.ThreatUavAmber
 import kotlin.math.cos
@@ -140,15 +139,6 @@ fun RadarMapCanvas(
         OblastPolygonsData.nationalBorder.map { p ->
             val (nx, ny) = GeoMath.projectNormalized(p.lat, p.lon)
             Offset(nx, ny)
-        }
-    }
-
-    val projectedNeighborBorders = remember {
-        OblastPolygonsData.neighborBorderLines.map { line ->
-            line.map { p ->
-                val (nx, ny) = GeoMath.projectNormalized(p.lat, p.lon)
-                Offset(nx, ny)
-            }
         }
     }
 
@@ -264,17 +254,7 @@ fun RadarMapCanvas(
         ),
         label = "motion_phase"
     )
-    val missileMotionPhase by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2800, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "missile_motion_phase"
-    )
     val latestMotionPhase by rememberUpdatedState(if (animateTargetMotion) animatedMotionPhase else 0f)
-    val latestMissileMotionPhase by rememberUpdatedState(if (animateTargetMotion) missileMotionPhase else 0f)
     val latestAnimateMotion by rememberUpdatedState(animateTargetMotion)
     val latestScaleFactor by rememberUpdatedState(scaleFactor)
 
@@ -334,19 +314,16 @@ fun RadarMapCanvas(
                         val sizeF = Size(size.width.toFloat(), size.height.toFloat())
                         val hitRadius = 58f * latestScaleFactor.coerceAtLeast(1.0f)
                         val phaseNow = latestMotionPhase
-                        val missilePhaseNow = latestMissileMotionPhase
                         val motionNow = latestAnimateMotion
 
                         // 1. Hit-test active RadarTargets (accounting for animated waypoint coordinate)
                         val hitTarget = targets.minByOrNull { target ->
-                            val tPhase = motionPhaseForTarget(target.threatType, phaseNow, missilePhaseNow)
-                            val dispCoord = computeDisplayCoordinate(target, tPhase, motionNow)
+                            val dispCoord = computeDisplayCoordinate(target, phaseNow, motionNow)
                             val (nx, ny) = GeoMath.projectNormalized(dispCoord.lat, dispCoord.lon)
                             val screenPos = mapTransform(Offset(nx, ny), sizeF, zoom, panOffset)
                             hypot(tap.x - screenPos.x, tap.y - screenPos.y)
                         }?.takeIf { target ->
-                            val tPhase = motionPhaseForTarget(target.threatType, phaseNow, missilePhaseNow)
-                            val dispCoord = computeDisplayCoordinate(target, tPhase, motionNow)
+                            val dispCoord = computeDisplayCoordinate(target, phaseNow, motionNow)
                             val (nx, ny) = GeoMath.projectNormalized(dispCoord.lat, dispCoord.lon)
                             val screenPos = mapTransform(Offset(nx, ny), sizeF, zoom, panOffset)
                             hypot(tap.x - screenPos.x, tap.y - screenPos.y) < hitRadius
@@ -456,26 +433,6 @@ fun RadarMapCanvas(
                 )
             }
 
-            // 3b. International Neighboring Borders (subtle dashed cartographic context outside Ukraine)
-            projectedNeighborBorders.forEach { borderLine ->
-                if (borderLine.size < 2) return@forEach
-                val nPath = Path().apply {
-                    borderLine.forEachIndexed { idx, pt ->
-                        val sp = mapTransform(pt, size, zoom, panOffset)
-                        if (idx == 0) moveTo(sp.x, sp.y) else lineTo(sp.x, sp.y)
-                    }
-                }
-                drawPath(
-                    path = nPath,
-                    color = Color(0x55526B87),
-                    style = Stroke(
-                        width = 1.3f,
-                        cap = StrokeCap.Round,
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(9f, 7f))
-                    )
-                )
-            }
-
             // 4. Base Ukraine Oblast Land Fills
             projectedOblasts.forEach { po ->
                 val status = regionStatuses[po.oblast.id]
@@ -549,7 +506,7 @@ fun RadarMapCanvas(
                         isWatchlisted -> Color(0xFF38BDF8)
                         state == RegionAlertState.CRITICAL -> ThreatBallisticRed.copy(alpha = borderAlpha)
                         state == RegionAlertState.WARNING -> ThreatUavAmber.copy(alpha = borderAlpha)
-                        state == RegionAlertState.WATCH -> ThreatAlertYellow.copy(alpha = borderAlpha)
+                        state == RegionAlertState.WATCH -> RadarCyan.copy(alpha = borderAlpha)
                         else -> MapRaionStroke.copy(alpha = borderAlpha)
                     }
                     val strokeW = when {
@@ -603,12 +560,11 @@ fun RadarMapCanvas(
                     val strokeColor = when {
                         isSelected -> RadarCyan
                         isWatchlisted -> Color(0xFF38BDF8)
-                        status?.alertState == RegionAlertState.CRITICAL -> ThreatBallisticRed.copy(alpha = 0.90f)
-                        status?.alertState == RegionAlertState.WARNING -> ThreatUavAmber.copy(alpha = 0.85f)
-                        status?.alertState == RegionAlertState.WATCH -> ThreatAlertYellow.copy(alpha = 0.72f)
+                        status?.alertState == RegionAlertState.CRITICAL -> Color(0xAAFF3B5C)
+                        status?.alertState == RegionAlertState.WARNING -> Color(0x99FFB020)
                         else -> MapOblastStroke
                     }
-                    val strokeWidth = if (isSelected) 2.8f else if (isWatchlisted) 2.2f else 1.65f
+                    val strokeWidth = if (isSelected) 2.8f else if (isWatchlisted) 2.2f else 1.55f
                     drawPath(
                         path = path,
                         color = strokeColor,
@@ -645,9 +601,9 @@ fun RadarMapCanvas(
                     val isWatchCity = watchlistKeys.contains("city:${pc.city.id}")
                     val visible = when (pc.city.tier) {
                         CityTier.CAPITAL, CityTier.METROPOLIS -> true
-                        CityTier.REGIONAL_HUB -> zoom >= 1.15f || isSelectedCity
-                        CityTier.DISTRICT_TOWN -> zoom >= 1.55f || isSelectedCity || isWatchCity
-                        CityTier.VILLAGE -> zoom >= 2.15f || isSelectedCity || isWatchCity
+                        CityTier.REGIONAL_HUB -> zoom >= 1.30f || isSelectedCity
+                        CityTier.DISTRICT_TOWN -> zoom >= 1.75f || isSelectedCity || isWatchCity
+                        CityTier.VILLAGE -> zoom >= 2.20f || isSelectedCity || isWatchCity
                     }
                     if (!visible) return@forEach
 
@@ -670,15 +626,10 @@ fun RadarMapCanvas(
                         color = when {
                             isSelectedCity -> RadarCyan
                             isWatchCity -> Color(0xFF22C55E)
-                            else -> MapCityBorderStroke.copy(
-                                alpha = if (pc.city.tier == CityTier.CAPITAL || pc.city.tier == CityTier.METROPOLIS) 0.85f
-                                else if (zoom >= 1.5f) 0.78f else 0.50f
-                            )
+                            else -> MapCityBorderStroke.copy(alpha = if (zoom >= 1.6f) 0.72f else 0.42f)
                         },
                         style = Stroke(
-                            width = if (isSelectedCity) 2.5f else if (pc.city.tier == CityTier.CAPITAL || pc.city.tier == CityTier.METROPOLIS) 1.65f else 1.25f,
-                            cap = StrokeCap.Round,
-                            join = StrokeJoin.Round,
+                            width = if (isSelectedCity) 2.5f else 1.2f,
                             pathEffect = if (pc.city.tier == CityTier.DISTRICT_TOWN || pc.city.tier == CityTier.VILLAGE) {
                                 PathEffect.dashPathEffect(floatArrayOf(5f, 4f))
                             } else null
@@ -696,8 +647,8 @@ fun RadarMapCanvas(
                     val status = regionStatuses[po.oblast.id]
                     val labelColor = when (status?.alertState) {
                         RegionAlertState.CRITICAL -> Color(0xFFFFB3C1)
-                        RegionAlertState.WARNING -> ThreatUavAmber
-                        RegionAlertState.WATCH -> ThreatAlertYellow
+                        RegionAlertState.WARNING -> Color(0xFFFFD166)
+                        RegionAlertState.WATCH -> RadarCyan
                         else -> TextMuted.copy(alpha = 0.72f)
                     }
                     drawCenteredLabel(
@@ -746,8 +697,7 @@ fun RadarMapCanvas(
                                 color = when {
                                     pr.raion.id == selectedRaionId -> RadarCyan
                                     status?.alertState == RegionAlertState.CRITICAL -> Color(0xFFFFCDD5)
-                                    status?.alertState == RegionAlertState.WARNING -> ThreatUavAmber
-                                    status?.alertState == RegionAlertState.WATCH -> ThreatAlertYellow
+                                    status?.alertState == RegionAlertState.WARNING -> Color(0xFFFFE0A3)
                                     else -> TextMuted.copy(alpha = 0.88f)
                                 }
                             )
@@ -758,7 +708,7 @@ fun RadarMapCanvas(
                             textMeasurer = textMeasurer,
                             text = "⏱ ~${status.etaMinutes}хв",
                             anchor = centerScreen + Offset(0f, 8f),
-                            accentColor = ThreatAlertYellow,
+                            accentColor = ThreatUavAmber,
                             scale = 0.92f
                         )
                     }
@@ -904,22 +854,16 @@ fun RadarMapCanvas(
             }
 
             // 12. Point-to-Point Route Polylines, Waypoints & Animated Scalable Target Symbols
-            val activeUavPhase = if (animateTargetMotion) animatedMotionPhase else 0f
-            val activeMissilePhase = if (animateTargetMotion) missileMotionPhase else 0f
+            val activeMotionPhase = if (animateTargetMotion) animatedMotionPhase else 0f
             targets.forEach { target ->
                 val isSelected = target.id == selectedTargetId
                 val threatColor = target.threatType.color
-                val isHighSpeedMissile = target.threatType == ThreatType.CRUISE_MISSILE ||
-                    target.threatType == ThreatType.BALLISTIC
-                val activeMotionPhase = if (animateTargetMotion) {
-                    motionPhaseForTarget(target.threatType, activeUavPhase, activeMissilePhase)
-                } else 0f
                 val relevance = if (homeLocation.isConfigured) {
                     TargetGeoParser.evaluateHomeRelevance(target, homeLocation)
                 } else null
                 val highlightTarget = relevance?.isRelevant == true
 
-                // 12a. Draw multi-point route polyline & waypoint nodes (straight supersonic track for missiles)
+                // 12a. Draw multi-point route polyline & waypoint nodes if available
                 if (layers.showTrajectoryVectors && target.waypoints.size >= 2) {
                     val wpScreens = target.waypoints.map { wp ->
                         val (wx, wy) = GeoMath.projectNormalized(wp.lat, wp.lon)
@@ -938,11 +882,11 @@ fun RadarMapCanvas(
                         )
                         drawPath(
                             path = routePath,
-                            color = threatColor.copy(alpha = if (isSelected) 0.95f else 0.76f),
+                            color = threatColor.copy(alpha = if (isSelected) 0.95f else 0.72f),
                             style = Stroke(
-                                width = (if (isHighSpeedMissile) 2.6f else 2.2f) * scaleFactor.coerceAtMost(1.35f),
+                                width = 2.2f * scaleFactor.coerceAtMost(1.35f),
                                 cap = StrokeCap.Round,
-                                pathEffect = if (isHighSpeedMissile) null else PathEffect.dashPathEffect(floatArrayOf(9f, 6f))
+                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(9f, 6f))
                             )
                         )
                         wpScreens.forEachIndexed { idx, pt ->
@@ -974,7 +918,7 @@ fun RadarMapCanvas(
                     }
                 }
 
-                // 12b. Animated position along waypoints (high-speed straight flight for missiles/ballistics)
+                // 12b. Animated position along waypoints (or along course vector)
                 val displayCoord = computeDisplayCoordinate(target, activeMotionPhase, animateTargetMotion)
                 val (nx, ny) = GeoMath.projectNormalized(displayCoord.lat, displayCoord.lon)
                 val pos = mapTransform(Offset(nx, ny), size, zoom, panOffset)
@@ -1003,17 +947,11 @@ fun RadarMapCanvas(
                 }
 
                 if (layers.showTrajectoryVectors && liveHeading != null) {
-                    val vectorLen = if (isHighSpeedMissile) {
-                        (76f + target.threatType.priority * 10f) * zoom.coerceIn(0.95f, 1.9f) * scaleFactor.coerceIn(0.85f, 1.4f)
-                    } else {
-                        (48f + target.threatType.priority * 8f) * zoom.coerceIn(0.9f, 1.8f) * scaleFactor.coerceIn(0.85f, 1.4f)
-                    }
                     drawTrajectoryVector(
                         origin = pos,
                         headingDeg = liveHeading,
                         color = threatColor,
-                        lengthPx = vectorLen,
-                        isHighSpeedMissile = isHighSpeedMissile
+                        lengthPx = (48f + (target.threatType.priority * 8f)) * zoom.coerceIn(0.9f, 1.8f) * scaleFactor.coerceIn(0.85f, 1.4f)
                     )
                 }
 
@@ -1056,17 +994,6 @@ fun RadarMapCanvas(
     }
 }
 
-private fun motionPhaseForTarget(
-    threatType: ThreatType,
-    uavPhase: Float,
-    missilePhase: Float
-): Float = when (threatType) {
-    ThreatType.BALLISTIC -> (missilePhase * 1.45f) % 1f
-    ThreatType.CRUISE_MISSILE -> missilePhase
-    ThreatType.AVIATION, ThreatType.CAB_GLIDE_BOMB -> (uavPhase * 1.85f) % 1f
-    else -> uavPhase
-}
-
 private fun computeDisplayCoordinate(
     target: RadarTarget,
     motionPhase: Float,
@@ -1099,12 +1026,7 @@ private fun computeDisplayCoordinate(
     val heading = target.headingDegrees ?: return target.coordinate
     if (target.threatType.estimatedSpeedKmh <= 0) return target.coordinate
     val rad = Math.toRadians(heading.toDouble())
-    val maxKm = when (target.threatType) {
-        ThreatType.BALLISTIC -> 68.0
-        ThreatType.CRUISE_MISSILE -> 40.0
-        ThreatType.AVIATION, ThreatType.CAB_GLIDE_BOMB -> 24.0
-        else -> 14.0
-    }
+    val maxKm = if (target.threatType.estimatedSpeedKmh >= 700) 24.0 else 14.0
     val travelKm = maxKm * motionPhase
     val dLat = (travelKm / 111.32) * cos(rad)
     val dLon = (travelKm / (111.32 * cos(Math.toRadians(target.coordinate.lat)).coerceAtLeast(0.3))) * sin(rad)
@@ -1214,22 +1136,21 @@ private fun DrawScope.drawTrajectoryVector(
     origin: Offset,
     headingDeg: Float,
     color: Color,
-    lengthPx: Float,
-    isHighSpeedMissile: Boolean = false
+    lengthPx: Float
 ) {
     val rad = Math.toRadians((headingDeg - 90f).toDouble())
     val end = Offset(
         origin.x + (cos(rad) * lengthPx).toFloat(),
         origin.y + (sin(rad) * lengthPx).toFloat()
     )
-    val spread = if (isHighSpeedMissile) 0.14 else 0.24
+    val spread = 0.24
     val cone1 = Offset(
-        origin.x + (cos(rad - spread) * lengthPx * 0.94).toFloat(),
-        origin.y + (sin(rad - spread) * lengthPx * 0.94).toFloat()
+        origin.x + (cos(rad - spread) * lengthPx * 0.92).toFloat(),
+        origin.y + (sin(rad - spread) * lengthPx * 0.92).toFloat()
     )
     val cone2 = Offset(
-        origin.x + (cos(rad + spread) * lengthPx * 0.94).toFloat(),
-        origin.y + (sin(rad + spread) * lengthPx * 0.94).toFloat()
+        origin.x + (cos(rad + spread) * lengthPx * 0.92).toFloat(),
+        origin.y + (sin(rad + spread) * lengthPx * 0.92).toFloat()
     )
     val conePath = Path().apply {
         moveTo(origin.x, origin.y)
@@ -1237,55 +1158,16 @@ private fun DrawScope.drawTrajectoryVector(
         lineTo(cone2.x, cone2.y)
         close()
     }
-    drawPath(conePath, color = color.copy(alpha = if (isHighSpeedMissile) 0.18f else 0.14f))
+    drawPath(conePath, color = color.copy(alpha = 0.14f))
 
-    if (isHighSpeedMissile) {
-        // Straight supersonic missile vector with glowing wake
-        drawLine(
-            color = color.copy(alpha = 0.28f),
-            start = origin,
-            end = end,
-            strokeWidth = 6.0f,
-            cap = StrokeCap.Round
-        )
-        drawLine(
-            color = color.copy(alpha = 0.94f),
-            start = origin,
-            end = end,
-            strokeWidth = 2.6f,
-            cap = StrokeCap.Round
-        )
-        // Mid-vector chevron speed marker
-        val mid = Offset(
-            origin.x + (cos(rad) * lengthPx * 0.55).toFloat(),
-            origin.y + (sin(rad) * lengthPx * 0.55).toFloat()
-        )
-        val tickSize = 7f
-        drawLine(
-            color = color.copy(alpha = 0.9f),
-            start = mid,
-            end = Offset(mid.x - (cos(rad - 0.55) * tickSize).toFloat(), mid.y - (sin(rad - 0.55) * tickSize).toFloat()),
-            strokeWidth = 2.0f,
-            cap = StrokeCap.Round
-        )
-        drawLine(
-            color = color.copy(alpha = 0.9f),
-            start = mid,
-            end = Offset(mid.x - (cos(rad + 0.55) * tickSize).toFloat(), mid.y - (sin(rad + 0.55) * tickSize).toFloat()),
-            strokeWidth = 2.0f,
-            cap = StrokeCap.Round
-        )
-    } else {
-        drawLine(
-            color = color.copy(alpha = 0.85f),
-            start = origin,
-            end = end,
-            strokeWidth = 2.4f,
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 5f))
-        )
-    }
-
-    val headSize = if (isHighSpeedMissile) 11f else 9f
+    drawLine(
+        color = color.copy(alpha = 0.85f),
+        start = origin,
+        end = end,
+        strokeWidth = 2.4f,
+        pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 5f))
+    )
+    val headSize = 9f
     val left = Offset(
         end.x - (cos(rad - 0.45) * headSize).toFloat(),
         end.y - (sin(rad - 0.45) * headSize).toFloat()
@@ -1294,8 +1176,8 @@ private fun DrawScope.drawTrajectoryVector(
         end.x - (cos(rad + 0.45) * headSize).toFloat(),
         end.y - (sin(rad + 0.45) * headSize).toFloat()
     )
-    drawLine(color, end, left, strokeWidth = 2.6f, cap = StrokeCap.Round)
-    drawLine(color, end, right, strokeWidth = 2.6f, cap = StrokeCap.Round)
+    drawLine(color, end, left, strokeWidth = 2.4f, cap = StrokeCap.Round)
+    drawLine(color, end, right, strokeWidth = 2.4f, cap = StrokeCap.Round)
 }
 
 private fun DrawScope.drawTargetGlyph(
@@ -1327,16 +1209,8 @@ private fun DrawScope.drawTargetGlyph(
                 drawPath(delta, color = color)
             }
             ThreatType.CRUISE_MISSILE, ThreatType.BALLISTIC -> {
-                // Mach shockwave trail behind rocket exhaust
-                drawLine(
-                    color = color.copy(alpha = 0.65f),
-                    start = Offset(center.x, center.y + 5.5f * scale),
-                    end = Offset(center.x, center.y + 12f * scale),
-                    strokeWidth = 2.4f * scale,
-                    cap = StrokeCap.Round
-                )
                 val missile = Path().apply {
-                    moveTo(center.x, center.y - 10.5f * scale)
+                    moveTo(center.x, center.y - 10f * scale)
                     lineTo(center.x + 4.5f * scale, center.y)
                     lineTo(center.x + 5.5f * scale, center.y + 7.5f * scale)
                     lineTo(center.x, center.y + 4.2f * scale)

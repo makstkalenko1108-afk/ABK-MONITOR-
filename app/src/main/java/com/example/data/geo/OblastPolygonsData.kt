@@ -61,45 +61,43 @@ object OblastPolygonsData {
     private val jDniKheZap = p(47.550, 34.480)
     private val jKheZapSea = p(46.460, 35.120)
 
-    /** High-resolution outer border of Ukraine including Perekop, Arabat Spit, Kerch, Budjak, Kinburn, Carpathians & Northern salient. */
+    /** High-resolution outer border of Ukraine including Perekop, Arabat Spit, Kerch, Budjak, Kinburn, & Carpathians. */
     val nationalBorder: List<LatLon> = listOf(
-        // Volyn - Belarus (Bug river bend -> Shatsk lakes -> Ratne north -> Pripyat marshes)
-        jPolBlrVol, p(51.55, 23.62), p(51.63, 23.63), p(51.72, 23.66), p(51.80, 23.72),
-        p(51.87, 23.81), p(51.93, 23.96), p(51.97, 24.16), p(51.98, 24.38), p(51.97, 24.58),
-        p(51.95, 24.78), p(51.94, 24.94),
-        // Rivne - Belarus (Stokhid / Horyn Polissia)
+        // Volyn - Belarus (Bug river bend to Shatsk & Ratne north)
+        jPolBlrVol, p(51.56, 23.62), p(51.66, 23.64), p(51.77, 23.69), p(51.86, 23.78),
+        p(51.92, 23.92), p(51.97, 24.16), p(51.98, 24.42), p(51.96, 24.64), p(51.94, 24.85),
+        // Rivne - Belarus (Polissia)
         jVolRivBlr, p(51.94, 25.24), p(51.96, 25.52), p(51.97, 25.82), p(51.96, 26.15),
-        p(51.94, 26.42), p(51.91, 26.68), p(51.85, 26.92), p(51.77, 27.14), p(51.69, 27.28),
-        // Zhytomyr - Belarus (Olevsk -> Ovruch north)
-        jRivZhyBlr, p(51.64, 27.58), p(51.65, 27.88), p(51.65, 28.18), p(51.63, 28.46),
-        p(51.60, 28.76), p(51.56, 29.04), p(51.50, 29.26),
-        // Kyiv - Belarus (Prypiat / Chornobyl salient)
-        jZhyKyvBlr, p(51.47, 29.58), p(51.51, 29.84), p(51.55, 30.08), p(51.54, 30.28),
-        p(51.51, 30.44), jKyvChnBlr,
-        // Chernihiv north salient (Dnipro -> Slavutych -> Horodnia -> Semenivka -> Hremiach)
-        p(51.62, 30.63), p(51.76, 30.71), p(51.90, 30.82), p(52.04, 30.96), p(52.16, 31.14),
-        p(52.24, 31.38), p(52.31, 31.66), p(52.36, 31.96), p(52.38, 32.26), p(52.37, 32.58),
-        p(52.34, 32.90), p(52.27, 33.18), p(52.19, 33.36), jChnSumRu,
-        // Sumy east border (Seredyna-Buda -> Hlukhiv -> Bilopillia -> Yunakivka -> Velyka Pysarivka)
-        p(52.24, 33.62), p(52.26, 33.86), p(52.19, 34.06), p(52.06, 34.22), p(51.90, 34.34),
-        p(51.74, 34.48), p(51.58, 34.66), p(51.42, 34.88), p(51.26, 35.08), p(51.10, 35.24),
-        p(50.92, 35.38), p(50.74, 35.43), p(50.58, 35.43), jSumKhaRu,
+        p(51.93, 26.48), p(51.89, 26.78), p(51.81, 27.06), p(51.70, 27.24),
+        // Zhytomyr - Belarus
+        jRivZhyBlr, p(51.64, 27.58), p(51.65, 27.88), p(51.64, 28.20), p(51.62, 28.52),
+        p(51.59, 28.82), p(51.54, 29.12),
+        // Kyiv - Belarus (Chornobyl / Prypiat salient)
+        jZhyKyvBlr, p(51.47, 29.62), p(51.51, 29.88), p(51.54, 30.12), p(51.52, 30.36), jKyvChnBlr,
+        // Chernihiv north salient (Slavutych -> Horodnia -> Semenivka -> Gremyach)
+        p(51.64, 30.64), p(51.78, 30.72), p(51.92, 30.84), p(52.06, 30.98), p(52.18, 31.18),
+        p(52.26, 31.46), p(52.34, 31.78), p(52.38, 32.12), p(52.38, 32.46), p(52.36, 32.82),
+        p(52.30, 33.12), p(52.20, 33.32), jChnSumRu,
+        // Sumy east border (Seredyna-Buda -> Hlukhiv -> Bilopillia -> Krasnopillia -> Velyka Pysarivka)
+        p(52.24, 33.62), p(52.26, 33.86), p(52.16, 34.12), p(52.02, 34.26), p(51.86, 34.38),
+        p(51.70, 34.54), p(51.54, 34.72), p(51.38, 34.95), p(51.22, 35.12), p(51.06, 35.28),
+        p(50.88, 35.40), p(50.68, 35.44), jSumKhaRu,
         // Kharkiv north-east (Kozacha Lopan -> Vovchansk -> Velykyi Burluk -> Dvorichna)
-        p(50.45, 35.66), p(50.44, 35.94), p(50.41, 36.22), p(50.38, 36.52), p(50.35, 36.84),
-        p(50.31, 37.14), p(50.22, 37.44), p(50.10, 37.70), p(49.99, 37.90), jKhaLuhRu,
-        // Luhansk east salient (Troitske -> Bilokurakyne -> Milove -> Krasnodon -> Dovzhansk)
-        p(49.96, 38.28), p(49.98, 38.56), p(49.95, 38.84), p(49.88, 39.16), p(49.76, 39.50),
-        p(49.60, 39.84), p(49.42, 40.10), p(49.26, 40.22), p(49.08, 40.20), p(48.90, 40.09),
-        p(48.72, 39.99), p(48.50, 39.95), p(48.30, 39.86), p(48.10, 39.70), p(47.92, 39.42),
-        p(47.82, 39.14),
+        p(50.45, 35.68), p(50.44, 35.96), p(50.40, 36.24), p(50.37, 36.55), p(50.35, 36.88),
+        p(50.30, 37.18), p(50.20, 37.50), p(50.06, 37.78), jKhaLuhRu,
+        // Luhansk east salient (Troitske -> Bilokurakyne -> Milove -> Krasnodon -> Sverdlovsk)
+        p(49.96, 38.28), p(49.98, 38.56), p(49.94, 38.86), p(49.85, 39.22), p(49.72, 39.58),
+        p(49.55, 39.92), p(49.38, 40.15), p(49.24, 40.22), p(49.08, 40.20), p(48.88, 40.08),
+        p(48.68, 39.98), p(48.46, 39.94), p(48.26, 39.84), p(48.06, 39.66), p(47.90, 39.38),
+        p(47.82, 39.12),
         // Donetsk land & Azov coast (Amvrosiivka -> Novoazovsk -> Mariupol -> Bilosarai Spit)
         p(47.66, 38.88), p(47.50, 38.62), p(47.34, 38.42), p(47.18, 38.24), p(47.10, 38.08),
-        p(47.07, 37.84), p(47.08, 37.62), p(47.02, 37.42), p(46.91, 37.26), p(46.94, 37.10),
+        p(47.07, 37.84), p(47.08, 37.62), p(47.02, 37.42), p(46.92, 37.28), p(46.94, 37.12),
         p(46.84, 36.88),
         // Zaporizhzhia & Kherson Azov coast (Berdiansk Spit -> Prymorsk -> Kyrylivka -> Fedotova -> Henichesk)
-        p(46.70, 36.78), p(46.75, 36.56), p(46.68, 36.32), p(46.60, 35.98), p(46.52, 35.64),
+        p(46.72, 36.78), p(46.75, 36.56), p(46.68, 36.32), p(46.60, 35.98), p(46.52, 35.64),
         p(46.36, 35.36), p(46.42, 35.22), jKheZapSea, p(46.28, 34.96), p(46.17, 34.82),
-        // Arabat Spit -> Kerch Peninsula -> Crimean South Coast -> Sevastopol -> Tarkhankut -> Perekop
+        // Arabat Spit -> Kerch Peninsula -> Crimean south coast -> Sevastopol -> Tarkhankut -> Perekop
         p(45.95, 34.98), p(45.72, 35.14), p(45.48, 35.32), p(45.30, 35.46), p(45.36, 35.68),
         p(45.42, 35.94), p(45.44, 36.22), p(45.41, 36.44), p(45.34, 36.64), p(45.22, 36.56),
         p(45.12, 36.38), p(45.05, 36.12), p(45.02, 35.84), p(44.96, 35.56), p(44.95, 35.34),
@@ -132,22 +130,6 @@ object OblastPolygonsData {
         p(49.16, 22.64), p(49.36, 22.76), p(49.58, 22.90), p(49.78, 23.06), p(49.98, 23.24),
         p(50.16, 23.46), p(50.32, 23.76), jVolLvivPol,
         p(50.62, 24.10), p(50.82, 24.04), p(51.02, 23.88), p(51.22, 23.76), p(51.38, 23.66)
-    )
-
-    /** International boundary rays radiating outward from Ukraine's border tripoints for geopolitical clarity. */
-    val neighborBorderLines: List<List<LatLon>> = listOf(
-        // Poland - Belarus (from Bug river tripoint north-west)
-        listOf(jPolBlrVol, p(52.08, 23.12), p(52.75, 23.65)),
-        // Poland - Slovakia (from Uzhhorod/Lviv tripoint west)
-        listOf(jLvivZakPol, p(49.18, 22.05), p(49.40, 21.15)),
-        // Slovakia - Hungary (west from Chop)
-        listOf(p(48.42, 22.15), p(48.40, 21.35)),
-        // Hungary - Romania (south from Zakarpattia)
-        listOf(p(47.98, 23.78), p(47.55, 22.90)),
-        // Moldova - Romania (Prut river south from Chernivtsi tripoint to Reni/Danube)
-        listOf(p(48.24, 27.18), p(47.65, 27.25), p(46.85, 28.05), p(45.46, 28.22)),
-        // Belarus - Russia (north-east from Hremiach tripoint)
-        listOf(jChnSumRu, p(52.55, 33.15), p(53.05, 32.85))
     )
 
     /** Black Sea & Sea of Azov water polygon covering the southern maritime basin. */
@@ -227,9 +209,8 @@ object OblastPolygonsData {
             capitalName = "Луцьк",
             center = p(51.08, 24.82),
             polygon = listOf(
-                jPolBlrVol, p(51.55, 23.62), p(51.63, 23.63), p(51.72, 23.66), p(51.80, 23.72),
-                p(51.87, 23.81), p(51.93, 23.96), p(51.97, 24.16), p(51.98, 24.38), p(51.97, 24.58),
-                p(51.95, 24.78), p(51.94, 24.94),
+                jPolBlrVol, p(51.56, 23.62), p(51.66, 23.64), p(51.77, 23.69), p(51.86, 23.78),
+                p(51.92, 23.92), p(51.97, 24.16), p(51.98, 24.42), p(51.96, 24.64), p(51.94, 24.85),
                 jVolRivBlr, p(51.62, 25.22), p(51.34, 25.38), p(51.02, 25.50), p(50.75, 25.62), jVolRivLviv,
                 p(50.42, 24.55), jVolLvivPol, p(50.62, 24.10), p(50.82, 24.04), p(51.02, 23.88),
                 p(51.22, 23.76), p(51.38, 23.66)
@@ -245,7 +226,7 @@ object OblastPolygonsData {
             center = p(51.05, 26.35),
             polygon = listOf(
                 jVolRivBlr, p(51.94, 25.24), p(51.96, 25.52), p(51.97, 25.82), p(51.96, 26.15),
-                p(51.94, 26.42), p(51.91, 26.68), p(51.85, 26.92), p(51.77, 27.14), p(51.69, 27.28),
+                p(51.93, 26.48), p(51.89, 26.78), p(51.81, 27.06), p(51.70, 27.24),
                 jRivZhyBlr, p(51.28, 27.25), p(50.85, 27.12), jRivKhmZhy, p(50.25, 26.78),
                 jRivTerKhm, p(50.14, 25.72), jLvivTerRiv, jVolRivLviv,
                 p(50.75, 25.62), p(51.02, 25.50), p(51.34, 25.38), p(51.62, 25.22)
@@ -260,8 +241,8 @@ object OblastPolygonsData {
             capitalName = "Житомир",
             center = p(50.65, 28.45),
             polygon = listOf(
-                jRivZhyBlr, p(51.64, 27.58), p(51.65, 27.88), p(51.65, 28.18), p(51.63, 28.46),
-                p(51.60, 28.76), p(51.56, 29.04), p(51.50, 29.26), jZhyKyvBlr,
+                jRivZhyBlr, p(51.64, 27.58), p(51.65, 27.88), p(51.64, 28.20), p(51.62, 28.52),
+                p(51.59, 28.82), p(51.54, 29.12), jZhyKyvBlr,
                 p(51.10, 29.45), p(50.65, 29.55), p(50.15, 29.42), jZhyKyvVin,
                 p(49.82, 28.75), jZhyVinKhm, p(49.95, 27.62), jRivKhmZhy,
                 p(50.85, 27.12), p(51.28, 27.25)
@@ -276,8 +257,7 @@ object OblastPolygonsData {
             capitalName = "Київ",
             center = p(50.22, 30.48),
             polygon = listOf(
-                jZhyKyvBlr, p(51.47, 29.58), p(51.51, 29.84), p(51.55, 30.08), p(51.54, 30.28),
-                p(51.51, 30.44), jKyvChnBlr,
+                jZhyKyvBlr, p(51.47, 29.62), p(51.51, 29.88), p(51.54, 30.12), p(51.52, 30.36), jKyvChnBlr,
                 p(51.18, 30.65), p(50.82, 31.12), jKyvChnPol, p(50.22, 32.02),
                 jKyvChkPol, p(49.55, 31.12), p(49.30, 30.48), jKyvChkVin,
                 jZhyKyvVin, p(50.15, 29.42), p(50.65, 29.55), p(51.10, 29.45)
@@ -292,13 +272,12 @@ object OblastPolygonsData {
             capitalName = "Київ",
             center = p(50.450, 30.523),
             polygon = listOf(
-                p(50.592, 30.445), p(50.590, 30.515), p(50.578, 30.605), p(50.562, 30.688),
-                p(50.532, 30.755), p(50.482, 30.820), p(50.425, 30.818), p(50.372, 30.775),
-                p(50.318, 30.700), p(50.265, 30.635), p(50.215, 30.565), p(50.265, 30.470),
-                p(50.325, 30.395), p(50.375, 30.318), p(50.435, 30.242), p(50.495, 30.248),
-                p(50.555, 30.295), p(50.582, 30.372)
+                p(50.592, 30.445), p(50.588, 30.535), p(50.576, 30.640), p(50.545, 30.745),
+                p(50.482, 30.820), p(50.405, 30.805), p(50.335, 30.725), p(50.265, 30.635),
+                p(50.215, 30.565), p(50.265, 30.470), p(50.325, 30.395), p(50.390, 30.305),
+                p(50.452, 30.238), p(50.528, 30.265), p(50.572, 30.355)
             ),
-            aliases = listOf("м. київ", "г. киев", "киев", "київ", "киева", "києва", "киеву", "києву", "киеве", "києві", "kyiv", "kiev")
+            aliases = listOf("м. київ", "г. киев", "киев", "київ", "киева", "києва", "киеве", "києві", "kyiv", "kiev")
         ),
         OblastBoundary(
             id = "chernihiv",
@@ -308,9 +287,9 @@ object OblastPolygonsData {
             capitalName = "Чернігів",
             center = p(51.35, 31.88),
             polygon = listOf(
-                jKyvChnBlr, p(51.62, 30.63), p(51.76, 30.71), p(51.90, 30.82), p(52.04, 30.96),
-                p(52.16, 31.14), p(52.24, 31.38), p(52.31, 31.66), p(52.36, 31.96), p(52.38, 32.26),
-                p(52.37, 32.58), p(52.34, 32.90), p(52.27, 33.18), p(52.19, 33.36), jChnSumRu,
+                jKyvChnBlr, p(51.64, 30.64), p(51.78, 30.72), p(51.92, 30.84), p(52.06, 30.98),
+                p(52.18, 31.18), p(52.26, 31.46), p(52.34, 31.78), p(52.38, 32.12), p(52.38, 32.46),
+                p(52.36, 32.82), p(52.30, 33.12), p(52.20, 33.32), jChnSumRu,
                 p(51.68, 33.08), p(51.15, 33.10), jChnPolSum, p(50.48, 32.42),
                 jKyvChnPol, p(50.82, 31.12), p(51.18, 30.65)
             ),
@@ -324,9 +303,9 @@ object OblastPolygonsData {
             capitalName = "Суми",
             center = p(51.05, 34.18),
             polygon = listOf(
-                jChnSumRu, p(52.24, 33.62), p(52.26, 33.86), p(52.19, 34.06), p(52.06, 34.22),
-                p(51.90, 34.34), p(51.74, 34.48), p(51.58, 34.66), p(51.42, 34.88), p(51.26, 35.08),
-                p(51.10, 35.24), p(50.92, 35.38), p(50.74, 35.43), p(50.58, 35.43),
+                jChnSumRu, p(52.24, 33.62), p(52.26, 33.86), p(52.16, 34.12), p(52.02, 34.26),
+                p(51.86, 34.38), p(51.70, 34.54), p(51.54, 34.72), p(51.38, 34.95), p(51.22, 35.12),
+                p(51.06, 35.28), p(50.88, 35.40), p(50.68, 35.44),
                 jSumKhaRu, jPolSumKha, p(50.28, 34.12), jChnPolSum,
                 p(51.15, 33.10), p(51.68, 33.08)
             ),
@@ -431,7 +410,7 @@ object OblastPolygonsData {
                 jVinOdeMda, p(48.22, 28.26), p(48.36, 27.98), p(48.45, 27.72),
                 jKhmVinChv, p(49.05, 27.65)
             ),
-            aliases = listOf("винниц", "вінниц", "vinnytsia", "вінниччин", "вінніч", "вінич")
+            aliases = listOf("винниц", "вінниц", "vinnytsia", "вінниччин")
         ),
         OblastBoundary(
             id = "cherkasy",
@@ -470,9 +449,9 @@ object OblastPolygonsData {
             capitalName = "Харків",
             center = p(49.65, 36.45),
             polygon = listOf(
-                jSumKhaRu, p(50.45, 35.66), p(50.44, 35.94), p(50.41, 36.22),
-                p(50.38, 36.52), p(50.35, 36.84), p(50.31, 37.14), p(50.22, 37.44),
-                p(50.10, 37.70), p(49.99, 37.90), jKhaLuhRu, p(49.45, 37.98), jKhaLuhDon,
+                jSumKhaRu, p(50.45, 35.68), p(50.44, 35.96), p(50.40, 36.24),
+                p(50.37, 36.55), p(50.35, 36.88), p(50.30, 37.18), p(50.20, 37.50),
+                p(50.06, 37.78), jKhaLuhRu, p(49.45, 37.98), jKhaLuhDon,
                 jKhaDniDon, p(48.88, 36.02), jPolKhaDni, p(49.72, 35.15),
                 jPolSumKha
             ),
@@ -486,10 +465,10 @@ object OblastPolygonsData {
             capitalName = "Луганськ",
             center = p(49.02, 38.95),
             polygon = listOf(
-                jKhaLuhRu, p(49.96, 38.28), p(49.98, 38.56), p(49.95, 38.84), p(49.88, 39.16),
-                p(49.76, 39.50), p(49.60, 39.84), p(49.42, 40.10), p(49.26, 40.22), p(49.08, 40.20),
-                p(48.90, 40.09), p(48.72, 39.99), p(48.50, 39.95), p(48.30, 39.86), p(48.10, 39.70),
-                p(47.92, 39.42), p(47.82, 39.14), p(48.32, 38.52), jKhaLuhDon,
+                jKhaLuhRu, p(49.96, 38.28), p(49.98, 38.56), p(49.94, 38.86), p(49.85, 39.22),
+                p(49.72, 39.58), p(49.55, 39.92), p(49.38, 40.15), p(49.24, 40.22), p(49.08, 40.20),
+                p(48.88, 40.08), p(48.68, 39.98), p(48.46, 39.94), p(48.26, 39.84), p(48.06, 39.66),
+                p(47.90, 39.38), p(47.82, 39.12), p(48.32, 38.52), jKhaLuhDon,
                 p(49.45, 37.98)
             ),
             aliases = listOf("луган", "luhansk", "луганщин")
@@ -502,9 +481,9 @@ object OblastPolygonsData {
             capitalName = "Донецьк",
             center = p(48.02, 37.58),
             polygon = listOf(
-                jKhaLuhDon, p(48.32, 38.52), p(47.82, 39.14), p(47.66, 38.88), p(47.50, 38.62),
+                jKhaLuhDon, p(48.32, 38.52), p(47.82, 39.12), p(47.66, 38.88), p(47.50, 38.62),
                 p(47.34, 38.42), p(47.18, 38.24), p(47.10, 38.08), p(47.07, 37.84), p(47.08, 37.62),
-                p(47.02, 37.42), p(46.91, 37.26), p(46.94, 37.10), p(46.84, 36.88),
+                p(47.02, 37.42), p(46.92, 37.28), p(46.94, 37.12), p(46.84, 36.88),
                 p(47.15, 36.85), jDniZapDon, p(48.12, 36.75), jKhaDniDon
             ),
             aliases = listOf("донецк", "донецьк", "donetsk", "донеччин")
@@ -595,11 +574,11 @@ object OblastPolygonsData {
             center = p(47.35, 35.65),
             polygon = listOf(
                 jDniKheZap, p(47.78, 35.65), jDniZapDon, p(47.15, 36.85),
-                p(46.84, 36.88), p(46.70, 36.78), p(46.75, 36.56), p(46.68, 36.32),
+                p(46.84, 36.88), p(46.72, 36.78), p(46.75, 36.56), p(46.68, 36.32),
                 p(46.60, 35.98), p(46.52, 35.64), p(46.36, 35.36), p(46.42, 35.22),
                 jKheZapSea, p(47.02, 34.62)
             ),
-            aliases = listOf("запорож", "запоріж", "zaporizhzhia", "запорізь")
+            aliases = listOf("запорож", "запоріж", "zaporizhzhia")
         ),
         OblastBoundary(
             id = "crimea",

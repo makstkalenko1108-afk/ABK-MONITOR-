@@ -92,145 +92,6 @@ object TargetGeoParser {
         return result
     }
 
-    private val genericGoalRegex = Regex("""(?:^|[^\p{L}])(?:ціл[іь]?|цел[иь]?)(?:$|[^\p{L}])""", RegexOption.IGNORE_CASE)
-    private val routeContinuationPrefixRegex = Regex(
-        """^\s*(?:проліт|пролет|через|курс(?:ом)?|напрям(?:ок|ом)?|направлени[ея]|рух(?:ається|аються)?|у\s+бік|в\s+бік|в\s+сторону|вектор|по\s+точках|далі\s+(?:на|у|в|через))\b""",
-        RegexOption.IGNORE_CASE
-    )
-    private val emojiBoundaryRegex = Regex("""(?<!^)\s*(?=[❗️‼️🔴🟡🟢🟠⚠️🚀🛸✈️🛩])\s*""")
-    private val conjunctionSplitRegex = Regex(
-        """(?i)(?:\)\s*,?\s*|\s+(?:і\s+потім|а\s+потім|та\s+потім|потім|також|а\s+також|паралельно|окремо)\s+|;\s*|\n+|\s*[•|]\s*|\.\s+)"""
-    )
-
-    fun parseMessageSegments(
-        id: String,
-        channelUsername: String,
-        channelTitle: String,
-        regionHint: String?,
-        rawText: String,
-        timestampMillis: Long,
-        isSimulated: Boolean = false
-    ): List<ParsedTelegramMessage> {
-        val clauses = splitIntoIndependentClauses(rawText)
-        if (clauses.size <= 1) {
-            return listOf(
-                parseMessage(
-                    id = id,
-                    channelUsername = channelUsername,
-                    channelTitle = channelTitle,
-                    regionHint = regionHint,
-                    rawText = rawText,
-                    timestampMillis = timestampMillis,
-                    isSimulated = isSimulated
-                )
-            )
-        }
-
-        val overallThreat = classifyThreat(rawText.lowercase())
-        val fallbackMovingThreat = when (overallThreat) {
-            ThreatType.BALLISTIC,
-            ThreatType.CRUISE_MISSILE,
-            ThreatType.UAV,
-            ThreatType.CAB_GLIDE_BOMB,
-            ThreatType.AVIATION,
-            ThreatType.RECON_DRONE -> overallThreat
-            else -> ThreatType.UAV
-        }
-
-        val parsed = clauses.mapIndexed { idx, clause ->
-            val seg = parseMessageInternal(
-                id = "${id}_seg$idx",
-                channelUsername = channelUsername,
-                channelTitle = channelTitle,
-                regionHint = if (idx == 0) regionHint else null,
-                rawText = clause,
-                timestampMillis = timestampMillis,
-                isSimulated = isSimulated,
-                fallbackThreatForGenericGoal = fallbackMovingThreat
-            )
-            seg
-        }
-
-        val meaningfulTargets = parsed.filter {
-            it.coordinate != null &&
-                it.threatType != ThreatType.INFO &&
-                it.threatType != ThreatType.ALL_CLEAR &&
-                it.threatType != ThreatType.AIR_ALERT
-        }
-        val distinctRegions = meaningfulTargets.mapNotNull { it.oblastId ?: it.raionId ?: it.cityId }.distinct()
-        val hasMixedThreats = parsed.map { it.threatType }.filter { it != ThreatType.INFO }.distinct().size >= 2
-
-        return if (meaningfulTargets.size >= 2 && (distinctRegions.size >= 2 || hasMixedThreats || clauses.all { !it.contains("тривог", ignoreCase = true) })) {
-            meaningfulTargets.ifEmpty {
-                listOf(parseMessage(id, channelUsername, channelTitle, regionHint, rawText, timestampMillis, isSimulated))
-            }
-        } else {
-            listOf(
-                parseMessage(
-                    id = id,
-                    channelUsername = channelUsername,
-                    channelTitle = channelTitle,
-                    regionHint = regionHint,
-                    rawText = rawText,
-                    timestampMillis = timestampMillis,
-                    isSimulated = isSimulated
-                )
-            )
-        }
-    }
-
-    private fun splitIntoIndependentClauses(rawText: String): List<String> {
-        val trimmed = rawText.trim()
-        if (trimmed.isEmpty()) return emptyList()
-
-        // Step 1: Split by lines or inline threat emojis first
-        val firstPass = trimmed.split(emojiBoundaryRegex)
-            .flatMap { it.split('\n', ';', '•', '|') }
-            .map { it.trim() }
-            .filter { it.length >= 4 }
-
-        // Step 2: Further split compound clauses on ")", "і потім", "також", ". ", etc.
-        // ONLY when the following clause is NOT a route continuation (e.g., "Поділ (Виноградар), курс на Печерськ").
-        val result = mutableListOf<String>()
-        for (chunk in firstPass) {
-            val parts = chunk.split(conjunctionSplitRegex)
-                .map { it.trim().trimStart(',', ')', '-', '—', ':').trimEnd('(', ')').trim() }
-                .filter { it.length >= 4 }
-            if (parts.size <= 1) {
-                result.add(chunk)
-                continue
-            }
-            var buffer = parts.first()
-            for (i in 1 until parts.size) {
-                val next = parts[i]
-                val nextLower = next.lowercase()
-                val isRouteCont = routeContinuationPrefixRegex.containsMatchIn(nextLower)
-                val nextHasLocation = hasExplicitGeo(nextLower)
-                val nextHasThreatOrGoal = classifyThreat(nextLower) != ThreatType.INFO || genericGoalRegex.containsMatchIn(nextLower)
-                if (!isRouteCont && nextHasLocation && nextHasThreatOrGoal) {
-                    result.add(buffer)
-                    buffer = next
-                } else {
-                    buffer = "$buffer $next"
-                }
-            }
-            result.add(buffer)
-        }
-        return result.distinct()
-    }
-
-    private fun hasExplicitGeo(lower: String): Boolean {
-        if (OblastPolygonsData.oblasts.any { ob ->
-                ob.aliases.any { alias -> if (alias.length <= 4) findWordStart(lower, alias) >= 0 else lower.contains(alias) }
-            }
-        ) return true
-        if (RaionBoundariesData.raions.any { rn ->
-                rn.aliases.any { alias -> if (alias.length <= 5) findWordStart(lower, alias) >= 0 else lower.contains(alias) }
-            }
-        ) return true
-        return tokenize(lower).any { aliasIndex.containsKey(it.normalized) }
-    }
-
     fun parseMessage(
         id: String,
         channelUsername: String,
@@ -239,32 +100,9 @@ object TargetGeoParser {
         rawText: String,
         timestampMillis: Long,
         isSimulated: Boolean = false
-    ): ParsedTelegramMessage = parseMessageInternal(
-        id = id,
-        channelUsername = channelUsername,
-        channelTitle = channelTitle,
-        regionHint = regionHint,
-        rawText = rawText,
-        timestampMillis = timestampMillis,
-        isSimulated = isSimulated,
-        fallbackThreatForGenericGoal = null
-    )
-
-    private fun parseMessageInternal(
-        id: String,
-        channelUsername: String,
-        channelTitle: String,
-        regionHint: String?,
-        rawText: String,
-        timestampMillis: Long,
-        isSimulated: Boolean = false,
-        fallbackThreatForGenericGoal: ThreatType? = null
     ): ParsedTelegramMessage {
         val lower = rawText.lowercase()
-        var threatType = classifyThreat(lower)
-        if (threatType == ThreatType.INFO && genericGoalRegex.containsMatchIn(lower)) {
-            threatType = fallbackThreatForGenericGoal ?: ThreatType.UAV
-        }
+        val threatType = classifyThreat(lower)
         val quantity = extractQuantity(lower)
 
         val explicitlyMatchedRaions = RaionBoundariesData.raions.filter { raion ->
@@ -625,15 +463,12 @@ object TargetGeoParser {
         val clusters = mutableListOf<MutableList<ParsedTelegramMessage>>()
         for (msg in activeDetections) {
             val coord = msg.coordinate ?: continue
-            val isMissile = msg.threatType == ThreatType.CRUISE_MISSILE || msg.threatType == ThreatType.BALLISTIC
-            val clusterRadiusKm = if (isMissile) 42.0 else 38.0
-            val clusterWindowMs = if (isMissile) 8 * 60_000L else 18 * 60_000L
             val existingCluster = clusters.firstOrNull { cluster ->
                 val rep = cluster.first()
                 rep.threatType == msg.threatType &&
                     rep.coordinate != null &&
-                    GeoMath.distanceKm(rep.coordinate, coord) <= clusterRadiusKm &&
-                    abs(rep.timestampMillis - msg.timestampMillis) <= clusterWindowMs
+                    GeoMath.distanceKm(rep.coordinate, coord) <= 38.0 &&
+                    abs(rep.timestampMillis - msg.timestampMillis) <= 18 * 60_000L
             }
             if (existingCluster != null) {
                 existingCluster.add(msg)
@@ -685,17 +520,11 @@ object TargetGeoParser {
             }
 
             val destLabel = newest.targetCityNameRu ?: cluster.firstNotNullOfOrNull { it.targetCityNameRu }
-            val isHighSpeedMissile = newest.threatType == ThreatType.CRUISE_MISSILE ||
-                newest.threatType == ThreatType.BALLISTIC
-            val computedHeadingDeg = when {
-                isHighSpeedMissile && waypoints.size >= 2 ->
-                    GeoMath.bearingDegrees(waypoints.first(), waypoints.last())
-                else -> newest.headingDegrees
-                    ?: cluster.firstNotNullOfOrNull { it.headingDegrees }
-                    ?: if (waypoints.size >= 2) {
-                        GeoMath.bearingDegrees(waypoints[waypoints.size - 2], waypoints.last())
-                    } else null
-            }
+            val computedHeadingDeg = newest.headingDegrees
+                ?: cluster.firstNotNullOfOrNull { it.headingDegrees }
+                ?: if (waypoints.size >= 2) {
+                    GeoMath.bearingDegrees(waypoints[waypoints.size - 2], waypoints.last())
+                } else null
             val headingLbl = newest.headingLabel
                 ?: cluster.firstNotNullOfOrNull { it.headingLabel }
                 ?: if (waypointLabels.size >= 2) "→ ${waypointLabels.last()}" else null
@@ -1028,12 +857,11 @@ object TargetGeoParser {
             3 to "4х БпЛА з акваторії моря у бік Одеса та Затока.",
             4 to "Розвід-БпЛА Орлан у районі Кривий Ріг.",
             5 to "Зафіксовано зліт МіГ-31К, балістична загроза для Житомир та Рівне.",
-            1 to "Повітряна тривога в Сумський район та Шосткинський район!",
-            2 to "Вінниччина БПЛА і потім Запорізька ціль)",
-            3 to "Львів: на даний момент чисто, локаційно загроз немає."
+            6 to "Повітряна тривога в Сумський район та Шосткинський район!",
+            8 to "Львів: на даний момент чисто, локаційно загроз немає."
         )
-        return scenarios.flatMapIndexed { idx, (minsAgo, text) ->
-            parseMessageSegments(
+        return scenarios.mapIndexed { idx, (minsAgo, text) ->
+            parseMessage(
                 id = "demo_abk_$idx",
                 channelUsername = "abk_monitor",
                 channelTitle = "ABK_MONITOR",

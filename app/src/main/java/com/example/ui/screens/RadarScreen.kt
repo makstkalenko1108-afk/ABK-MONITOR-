@@ -35,11 +35,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Explore
-import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LocationCity
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
@@ -109,7 +109,6 @@ import com.example.ui.theme.RadarSurfaceHighlight
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.ThreatAlertYellow
 import com.example.ui.theme.ThreatBallisticRed
 import com.example.ui.theme.ThreatUavAmber
 import java.text.SimpleDateFormat
@@ -141,7 +140,6 @@ fun RadarScreen(
     onUpdateLayers: ((MapLayersConfig) -> MapLayersConfig) -> Unit,
     onUpdateAnimateMotion: (Boolean) -> Unit,
     onEnableDemoMode: (Boolean) -> Unit,
-    onShareTargetToChat: (RadarTarget) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var currentZoom by remember { mutableFloatStateOf(1.04f) }
@@ -154,7 +152,7 @@ fun RadarScreen(
     val homeColor = when (uiState.homeSectorAlertState) {
         RegionAlertState.CRITICAL -> ThreatBallisticRed
         RegionAlertState.WARNING -> ThreatUavAmber
-        RegionAlertState.WATCH -> ThreatAlertYellow
+        RegionAlertState.WATCH -> RadarCyan
         RegionAlertState.CLEAR -> if (home.isConfigured) RadarGreen else RadarCyan
     }
 
@@ -455,49 +453,6 @@ fun RadarScreen(
                     }
                 }
             }
-
-            // Compact Red / Yellow Alert Legend Pill
-            Surface(
-                color = RadarSurface.copy(alpha = 0.80f),
-                shape = RoundedCornerShape(999.dp),
-                border = BorderStroke(1.dp, RadarBorderSubtle.copy(alpha = 0.85f)),
-                modifier = Modifier.testTag("map_alert_legend_pill")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(ThreatBallisticRed)
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = "Червона — тривога/ракета",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary
-                        )
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(ThreatUavAmber)
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = "Жовта — БпЛА/курс",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary
-                        )
-                    }
-                }
-            }
         }
 
         // 3. Right Floating Vertical Control Rail
@@ -629,7 +584,6 @@ fun RadarScreen(
                     uiState.selectedTarget != null -> TargetDetailCard(
                         target = uiState.selectedTarget,
                         homeLocation = home,
-                        onShareToChat = { onShareTargetToChat(uiState.selectedTarget) },
                         onClose = onClearSelection
                     )
                     uiState.selectedCity != null -> CityDetailCard(
@@ -768,7 +722,7 @@ private fun HomeSectorDockCard(
         !home.isConfigured -> RadarCyan
         sectorState == RegionAlertState.CRITICAL -> ThreatBallisticRed
         sectorState == RegionAlertState.WARNING || etaMin != null -> ThreatUavAmber
-        sectorState == RegionAlertState.WATCH -> ThreatAlertYellow
+        sectorState == RegionAlertState.WATCH -> RadarCyan
         else -> RadarGreen
     }
 
@@ -891,7 +845,6 @@ private fun LayerSwitchRow(label: String, checked: Boolean, onCheckedChange: (Bo
 private fun TargetDetailCard(
     target: RadarTarget,
     homeLocation: HomeLocation,
-    onShareToChat: () -> Unit,
     onClose: () -> Unit
 ) {
     val timeStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(target.lastSeenMillis))
@@ -1033,46 +986,12 @@ private fun TargetDetailCard(
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Джерело: t.me/ABK_MONITOR",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = RadarCyan.copy(alpha = 0.9f)
-                    )
-                    Surface(
-                        color = RadarCyan.copy(alpha = 0.16f),
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, RadarCyan.copy(alpha = 0.55f)),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable(onClick = onShareToChat)
-                            .testTag("share_target_to_chat_button")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Forum,
-                                contentDescription = "В чат",
-                                tint = RadarCyan,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text(
-                                text = "В чат",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = RadarCyan,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Джерело: t.me/ABK_MONITOR",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = RadarCyan.copy(alpha = 0.9f)
+                )
             }
         }
     }
@@ -1194,7 +1113,7 @@ private fun RaionDetailCard(
     val statusColor = when (alertState) {
         RegionAlertState.CRITICAL -> ThreatBallisticRed
         RegionAlertState.WARNING -> ThreatUavAmber
-        RegionAlertState.WATCH -> ThreatAlertYellow
+        RegionAlertState.WATCH -> RadarCyan
         RegionAlertState.CLEAR -> RadarGreen
     }
     Surface(
@@ -1295,7 +1214,7 @@ private fun OblastDetailCard(
     val statusColor = when (alertState) {
         RegionAlertState.CRITICAL -> ThreatBallisticRed
         RegionAlertState.WARNING -> ThreatUavAmber
-        RegionAlertState.WATCH -> ThreatAlertYellow
+        RegionAlertState.WATCH -> RadarCyan
         RegionAlertState.CLEAR -> RadarGreen
     }
     Surface(

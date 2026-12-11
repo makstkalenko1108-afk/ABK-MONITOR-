@@ -134,59 +134,6 @@
         "createdAt",
         "updatedAt"
       ]
-    },
-    "ChatMessage": {
-      "title": "ChatMessage",
-      "description": "Community radar chat message optionally linked to a map target coordinate",
-      "type": "object",
-      "properties": {
-        "senderId": {
-          "type": "string",
-          "description": "Authenticated Firebase UID of the sender"
-        },
-        "senderName": {
-          "type": "string",
-          "description": "Display name of the sender"
-        },
-        "roomId": {
-          "type": "string",
-          "enum": ["general", "kyiv", "north", "south", "east", "west"],
-          "description": "Regional or general chat room identifier"
-        },
-        "text": {
-          "type": "string",
-          "description": "Message text content"
-        },
-        "attachedTargetLabel": {
-          "type": "string",
-          "description": "Optional shared target location label"
-        },
-        "attachedThreatType": {
-          "type": "string",
-          "enum": ["BALLISTIC", "CRUISE_MISSILE", "AVIATION", "AIR_ALERT", "CAB_GLIDE_BOMB", "UAV", "RECON_DRONE", "ALL_CLEAR", "INFO"],
-          "description": "Optional shared target threat type"
-        },
-        "attachedLat": {
-          "type": "number",
-          "description": "Optional latitude of shared target"
-        },
-        "attachedLon": {
-          "type": "number",
-          "description": "Optional longitude of shared target"
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp on creation (FieldValue.serverTimestamp())"
-        }
-      },
-      "required": [
-        "senderId",
-        "senderName",
-        "roomId",
-        "text",
-        "createdAt"
-      ]
     }
   },
   "firestore": {
@@ -201,10 +148,6 @@
     "/users/{userId}/channels/{channelId}": {
       "schema": { "$ref": "#/entities/CloudChannelItem" },
       "description": "Per-user custom Telegram channels"
-    },
-    "/chat_rooms/{roomId}/messages/{messageId}": {
-      "schema": { "$ref": "#/entities/ChatMessage" },
-      "description": "Real-time community monitoring chat messages partitioned by regional room"
     }
   }
 }

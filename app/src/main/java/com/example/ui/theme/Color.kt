@@ -18,25 +18,24 @@ val RadarGreen = Color(0xFF10B981)
 val RadarGreenDim = Color(0xFF0D3B2C)
 
 // Threat Classification Colors
-val ThreatBallisticRed = Color(0xFFFF2E4C)
-val ThreatMissileOrange = Color(0xFFFF4D6D)
-val ThreatUavAmber = Color(0xFFFACC15)       // Clear tactical yellow for UAVs & yellow alerts
-val ThreatAlertYellow = Color(0xFFFDE047)    // Bright warning yellow for approaching / watch zones
+val ThreatBallisticRed = Color(0xFFF43F5E)
+val ThreatMissileOrange = Color(0xFFFB7185)
+val ThreatUavAmber = Color(0xFFF59E0B)
 val ThreatCabBlue = Color(0xFF38BDF8)
 val ThreatAviationPurple = Color(0xFFA855F7)
 val ThreatReconTeal = Color(0xFF2DD4BF)
 
 // Cartographic Map Layer Colors
 val MapWaterFill = Color(0xFF030A14)          // Black Sea & Sea of Azov deep marine
-val MapNeighborLand = Color(0xFF07101A)       // Surrounding neighbor territory
-val MapLandBase = Color(0xFF101F30)           // Clear Ukraine territory
-val MapLandAlertFill = Color(0x70EF233C)      // Vivid RED alert fill (CRITICAL: air raid / missiles / ballistics)
-val MapLandWarningFill = Color(0x5CFACC15)    // Vivid YELLOW alert fill (WARNING: UAV / CAB threat)
-val MapLandWatchFill = Color(0x3DFDE047)      // Soft YELLOW early-warning fill (WATCH: projected flight corridor)
-val MapOblastStroke = Color(0xFF436F99)
-val MapRaionStroke = Color(0xFF2E4D6D)
-val MapCityBorderStroke = Color(0xFF5CE1E6)
-val MapCityFill = Color(0x285CE1E6)
+val MapNeighborLand = Color(0xFF08111B)       // Surrounding neighbor territory
+val MapLandBase = Color(0xFF101E2E)           // Clear Ukraine territory
+val MapLandAlertFill = Color(0x66E63946)      // Vivid crimson for active air/missile alert
+val MapLandWarningFill = Color(0x52FF7A1A)    // Vivid amber-orange for UAV/CAB threat
+val MapLandWatchFill = Color(0x3022D3EE)      // Cyan highlight for predicted ETA trajectory
+val MapOblastStroke = Color(0xFF3B638A)
+val MapRaionStroke = Color(0xFF294664)
+val MapCityBorderStroke = Color(0xFF4ADEDE)
+val MapCityFill = Color(0x224ADEDE)
 val MapGridStroke = Color(0x1438BDF8)
 
 // Text Colors
