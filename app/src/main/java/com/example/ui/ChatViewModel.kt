@@ -2,6 +2,7 @@ package com.example.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.analytics.AnalyticsTracker
 import com.example.data.model.ChatMessage
 import com.example.data.model.ChatRoom
 import com.example.data.model.PendingSharedTarget
@@ -82,6 +83,7 @@ class ChatViewModel(
 
     fun selectRoom(room: ChatRoom) {
         selectedRoomState.value = room
+        AnalyticsTracker.logChatRoomSelected(room.id)
     }
 
     fun sendMessage(
@@ -95,13 +97,15 @@ class ChatViewModel(
 
         viewModelScope.launch {
             sendingState.value = true
+            val targetRoomId = selectedRoomState.value.id
             val res = repository.sendMessage(
-                roomId = selectedRoomState.value.id,
+                roomId = targetRoomId,
                 rawText = trimmed,
                 attachment = attachment
             )
             sendingState.value = false
             res.onSuccess {
+                AnalyticsTracker.logChatMessageSent(targetRoomId, attachment != null)
                 errorBannerState.value = null
                 onSentSuccess()
             }.onFailure { err ->
