@@ -23,14 +23,14 @@ jobs:
         run: |
           set +o pipefail
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/android-sdk}}"
-          if [ -d "$SDK_ROOT" ] && [ ! -w "$SDK_ROOT" ]; then
+          mkdir -p "$SDK_ROOT" 2>/dev/null || true
+          if command -v sudo >/dev/null 2>&1 && [ -d "$SDK_ROOT" ]; then
             sudo chown -R "$(id -u):$(id -g)" "$SDK_ROOT" || SDK_ROOT="$HOME/android-sdk"
+          elif [ ! -w "$SDK_ROOT" ]; then
+            SDK_ROOT="$HOME/android-sdk"
           fi
           mkdir -p "$SDK_ROOT"
           SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
-          if [ -z "$SDKMANAGER" ]; then
-            SDKMANAGER="$(command -v sdkmanager || true)"
-          fi
           if [ -z "$SDKMANAGER" ]; then
             echo "Downloading Android cmdline-tools..."
             curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o /tmp/cmdline-tools.zip
@@ -41,7 +41,9 @@ jobs:
             rm -rf "$SDK_ROOT/cmdline-tools/tmp" /tmp/cmdline-tools.zip
             SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
           fi
-          chmod +x "$SDKMANAGER"
+          if [ ! -x "$SDKMANAGER" ]; then
+            chmod +x "$SDKMANAGER"
+          fi
           yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "cmdline-tools;latest"
           NEW_SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
