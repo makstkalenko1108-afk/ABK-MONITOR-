@@ -69,7 +69,6 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.example.analytics.AnalyticsTracker
 import com.example.data.model.ChatRoom
 import com.example.data.model.PendingSharedTarget
 import com.example.ui.RadarViewModel
@@ -134,21 +133,6 @@ fun SkyRadarApp(viewModel: RadarViewModel = viewModel()) {
         if (msg != null) {
             snackbarHostState.showSnackbar(msg)
             viewModel.dismissBanner()
-        }
-    }
-
-    LaunchedEffect(currentDestination) {
-        val screenName = when {
-            currentDestination?.hasRoute(RouteRadar::class) == true -> "Radar"
-            currentDestination?.hasRoute(RouteFeed::class) == true -> "Feed"
-            currentDestination?.hasRoute(RouteChat::class) == true -> "Chat"
-            currentDestination?.hasRoute(RouteRegions::class) == true -> "Regions"
-            currentDestination?.hasRoute(RouteChannels::class) == true -> "Channels"
-            currentDestination?.hasRoute(RouteSettings::class) == true -> "Settings"
-            else -> null
-        }
-        if (screenName != null) {
-            AnalyticsTracker.logScreenView(screenName)
         }
     }
 
@@ -331,17 +315,14 @@ fun SkyRadarApp(viewModel: RadarViewModel = viewModel()) {
                                 onUpdateAnimateMotion = { viewModel.updateAnimateTargetMotion(it) },
                                 onEnableDemoMode = { viewModel.updateDemoMode(it) },
                                 onShareTargetToChat = { target ->
-                                    val roomId = ChatRoom.recommendForOblast(target.oblastId).id
-                                    AnalyticsTracker.logShareTargetToChat(target.threatType.name, roomId)
                                     pendingSharedTarget = PendingSharedTarget(
                                         label = target.locationLabel,
                                         threatType = target.threatType,
                                         coordinate = target.coordinate,
-                                        recommendedRoomId = roomId
+                                        recommendedRoomId = ChatRoom.recommendForOblast(target.oblastId).id
                                     )
                                     navigateToTab(RouteChat)
-                                },
-                                onOpenChat = { navigateToTab(RouteChat) }
+                                }
                             )
                         }
                         composable<RouteFeed> {
@@ -402,7 +383,6 @@ fun SkyRadarApp(viewModel: RadarViewModel = viewModel()) {
                                 onUpdateDemoMode = { viewModel.updateDemoMode(it) },
                                 onUpdateTargetScale = { viewModel.updateTargetScale(it) },
                                 onUpdateAnimateTargetMotion = { viewModel.updateAnimateTargetMotion(it) },
-                                onUpdateAnalyticsEnabled = { viewModel.updateAnalyticsEnabled(it) },
                                 onUpdateAlertSettings = { viewModel.updateAlertSettings(it) },
                                 onTestAudioAlert = { viewModel.testAudioAlert() },
                                 onTestNotification = { viewModel.testNotification() },

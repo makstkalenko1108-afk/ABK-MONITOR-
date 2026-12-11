@@ -31,7 +31,6 @@ class RadarSettingsStore(private val context: Context) {
         val DEMO_MODE = booleanPreferencesKey("demo_mode")
         val TARGET_SCALE = floatPreferencesKey("target_scale")
         val ANIMATE_TARGET_MOTION = booleanPreferencesKey("animate_target_motion")
-        val ANALYTICS_ENABLED = booleanPreferencesKey("analytics_enabled")
 
         val HOME_CITY_ID = stringPreferencesKey("home_city_id")
         val HOME_RAION_ID = stringPreferencesKey("home_raion_id")
@@ -98,7 +97,6 @@ class RadarSettingsStore(private val context: Context) {
             isDemoMode = prefs[Keys.DEMO_MODE] ?: false,
             targetScale = (prefs[Keys.TARGET_SCALE] ?: 1.45f).coerceIn(0.8f, 2.2f),
             animateTargetMotion = prefs[Keys.ANIMATE_TARGET_MOTION] ?: true,
-            analyticsEnabled = prefs[Keys.ANALYTICS_ENABLED] ?: true,
             homeLocation = homeLocation,
             layers = MapLayersConfig(
                 showNationalBorder = prefs[Keys.LAYER_NATIONAL] ?: true,
@@ -151,10 +149,6 @@ class RadarSettingsStore(private val context: Context) {
 
     suspend fun updateAnimateTargetMotion(enabled: Boolean) {
         context.radarDataStore.edit { it[Keys.ANIMATE_TARGET_MOTION] = enabled }
-    }
-
-    suspend fun updateAnalyticsEnabled(enabled: Boolean) {
-        context.radarDataStore.edit { it[Keys.ANALYTICS_ENABLED] = enabled }
     }
 
     suspend fun updateHomeLocation(home: HomeLocation, autoScope: Boolean = true) {

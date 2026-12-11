@@ -36,10 +36,6 @@ object TargetGeoParser {
         """(?:курс(?:\s+на)?|напрямок(?:\s+на)?|направление(?:\s+на)?|летит(?:\s+на)?|летять(?:\s+на)?|рух(?:\s+на|\s+у\s+напрямку|\s+в\s+сторону)?|вектор(?:\s+на)?|в\s+сторону|через\s+[\wа-яА-ЯёЁіїєґІЇЄҐ'-]+\s+на)\s+([а-яА-ЯёЁіїєґІЇЄҐ'-]{3,28}(?:\s+[а-яА-ЯёЁіїєґІЇЄҐ'-]{3,20})?)""",
         RegexOption.IGNORE_CASE
     )
-    private val speedRegex = Regex(
-        """(?:(?:швидк(?:ість|ості|істю)?|скорост(?:ь|и|ью)?|v\s*=|до|близько|~)\s*)?(\d{2,4})\s*(?:км\s*/\s*год|км/год|км/ч|km/h)""",
-        RegexOption.IGNORE_CASE
-    )
 
     private data class TokenSpan(val start: Int, val normalized: String)
 
@@ -365,7 +361,6 @@ object TargetGeoParser {
         }
 
         val (headingDeg, headingLabel) = resolveHeading(lower, primaryCity, targetCity)
-        val parsedSpeed = extractSpeedKmh(lower, threatType)
 
         return ParsedTelegramMessage(
             id = id,
@@ -388,7 +383,6 @@ object TargetGeoParser {
             headingLabel = headingLabel,
             routePoints = routePoints,
             routeLabels = routeLabels,
-            parsedSpeedKmh = parsedSpeed,
             isSimulated = isSimulated
         )
     }
@@ -502,64 +496,6 @@ object TargetGeoParser {
         }
         if (containsAny(lower, "група", "группа", "несколько", "кілька", "рой", "десятки")) return 3
         return 1
-    }
-
-    private fun speedBoundsFor(threatType: ThreatType): IntRange = when (threatType) {
-        ThreatType.BALLISTIC -> 1100..7500
-        ThreatType.CRUISE_MISSILE -> 400..1350
-        ThreatType.AVIATION -> 350..2400
-        ThreatType.CAB_GLIDE_BOMB -> 250..1200
-        ThreatType.UAV -> 70..360
-        ThreatType.RECON_DRONE -> 45..240
-        else -> 0..0
-    }
-
-    private fun extractSpeedKmh(lower: String, threatType: ThreatType): Int? {
-        val bounds = speedBoundsFor(threatType)
-        if (bounds.last <= 0) return null
-        val raw = speedRegex.find(lower)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: return null
-        return raw.takeIf { it in bounds }
-    }
-
-    private fun resolveClusterSpeedKmh(
-        chronological: List<ParsedTelegramMessage>,
-        threatType: ThreatType
-    ): Pair<Int, String> {
-        val bounds = speedBoundsFor(threatType)
-        if (bounds.last <= 0) return 0 to "без руху"
-
-        // 1. Chronological speed measured directly from timestamped message positions
-        var validDistKm = 0.0
-        var validTimeHours = 0.0
-        for (i in 0 until chronological.lastIndex) {
-            val a = chronological[i]
-            val b = chronological[i + 1]
-            val ca = a.coordinate ?: continue
-            val cb = b.coordinate ?: continue
-            val dtMs = b.timestampMillis - a.timestampMillis
-            if (dtMs < 15_000L) continue
-            val distKm = GeoMath.distanceKm(ca, cb)
-            if (distKm < 2.0) continue
-            val legHours = dtMs / 3_600_000.0
-            val legSpeed = (distKm / legHours).roundToInt()
-            if (legSpeed in bounds) {
-                validDistKm += distKm
-                validTimeHours += legHours
-            }
-        }
-        if (validTimeHours > 0.0 && validDistKm >= 2.0) {
-            val measured = (validDistKm / validTimeHours).roundToInt().coerceIn(bounds)
-            return measured to "по повідомленнях"
-        }
-
-        // 2. Explicit speed stated inside any report in the cluster
-        val explicit = chronological.asReversed().firstNotNullOfOrNull { it.parsedSpeedKmh }
-        if (explicit != null) {
-            return explicit.coerceIn(bounds) to "з тексту повідомлення"
-        }
-
-        // 3. Fallback baseline speed for threat category
-        return threatType.estimatedSpeedKmh to "розрахункова"
     }
 
     private fun findWordStart(text: String, word: String): Int {
@@ -690,21 +626,14 @@ object TargetGeoParser {
         for (msg in activeDetections) {
             val coord = msg.coordinate ?: continue
             val isMissile = msg.threatType == ThreatType.CRUISE_MISSILE || msg.threatType == ThreatType.BALLISTIC
-            val clusterRadiusKm = if (isMissile) 48.0 else 38.0
-            val routeCorridorMaxKm = if (isMissile) 240.0 else 95.0
-            val clusterWindowMs = if (isMissile) 10 * 60_000L else 22 * 60_000L
+            val clusterRadiusKm = if (isMissile) 42.0 else 38.0
+            val clusterWindowMs = if (isMissile) 8 * 60_000L else 18 * 60_000L
             val existingCluster = clusters.firstOrNull { cluster ->
                 val rep = cluster.first()
-                if (rep.threatType != msg.threatType || rep.coordinate == null) return@firstOrNull false
-                if (abs(rep.timestampMillis - msg.timestampMillis) > clusterWindowMs) return@firstOrNull false
-                val distKm = GeoMath.distanceKm(rep.coordinate, coord)
-                if (distKm <= clusterRadiusKm) return@firstOrNull true
-                if (distKm > routeCorridorMaxKm) return@firstOrNull false
-                val sharesRouteNode = (msg.targetCityId != null && msg.targetCityId == rep.cityId) ||
-                    (rep.targetCityId != null && rep.targetCityId == msg.cityId) ||
-                    msg.routePoints.any { GeoMath.distanceKm(it, rep.coordinate) <= 22.0 } ||
-                    rep.routePoints.any { GeoMath.distanceKm(it, coord) <= 22.0 }
-                sharesRouteNode
+                rep.threatType == msg.threatType &&
+                    rep.coordinate != null &&
+                    GeoMath.distanceKm(rep.coordinate, coord) <= clusterRadiusKm &&
+                    abs(rep.timestampMillis - msg.timestampMillis) <= clusterWindowMs
             }
             if (existingCluster != null) {
                 existingCluster.add(msg)
@@ -771,7 +700,6 @@ object TargetGeoParser {
                 ?: cluster.firstNotNullOfOrNull { it.headingLabel }
                 ?: if (waypointLabels.size >= 2) "→ ${waypointLabels.last()}" else null
             val maxQty = cluster.maxOf { it.quantity }
-            val (resolvedSpeedKmh, speedSourceLabel) = resolveClusterSpeedKmh(chronological, newest.threatType)
 
             RadarTarget(
                 id = "tgt_${newest.threatType.name}_${newest.cityId ?: newest.raionId ?: newest.oblastId ?: index}_${newest.timestampMillis}",
@@ -791,8 +719,6 @@ object TargetGeoParser {
                 confidence = confidence,
                 corroboratingChannels = channels,
                 latestSummary = newest.rawText.take(180),
-                estimatedSpeedKmh = resolvedSpeedKmh,
-                speedSourceLabel = speedSourceLabel,
                 isSimulated = cluster.any { it.isSimulated }
             )
         }
@@ -811,16 +737,16 @@ object TargetGeoParser {
 
             val imminent = if (directAlertState == RegionAlertState.CLEAR) {
                 rawTargets
-                    .filter { it.headingDegrees != null && it.estimatedSpeedKmh > 0 && it.raionId != raion.id }
+                    .filter { it.headingDegrees != null && it.threatType.estimatedSpeedKmh > 0 && it.raionId != raion.id }
                     .mapNotNull { target ->
                         val distKm = GeoMath.distanceKm(target.coordinate, raion.center)
-                        val maxRangeKm = if (target.estimatedSpeedKmh >= 700) 360.0 else 190.0
+                        val maxRangeKm = if (target.threatType.estimatedSpeedKmh >= 700) 360.0 else 190.0
                         val minRangeKm = if (raion.oblastId == "kyiv_city") 2.5 else 12.0
                         if (distKm !in minRangeKm..maxRangeKm) return@mapNotNull null
                         val bearingToRaion = GeoMath.bearingDegrees(target.coordinate, raion.center)
                         val deltaAngle = GeoMath.angularDifferenceDegrees(target.headingDegrees!!, bearingToRaion)
                         if (deltaAngle > 28f) return@mapNotNull null
-                        val etaMin = ((distKm / target.estimatedSpeedKmh) * 60.0).roundToInt().coerceAtLeast(1)
+                        val etaMin = ((distKm / target.threatType.estimatedSpeedKmh) * 60.0).roundToInt().coerceAtLeast(1)
                         Triple(etaMin, target.threatType, target.locationLabel)
                     }
                     .minByOrNull { it.first }
@@ -859,7 +785,7 @@ object TargetGeoParser {
         // 5. Annotate each target with next downstream raion ETA
         val enrichedTargets = rawTargets.map { target ->
             val heading = target.headingDegrees
-            val speed = target.estimatedSpeedKmh
+            val speed = target.threatType.estimatedSpeedKmh
             if (heading != null && speed > 0) {
                 val maxRange = if (speed >= 700) 360.0 else 210.0
                 val minRange = if (target.oblastId == "kyiv_city") 2.5 else 12.0
@@ -991,7 +917,7 @@ object TargetGeoParser {
 
         if (matchesDestCity || matchesDestRaion || waypointNearHome) {
             val distKm = homeCoord?.let { GeoMath.distanceKm(target.coordinate, it) } ?: 50.0
-            val speed = target.estimatedSpeedKmh.coerceAtLeast(120)
+            val speed = target.threatType.estimatedSpeedKmh.coerceAtLeast(150)
             val eta = ((distKm / speed) * 60.0).roundToInt().coerceAtLeast(1)
             return com.example.data.model.HomeRelevance(
                 isRelevant = true,
@@ -1002,7 +928,7 @@ object TargetGeoParser {
         }
 
         val heading = target.headingDegrees
-        val speed = target.estimatedSpeedKmh
+        val speed = target.threatType.estimatedSpeedKmh
         if (homeCoord != null && heading != null && speed > 0) {
             val distKm = GeoMath.distanceKm(target.coordinate, homeCoord)
             val maxRangeKm = if (speed >= 700) 420.0 else 210.0
@@ -1022,7 +948,7 @@ object TargetGeoParser {
         }
 
         if (homeCoord != null && GeoMath.distanceKm(target.coordinate, homeCoord) <= 35.0) {
-            val spd = target.estimatedSpeedKmh.coerceAtLeast(120)
+            val spd = target.threatType.estimatedSpeedKmh.coerceAtLeast(150)
             val distKm = GeoMath.distanceKm(target.coordinate, homeCoord)
             val eta = ((distKm / spd) * 60.0).roundToInt().coerceAtLeast(1)
             return com.example.data.model.HomeRelevance(
@@ -1094,11 +1020,10 @@ object TargetGeoParser {
         val scenarios = listOf(
             1 to "Повітряна тривога у м. Київ! Увага всім районам столиці.",
             1 to "2х БпЛА над Оболонь, проліт через Поділ (Виноградар), курс на Печерськ.",
-            10 to "3х БпЛА в районі Біла Церква, курс на Узин.",
-            2 to "3х БпЛА пройшли Узин через Васильків та Глеваха, курс на Київ.",
-            2 to "1х БпЛА з боку Бровари через Велика Димерка у бік Троєщина, швидкість 165 км/год.",
+            2 to "3х БпЛА: Біла Церква -> Узин -> Васильків -> Глеваха, курс на Київ.",
+            2 to "1х БпЛА з боку Бровари через Велика Димерка у бік Троєщина.",
             1 to "2х ударних БпЛА у районі Кременчук через Сміла, курс на Черкаси.",
-            1 to "Крилата ракета в районі Кропивницький, швидкість 920 км/год, курс на Умань та Вінниця!",
+            1 to "Крилата ракета в районі Кропивницький, курс на Умань та Вінниця!",
             2 to "Пуски КАБ у напрямку Харків та Чугуїв, в укриття!",
             3 to "4х БпЛА з акваторії моря у бік Одеса та Затока.",
             4 to "Розвід-БпЛА Орлан у районі Кривий Ріг.",

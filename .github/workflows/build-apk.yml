@@ -1,7 +1,8 @@
-name: Build ABK_MONITOR APK
+name: Build SkyRadar APK
 
 on:
   push:
+    branches: [ main, master ]
   workflow_dispatch:
 
 jobs:
@@ -18,52 +19,11 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
-      - name: Set up Android SDK & install API 36.1
-        shell: bash
-        run: |
-          set +o pipefail
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/android-sdk}}"
-          mkdir -p "$SDK_ROOT" 2>/dev/null || true
-          if command -v sudo >/dev/null 2>&1 && [ -d "$SDK_ROOT" ]; then
-            sudo chown -R "$(id -u):$(id -g)" "$SDK_ROOT" || SDK_ROOT="$HOME/android-sdk"
-          elif [ ! -w "$SDK_ROOT" ]; then
-            SDK_ROOT="$HOME/android-sdk"
-          fi
-          mkdir -p "$SDK_ROOT"
-          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
-          if [ -z "$SDKMANAGER" ]; then
-            echo "Downloading Android cmdline-tools..."
-            curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o /tmp/cmdline-tools.zip
-            mkdir -p "$SDK_ROOT/cmdline-tools/tmp"
-            unzip -q /tmp/cmdline-tools.zip -d "$SDK_ROOT/cmdline-tools/tmp"
-            rm -rf "$SDK_ROOT/cmdline-tools/latest"
-            mv "$SDK_ROOT/cmdline-tools/tmp/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
-            rm -rf "$SDK_ROOT/cmdline-tools/tmp" /tmp/cmdline-tools.zip
-            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-          fi
-          if [ ! -x "$SDKMANAGER" ]; then
-            chmod +x "$SDKMANAGER"
-          fi
-          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "cmdline-tools;latest"
-          NEW_SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-          if [ -x "$NEW_SDKMANAGER" ]; then
-            SDKMANAGER="$NEW_SDKMANAGER"
-          fi
-          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platform-tools" "platforms;android-36.1" "build-tools;36.0.0"
-          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
-          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
-
       - name: Restore debug keystore
         run: |
           if [ -f debug.keystore.base64 ]; then
-            tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore || true
-          fi
-          if [ ! -s debug.keystore ] || ! keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey >/dev/null 2>&1; then
-            rm -f debug.keystore
+            base64 -d debug.keystore.base64 > debug.keystore
+          else
             keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           fi
 
@@ -73,26 +33,11 @@ jobs:
           gradle-version: '9.3.1'
 
       - name: Build Debug APK
-        run: |
-          set +e
-          if [ -f ./gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
-            chmod +x ./gradlew
-            ./gradlew assembleDebug --no-daemon --no-configuration-cache --console=plain --max-workers=1 --no-parallel -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" 2>&1 | tee /tmp/gradle-build.log
-            STATUS=${PIPESTATUS[0]}
-          else
-            gradle assembleDebug --no-daemon --no-configuration-cache --console=plain --max-workers=1 --no-parallel -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" 2>&1 | tee /tmp/gradle-build.log
-            STATUS=${PIPESTATUS[0]}
-          fi
-          set -e
-          if [ "$STATUS" -ne 0 ]; then
-            echo "=== GRADLE FAILURE SUMMARY ==="
-            awk '/FAILURE: Build failed/{flag=1} flag{print; if (++count > 40) exit}' /tmp/gradle-build.log || tail -n 60 /tmp/gradle-build.log
-            exit "$STATUS"
-          fi
+        run: gradle assembleDebug --no-daemon
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ABK_MONITOR-APK
+          name: SkyRadar-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
