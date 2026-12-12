@@ -77,10 +77,10 @@ jobs:
           set +e
           if [ -f ./gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
             chmod +x ./gradlew
-            ./gradlew assembleDebug --no-daemon --no-configuration-cache --console=plain --max-workers=1 --no-parallel -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" 2>&1 | tee /tmp/gradle-build.log
+            ./gradlew assembleDebug --no-daemon --no-configuration-cache --console=plain --max-workers=1 --no-parallel -Dorg.gradle.jvmargs="-Xmx3584m -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" 2>&1 | tee /tmp/gradle-build.log
             STATUS=${PIPESTATUS[0]}
           else
-            gradle assembleDebug --no-daemon --no-configuration-cache --console=plain --max-workers=1 --no-parallel -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" 2>&1 | tee /tmp/gradle-build.log
+            gradle assembleDebug --no-daemon --no-configuration-cache --console=plain --max-workers=1 --no-parallel -Dorg.gradle.jvmargs="-Xmx3584m -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" 2>&1 | tee /tmp/gradle-build.log
             STATUS=${PIPESTATUS[0]}
           fi
           set -e

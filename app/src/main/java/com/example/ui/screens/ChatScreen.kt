@@ -94,6 +94,7 @@ import com.example.ui.ChatViewModel
 import com.example.ui.auth.GoogleSignInOutcome
 import com.example.ui.auth.attemptAutoSignIn
 import com.example.ui.auth.authStateFlow
+import com.example.ui.auth.isFirebaseConfigured
 import com.example.ui.auth.onGoogleSignInClicked
 import com.example.ui.auth.signOutGoogle
 import com.example.ui.theme.RadarBorderBright
@@ -127,18 +128,7 @@ fun ChatScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val currentUser by remember { Firebase.auth.authStateFlow() }
-        .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
-
-    var isSigningIn by remember { mutableStateOf(false) }
-    var authError by remember { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(Unit) {
-        if (Firebase.auth.currentUser == null) {
-            attemptAutoSignIn(context)
-        }
-    }
+    val firebaseReady = remember(context) { isFirebaseConfigured(context) }
 
     Box(
         modifier = modifier
@@ -154,48 +144,90 @@ fun ChatScreen(
             }
             .windowInsetsPadding(WindowInsets.statusBars)
     ) {
-        val user = currentUser
-        if (user == null) {
+        if (!firebaseReady) {
             ChatAuthGateCard(
-                isSigningIn = isSigningIn,
-                authError = authError,
+                isSigningIn = false,
+                signInEnabled = false,
+                authError = "Чат недоступний у цій збірці APK: не підключено конфігурацію Firebase (google-services.json).",
                 pendingSharedTarget = pendingSharedTarget,
-                onSignInClick = {
-                    if (isSigningIn) return@ChatAuthGateCard
-                    scope.launch {
-                        isSigningIn = true
-                        authError = null
-                        when (val outcome = onGoogleSignInClicked(context)) {
-                            is GoogleSignInOutcome.Success -> {
-                                isSigningIn = false
-                            }
-                            GoogleSignInOutcome.Cancelled -> {
-                                isSigningIn = false
-                            }
-                            is GoogleSignInOutcome.Failed -> {
-                                isSigningIn = false
-                                authError = outcome.messageUk
-                            }
+                onSignInClick = {}
+            )
+        } else {
+            FirebaseReadyChatScreen(
+                activeTargets = activeTargets,
+                pendingSharedTarget = pendingSharedTarget,
+                onSelectPendingTarget = onSelectPendingTarget,
+                onClearSharedTarget = onClearSharedTarget,
+                onJumpToTargetOnRadar = onJumpToTargetOnRadar
+            )
+        }
+    }
+}
+
+@Composable
+private fun FirebaseReadyChatScreen(
+    activeTargets: List<RadarTarget>,
+    pendingSharedTarget: PendingSharedTarget?,
+    onSelectPendingTarget: (PendingSharedTarget) -> Unit,
+    onClearSharedTarget: () -> Unit,
+    onJumpToTargetOnRadar: (LatLon) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val currentUser by remember { Firebase.auth.authStateFlow() }
+        .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+
+    var isSigningIn by remember { mutableStateOf(false) }
+    var authError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        if (Firebase.auth.currentUser == null) {
+            attemptAutoSignIn(context)
+        }
+    }
+
+    val user = currentUser
+    if (user == null) {
+        ChatAuthGateCard(
+            isSigningIn = isSigningIn,
+            signInEnabled = true,
+            authError = authError,
+            pendingSharedTarget = pendingSharedTarget,
+            onSignInClick = {
+                if (isSigningIn) return@ChatAuthGateCard
+                scope.launch {
+                    isSigningIn = true
+                    authError = null
+                    when (val outcome = onGoogleSignInClicked(context)) {
+                        is GoogleSignInOutcome.Success -> {
+                            isSigningIn = false
+                        }
+                        GoogleSignInOutcome.Cancelled -> {
+                            isSigningIn = false
+                        }
+                        is GoogleSignInOutcome.Failed -> {
+                            isSigningIn = false
+                            authError = outcome.messageUk
                         }
                     }
                 }
-            )
-        } else {
-            key(user.uid) {
-                AuthenticatedChatContent(
-                    user = user,
-                    activeTargets = activeTargets,
-                    pendingSharedTarget = pendingSharedTarget,
-                    onSelectPendingTarget = onSelectPendingTarget,
-                    onClearSharedTarget = onClearSharedTarget,
-                    onJumpToTargetOnRadar = onJumpToTargetOnRadar,
-                    onSignOut = {
-                        scope.launch {
-                            signOutGoogle(context)
-                        }
-                    }
-                )
             }
+        )
+    } else {
+        key(user.uid) {
+            AuthenticatedChatContent(
+                user = user,
+                activeTargets = activeTargets,
+                pendingSharedTarget = pendingSharedTarget,
+                onSelectPendingTarget = onSelectPendingTarget,
+                onClearSharedTarget = onClearSharedTarget,
+                onJumpToTargetOnRadar = onJumpToTargetOnRadar,
+                onSignOut = {
+                    scope.launch {
+                        signOutGoogle(context)
+                    }
+                }
+            )
         }
     }
 }
@@ -203,6 +235,7 @@ fun ChatScreen(
 @Composable
 private fun ChatAuthGateCard(
     isSigningIn: Boolean,
+    signInEnabled: Boolean = true,
     authError: String?,
     pendingSharedTarget: PendingSharedTarget?,
     onSignInClick: () -> Unit
@@ -295,7 +328,7 @@ private fun ChatAuthGateCard(
 
                 Button(
                     onClick = onSignInClick,
-                    enabled = !isSigningIn,
+                    enabled = signInEnabled && !isSigningIn,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = RadarCyan,
                         contentColor = RadarDeepBg

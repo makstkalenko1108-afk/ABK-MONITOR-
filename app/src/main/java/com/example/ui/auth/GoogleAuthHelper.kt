@@ -1,5 +1,6 @@
 package com.example.ui.auth
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.ContextWrapper
 import android.util.Log
@@ -11,11 +12,11 @@ import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
-import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
@@ -31,6 +32,22 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 private const val AUTH_TAG = "GoogleAuthHelper"
+
+fun isFirebaseConfigured(context: Context): Boolean =
+    runCatching { FirebaseApp.getApps(context).isNotEmpty() }.getOrDefault(false)
+
+@SuppressLint("DiscouragedApi")
+fun resolveDefaultWebClientId(context: Context): String? {
+    val resId = context.resources.getIdentifier(
+        "default_web_client_id",
+        "string",
+        context.packageName
+    )
+    if (resId == 0) return null
+    return runCatching { context.getString(resId) }
+        .getOrNull()
+        ?.takeIf { it.isNotBlank() }
+}
 
 fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
     val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
@@ -48,12 +65,14 @@ sealed class GoogleSignInOutcome {
 }
 
 suspend fun attemptAutoSignIn(context: Context): Boolean {
+    if (!isFirebaseConfigured(context)) return false
+    val clientId = resolveDefaultWebClientId(context) ?: return false
     if (Firebase.auth.currentUser != null) return true
     return try {
         val credentialManager = CredentialManager.create(context)
         val googleIdOption = GetGoogleIdOption.Builder()
             .setFilterByAuthorizedAccounts(true)
-            .setServerClientId(context.getString(R.string.default_web_client_id))
+            .setServerClientId(clientId)
             .setAutoSelectEnabled(true)
             .build()
         val request = GetCredentialRequest.Builder()
@@ -83,11 +102,19 @@ suspend fun attemptAutoSignIn(context: Context): Boolean {
 }
 
 suspend fun onGoogleSignInClicked(context: Context): GoogleSignInOutcome {
+    if (!isFirebaseConfigured(context)) {
+        return GoogleSignInOutcome.Failed(
+            "Сервіс авторизації недоступний: відсутній google-services.json у цій збірці."
+        )
+    }
+    val clientId = resolveDefaultWebClientId(context)
+        ?: return GoogleSignInOutcome.Failed(
+            "У конфігурації збірки не знайдено Google Web Client ID (google-services.json)."
+        )
+
     return try {
         val credentialManager = CredentialManager.create(context)
-        val signInOption = GetSignInWithGoogleOption.Builder(
-            context.getString(R.string.default_web_client_id)
-        ).build()
+        val signInOption = GetSignInWithGoogleOption.Builder(clientId).build()
 
         val request = GetCredentialRequest.Builder()
             .addCredentialOption(signInOption)
@@ -134,7 +161,9 @@ suspend fun signOutGoogle(context: Context) {
         } catch (e: Exception) {
             Log.w(AUTH_TAG, "Failed to clear credential state", e)
         } finally {
-            Firebase.auth.signOut()
+            if (isFirebaseConfigured(context)) {
+                Firebase.auth.signOut()
+            }
         }
     }
 }
