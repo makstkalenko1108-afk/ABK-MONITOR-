@@ -89,6 +89,7 @@ data class ParsedTelegramMessage(
     val headingLabel: String?,
     val routePoints: List<LatLon> = emptyList(),
     val routeLabels: List<String> = emptyList(),
+    val matchedKeywords: List<String> = emptyList(),
     val isSimulated: Boolean = false
 )
 
@@ -118,10 +119,27 @@ data class RadarTarget(
     val confidence: Float,
     val corroboratingChannels: List<String>,
     val latestSummary: String,
+    val matchedKeywords: List<String> = emptyList(),
     val nextApproachingEtaMinutes: Int? = null,
     val nextApproachingTimeMillis: Long? = null,
     val nextApproachingRegionLabel: String? = null,
     val isSimulated: Boolean = false
+)
+
+enum class AutoSyncHealth(val labelUk: String) {
+    ACTIVE("Авто-монітор активний"),
+    SYNCING("Авто-оновлення потоку"),
+    RETRYING("Авто-повтор з'єднання"),
+    MANUAL("Лише ручний режим")
+}
+
+data class AutonomousFilterStats(
+    val scannedPostsCount: Int = 0,
+    val acceptedTargetsCount: Int = 0,
+    val filteredNoiseCount: Int = 0,
+    val splitClausesCount: Int = 0,
+    val activePopularChannelsCount: Int = 0,
+    val topMatchedKeywords: List<String> = emptyList()
 )
 
 enum class RegionAlertState(val labelRu: String) {

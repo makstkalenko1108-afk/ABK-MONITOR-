@@ -52,7 +52,8 @@ class TelegramChannelScraper {
     suspend fun scrapeChannels(channels: List<TelegramChannelInfo>): List<ChannelScrapeResult> =
         coroutineScope {
             val semaphore = Semaphore(8)
-            channels.map { ch ->
+            val prioritized = channels.sortedByDescending { it.reliabilityWeight }
+            prioritized.map { ch ->
                 async(Dispatchers.IO) {
                     semaphore.withPermit {
                         scrapeSingle(ch)
@@ -74,6 +75,8 @@ class TelegramChannelScraper {
                         "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
                     )
                     .header("Accept-Language", "uk-UA,uk;q=0.9,ru-RU;q=0.8,en;q=0.7")
+                    .header("Cache-Control", "no-cache, no-store")
+                    .header("Pragma", "no-cache")
                     .build()
 
                 client.newCall(request).execute().use { response ->

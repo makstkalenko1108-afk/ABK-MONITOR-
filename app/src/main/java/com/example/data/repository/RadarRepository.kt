@@ -14,9 +14,10 @@ import com.example.data.model.MapLayersConfig
 import com.example.data.model.ParsedTelegramMessage
 import com.example.data.model.RadarSettings
 import com.example.data.model.TelegramChannelInfo
+import com.example.data.telegram.AutonomousFilterBatchResult
+import com.example.data.telegram.AutonomousTelegramFilterEngine
 import com.example.data.telegram.DefaultChannelsCatalog
 import com.example.data.telegram.LiveAlertsFetcher
-import com.example.data.telegram.TargetGeoParser
 import com.example.data.telegram.TelegramChannelScraper
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -166,6 +167,13 @@ class RadarRepository(context: Context) {
         channelDao.setEnabled(username, enabled)
     }
 
+    suspend fun enableAllPopularChannels() {
+        ensureInitialized()
+        for (username in AutonomousTelegramFilterEngine.popularChannelUsernames) {
+            channelDao.setEnabled(username, true)
+        }
+    }
+
     suspend fun removeCustomChannel(username: String) {
         channelDao.deleteCustom(username)
     }
@@ -243,24 +251,18 @@ class RadarRepository(context: Context) {
     suspend fun updateAlertSettings(transform: (com.example.data.model.AlertSettings) -> com.example.data.model.AlertSettings) =
         settingsStore.updateAlertSettings(transform)
 
+    fun filterCachedPosts(
+        posts: List<CachedPostEntity>,
+        channels: List<TelegramChannelInfo>
+    ): AutonomousFilterBatchResult {
+        return AutonomousTelegramFilterEngine.processBatch(posts, channels)
+    }
+
     fun parseCachedPosts(
         posts: List<CachedPostEntity>,
         channels: List<TelegramChannelInfo>
     ): List<ParsedTelegramMessage> {
-        val channelMap = channels.associateBy { it.username }
-        return posts.mapNotNull { post ->
-            val ch = channelMap[post.channelUsername]
-            if (ch != null && !ch.isEnabled) return@mapNotNull null
-            TargetGeoParser.parseMessage(
-                id = post.id,
-                channelUsername = post.channelUsername,
-                channelTitle = post.channelTitle,
-                regionHint = ch?.regionHint,
-                rawText = post.rawText,
-                timestampMillis = post.timestampMillis,
-                isSimulated = false
-            )
-        }
+        return filterCachedPosts(posts, channels).parsedMessages
     }
 }
 

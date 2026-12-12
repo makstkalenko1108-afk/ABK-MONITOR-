@@ -2,6 +2,9 @@ package com.example.ui
 
 import android.app.Application
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -19,6 +22,8 @@ import com.example.data.geo.RaionBoundary
 import com.example.data.local.WatchlistEntity
 import com.example.data.model.AlertScopeMode
 import com.example.data.model.AlertSettings
+import com.example.data.model.AutoSyncHealth
+import com.example.data.model.AutonomousFilterStats
 import com.example.data.model.HomeLocation
 import com.example.data.model.MapLayersConfig
 import com.example.data.model.ParsedTelegramMessage
@@ -36,7 +41,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -52,6 +60,8 @@ data class RadarUiState(
     val isSyncing: Boolean = false,
     val lastSyncMillis: Long = 0L,
     val syncSummary: SyncSummary = SyncSummary(0, 0, 0),
+    val autoSyncHealth: AutoSyncHealth = AutoSyncHealth.ACTIVE,
+    val filterStats: AutonomousFilterStats = AutonomousFilterStats(),
     val settings: RadarSettings = RadarSettings(),
     val channels: List<TelegramChannelInfo> = emptyList(),
     val watchlist: List<WatchlistEntity> = emptyList(),
@@ -153,8 +163,11 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     private data class SyncUiMeta(
         val isSyncing: Boolean = false,
         val lastSyncMillis: Long = 0L,
-        val summary: SyncSummary = SyncSummary(0, 0, 0)
+        val summary: SyncSummary = SyncSummary(0, 0, 0),
+        val hadSyncError: Boolean = false
     )
+
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     private data class MapSelection(
         val targetId: String? = null,
@@ -168,6 +181,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         val channels: List<TelegramChannelInfo>,
         val watchlist: List<WatchlistEntity>,
         val parsedMessages: List<ParsedTelegramMessage>,
+        val filterStats: AutonomousFilterStats,
         val targets: List<RadarTarget>,
         val regionStatuses: Map<String, RegionStatus>,
         val raionStatuses: Map<String, RaionStatus>
@@ -181,7 +195,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         repository.liveAlertsFlow
     ) { settings, channels, watchlist, cachedPosts, liveAlerts ->
         val now = System.currentTimeMillis()
-        val liveMessages = repository.parseCachedPosts(cachedPosts, channels)
+        val filterResult = repository.filterCachedPosts(cachedPosts, channels)
+        val liveMessages = filterResult.parsedMessages
         val combinedMessages = if (settings.isDemoMode) {
             (TargetGeoParser.generateShowcaseMessages(now) + liveMessages)
                 .sortedByDescending { it.timestampMillis }
@@ -201,6 +216,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             channels = channels,
             watchlist = watchlist,
             parsedMessages = combinedMessages,
+            filterStats = filterResult.stats,
             targets = fusion.targets,
             regionStatuses = fusion.oblastStatuses,
             raionStatuses = fusion.raionStatuses
@@ -242,10 +258,19 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         checkWatchlistVibration(core)
         evaluateAudioAndNotificationTriggers(core)
 
+        val health = when {
+            extras.sync.isSyncing -> AutoSyncHealth.SYNCING
+            core.settings.refreshIntervalSeconds <= 0 -> AutoSyncHealth.MANUAL
+            extras.sync.hadSyncError -> AutoSyncHealth.RETRYING
+            else -> AutoSyncHealth.ACTIVE
+        }
+
         RadarUiState(
             isSyncing = extras.sync.isSyncing,
             lastSyncMillis = extras.sync.lastSyncMillis,
             syncSummary = extras.sync.summary,
+            autoSyncHealth = health,
+            filterStats = core.filterStats,
             settings = core.settings,
             channels = core.channels,
             watchlist = core.watchlist,
@@ -264,50 +289,100 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         )
     }.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
+        started = SharingStarted.Eagerly,
         initialValue = RadarUiState()
     )
 
     init {
         viewModelScope.launch {
             repository.ensureInitialized()
-            refreshNow()
+            refreshNow(silent = true)
         }
         viewModelScope.launch {
-            while (isActive) {
-                val intervalSec = uiState.value.settings.refreshIntervalSeconds
-                if (intervalSec > 0) {
-                    delay(intervalSec * 1000L)
-                    if (!syncState.value.isSyncing) {
+            repository.settingsFlow
+                .map { it.refreshIntervalSeconds }
+                .distinctUntilChanged()
+                .collectLatest { intervalSec ->
+                    if (intervalSec <= 0) return@collectLatest
+                    while (isActive) {
+                        val backoffSec = if (syncState.value.hadSyncError) 10 else intervalSec
+                        delay(backoffSec * 1000L)
+                        if (!syncState.value.isSyncing) {
+                            performSync(silent = true)
+                        }
+                    }
+                }
+        }
+        registerNetworkRecoveryCallback()
+    }
+
+    private fun registerNetworkRecoveryCallback() {
+        val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                val caps = cm.getNetworkCapabilities(network)
+                val hasInternet = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) != false
+                if (hasInternet && uiState.value.settings.refreshIntervalSeconds > 0) {
+                    val ageMs = System.currentTimeMillis() - syncState.value.lastSyncMillis
+                    if (ageMs >= 6_000L && !syncState.value.isSyncing) {
                         refreshNow(silent = true)
                     }
-                } else {
-                    delay(5000L)
                 }
             }
+        }
+        runCatching {
+            cm.registerDefaultNetworkCallback(callback)
+            networkCallback = callback
+        }
+    }
+
+    override fun onCleared() {
+        val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        networkCallback?.let { cb ->
+            runCatching { cm?.unregisterNetworkCallback(cb) }
+        }
+        networkCallback = null
+        super.onCleared()
+    }
+
+    fun onForegroundResumed() {
+        val intervalSec = uiState.value.settings.refreshIntervalSeconds
+        if (intervalSec <= 0) return
+        val ageMs = System.currentTimeMillis() - syncState.value.lastSyncMillis
+        if (ageMs >= 10_000L && !syncState.value.isSyncing) {
+            refreshNow(silent = true)
         }
     }
 
     fun refreshNow(silent: Boolean = false) {
         if (syncState.value.isSyncing) return
         viewModelScope.launch {
-            syncState.update { it.copy(isSyncing = true) }
-            val summary = repository.syncEnabledChannels()
-            syncState.update {
-                it.copy(
-                    isSyncing = false,
-                    lastSyncMillis = System.currentTimeMillis(),
-                    summary = summary
-                )
+            performSync(silent = silent)
+        }
+    }
+
+    private suspend fun performSync(silent: Boolean) {
+        if (syncState.value.isSyncing) return
+        syncState.update { it.copy(isSyncing = true) }
+        val summary = runCatching { repository.syncEnabledChannels() }
+            .getOrElse { SyncSummary(0, 0, 0, 0) }
+        val isOnline = summary.onlineChannels > 0 || summary.liveAlertsCount > 0
+        syncState.update {
+            it.copy(
+                isSyncing = false,
+                lastSyncMillis = System.currentTimeMillis(),
+                summary = summary,
+                hadSyncError = !isOnline
+            )
+        }
+        if (!silent) {
+            val msg = if (isOnline) {
+                "ABK_MONITOR: оновлено (${summary.onlineChannels}/${summary.totalChannels} кан., подій: ${summary.fetchedPosts})"
+            } else {
+                "Немає зв'язку з сервером — авто-повтор через 10 с"
             }
-            if (!silent) {
-                val msg = if (summary.onlineChannels > 0 || summary.liveAlertsCount > 0) {
-                    "ABK_MONITOR: оновлено (тривог: ${summary.liveAlertsCount}, подій: ${summary.fetchedPosts})"
-                } else {
-                    "Немає зв'язку з сервером (перевірте інтернет або увімкніть Демо-режим)"
-                }
-                showBanner(msg)
-            }
+            showBanner(msg)
         }
     }
 
@@ -446,6 +521,17 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleChannel(username: String, enabled: Boolean) {
         viewModelScope.launch {
             repository.toggleChannel(username, enabled)
+            if (enabled) {
+                refreshNow(silent = true)
+            }
+        }
+    }
+
+    fun enableAllPopularChannels() {
+        viewModelScope.launch {
+            repository.enableAllPopularChannels()
+            showBanner("Увімкнено всі популярні Telegram-канали моніторингу")
+            refreshNow(silent = true)
         }
     }
 

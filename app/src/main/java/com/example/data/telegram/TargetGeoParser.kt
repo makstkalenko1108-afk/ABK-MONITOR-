@@ -33,8 +33,58 @@ object TargetGeoParser {
         RegexOption.IGNORE_CASE
     )
     private val coursePhraseRegex = Regex(
-        """(?:курс(?:\s+на)?|напрямок(?:\s+на)?|направление(?:\s+на)?|летит(?:\s+на)?|летять(?:\s+на)?|рух(?:\s+на|\s+у\s+напрямку|\s+в\s+сторону)?|вектор(?:\s+на)?|в\s+сторону|через\s+[\wа-яА-ЯёЁіїєґІЇЄҐ'-]+\s+на)\s+([а-яА-ЯёЁіїєґІЇЄҐ'-]{3,28}(?:\s+[а-яА-ЯёЁіїєґІЇЄҐ'-]{3,20})?)""",
+        """(?:курс(?:\s+на)?|напрямок(?:\s+на)?|направление(?:\s+на)?|летит(?:\s+на|\s+у\s+бік|\s+в\s+сторону)?|летять(?:\s+на|\s+у\s+бік|\s+в\s+сторону)?|рух(?:\s+на|\s+у\s+напрямку|\s+в\s+напрямку|\s+у\s+бік|\s+в\s+сторону)?|вектор(?:\s+на)?|у\s+напрямку|в\s+напрямку|у\s+бік|в\s+сторону|->|→|через\s+[\wа-яА-ЯёЁіїєґІЇЄҐ'-]+\s+на)\s+([а-яА-ЯёЁіїєґІЇЄҐ'-]{3,28}(?:\s+[а-яА-ЯёЁіїєґІЇЄҐ'-]{3,20})?)""",
         RegexOption.IGNORE_CASE
+    )
+
+    private val keywordCatalog: List<Pair<String, String>> = listOf(
+        "балістик" to "Балістика",
+        "баллистик" to "Балістика",
+        "іскандер" to "Іскандер",
+        "искандер" to "Іскандер",
+        "кинджал" to "Кинджал",
+        "кинжал" to "Кинджал",
+        "х-47" to "Х-47М2",
+        "циркон" to "Циркон",
+        "швидкісн" to "Швидкісна ціль",
+        "крилат" to "Крилата ракета",
+        "крылат" to "Крилата ракета",
+        "калібр" to "Калібр",
+        "калибр" to "Калібр",
+        "х-101" to "Х-101",
+        "х-59" to "Х-59",
+        "х-69" to "Х-69",
+        "х-22" to "Х-22",
+        "ракет" to "Ракета",
+        "міг-31" to "МіГ-31К",
+        "миг-31" to "МіГ-31К",
+        "ту-95" to "Ту-95МС",
+        "ту-22" to "Ту-22М3",
+        "каб" to "КАБ",
+        "умпб" to "УМПБ",
+        "авіабомб" to "Авіабомба",
+        "авиабомб" to "Авіабомба",
+        "орлан" to "Орлан",
+        "zala" to "ZALA",
+        "supercam" to "Supercam",
+        "суперкам" to "Supercam",
+        "ланцет" to "Ланцет",
+        "розвід" to "Розвід-БпЛА",
+        "развед" to "Розвід-БпЛА",
+        "шахед" to "Shahed",
+        "шахід" to "Shahed",
+        "shahed" to "Shahed",
+        "герань" to "Герань",
+        "мопед" to "БпЛА",
+        "бпла" to "БпЛА",
+        "бплa" to "БпЛА",
+        "безпілот" to "БпЛА",
+        "беспилот" to "БпЛА",
+        "дрон" to "Дрон",
+        "тривог" to "Тривога",
+        "тревог" to "Тривога",
+        "відбій" to "Відбій",
+        "отбой" to "Відбій"
     )
 
     private data class TokenSpan(val start: Int, val normalized: String)
@@ -199,6 +249,7 @@ object TargetGeoParser {
         }
 
         val (headingDeg, headingLabel) = resolveHeading(lower, primaryCity, targetCity)
+        val matchedKeywords = extractMatchedKeywords(lower)
 
         return ParsedTelegramMessage(
             id = id,
@@ -221,6 +272,7 @@ object TargetGeoParser {
             headingLabel = headingLabel,
             routePoints = routePoints,
             routeLabels = routeLabels,
+            matchedKeywords = matchedKeywords,
             isSimulated = isSimulated
         )
     }
@@ -295,14 +347,25 @@ object TargetGeoParser {
         return ordered
     }
 
+    private fun extractMatchedKeywords(lower: String): List<String> {
+        val out = LinkedHashSet<String>(4)
+        for ((token, label) in keywordCatalog) {
+            if (lower.contains(token)) {
+                out.add(label)
+                if (out.size >= 5) break
+            }
+        }
+        return out.toList()
+    }
+
     private fun classifyThreat(lower: String): ThreatType {
         val hasClear = containsAny(lower, "відбій", "отбой", "чисто", "локаційно чисто", "локационно чисто", "загрози немає", "угрозы нет")
-        val hasBallistic = containsAny(lower, "балістик", "баллистик", "іскандер-м", "искандер-м", "кинжал", "кинджал", "х-47", "с-300", "с-400", "швидкісна ціль", "быстрая цель")
-        val hasMissile = containsAny(lower, "крилата ракета", "крылатая ракета", "калібр", "калибр", "х-101", "х-59", "х-69", "х-22", "х-555", "ракета", "ракетна небезпека", "ракетная опасность", "пуск ракет")
+        val hasBallistic = containsAny(lower, "балістик", "баллистик", "іскандер", "искандер", "кинжал", "кинджал", "х-47", "циркон", "с-300", "с-400", "швидкісна ціль", "быстрая цель")
+        val hasMissile = containsAny(lower, "крилата ракета", "крылатая ракета", "крилаті ракети", "крылатые ракеты", "калібр", "калибр", "х-101", "х-59", "х-69", "х-22", "х-555", "онікс", "оникс", "ракета", "ракети", "ракеты", "ракетна небезпека", "ракетная опасность", "пуск ракет")
         val hasAviation = containsAny(lower, "міг-31", "миг-31", "ту-95", "ту-22", "су-34", "су-35", "тактичної авіації", "тактической авиации", "зліт", "взлет")
         val hasCab = containsAny(lower, "каб", "умпб", "пуски каб", "авіабомб", "авиабомб")
         val hasRecon = containsAny(lower, "розвід", "развед", "орлан", "zala", "суперкам", "supercam", "ланцет")
-        val hasUav = containsAny(lower, "бпла", "бплa", "шахед", "шахід", "shahed", "мопед", "герань", "ударний дрон", "ударный дрон", "дроны", "дрони")
+        val hasUav = containsAny(lower, "бпла", "бплa", "шахед", "шахід", "shahed", "мопед", "герань", "ударний дрон", "ударный дрон", "безпілот", "беспилот", "дроны", "дрони", "дрон")
         val hasAirAlert = containsAny(
             lower,
             "повітряна тривога", "повітряної тривоги", "повітряну тривогу",
@@ -530,6 +593,8 @@ object TargetGeoParser {
                 ?: if (waypointLabels.size >= 2) "→ ${waypointLabels.last()}" else null
             val maxQty = cluster.maxOf { it.quantity }
 
+            val keywords = cluster.flatMap { it.matchedKeywords }.distinct().take(5)
+
             RadarTarget(
                 id = "tgt_${newest.threatType.name}_${newest.cityId ?: newest.raionId ?: newest.oblastId ?: index}_${newest.timestampMillis}",
                 threatType = newest.threatType,
@@ -548,6 +613,7 @@ object TargetGeoParser {
                 confidence = confidence,
                 corroboratingChannels = channels,
                 latestSummary = newest.rawText.take(180),
+                matchedKeywords = keywords,
                 isSimulated = cluster.any { it.isSimulated }
             )
         }

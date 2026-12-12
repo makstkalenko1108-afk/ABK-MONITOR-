@@ -62,6 +62,7 @@ import com.example.R
 import com.example.data.model.ChannelCategory
 import com.example.data.model.ChannelSyncStatus
 import com.example.data.model.TelegramChannelInfo
+import com.example.data.telegram.AutonomousTelegramFilterEngine
 import com.example.ui.RadarUiState
 import com.example.ui.theme.RadarBorderSubtle
 import com.example.ui.theme.RadarCyan
@@ -81,6 +82,7 @@ fun ChannelsScreen(
     uiState: RadarUiState,
     onRefresh: () -> Unit,
     onToggleChannel: (String, Boolean) -> Unit,
+    onEnableAllPopular: () -> Unit,
     onAddChannel: (String, String) -> Unit,
     onRemoveCustomChannel: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -155,6 +157,59 @@ fun ChannelsScreen(
                             .testTag("channels_refresh_button")
                     ) {
                         Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.action_refresh), tint = RadarCyan)
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            val filterStats = uiState.filterStats
+            val popularTotal = AutonomousTelegramFilterEngine.popularChannelUsernames.size
+            val allPopularEnabled = filterStats.activePopularChannelsCount >= popularTotal
+            Surface(
+                color = RadarSurfaceElevated,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, RadarCyan.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("auto_filter_summary_card")
+            ) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Авто-фільтр популярних каналів",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = RadarCyan
+                            )
+                            Text(
+                                text = "${uiState.autoSyncHealth.labelUk} • Цілей: ${filterStats.acceptedTargetsCount} • Відсіяно шуму: ${filterStats.filteredNoiseCount}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
+                        }
+                        if (!allPopularEnabled) {
+                            TextButton(
+                                onClick = onEnableAllPopular,
+                                modifier = Modifier.testTag("enable_all_popular_button")
+                            ) {
+                                Text("Усі популярні", color = RadarGreen)
+                            }
+                        }
+                    }
+                    if (filterStats.topMatchedKeywords.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Активні ключі: ${filterStats.topMatchedKeywords.joinToString(" • ")}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ThreatUavAmber,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
@@ -271,8 +326,24 @@ private fun ChannelItemCard(
                         style = MaterialTheme.typography.titleMedium,
                         color = TextPrimary,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
+                    if (AutonomousTelegramFilterEngine.isPopularChannel(channel.username)) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Surface(
+                            color = RadarCyan.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(6.dp),
+                            border = BorderStroke(1.dp, RadarCyan.copy(alpha = 0.45f))
+                        ) {
+                            Text(
+                                text = "ТОП",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = RadarCyan,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
                 }
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(

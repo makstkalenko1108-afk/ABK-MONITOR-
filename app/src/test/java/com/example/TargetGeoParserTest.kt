@@ -257,4 +257,63 @@ class TargetGeoParserTest {
         assertTrue("Target heading to Kyiv MUST alert Kyiv user", kyivRel.isRelevant)
         assertNotNull(kyivRel.etaMinutes)
     }
+
+    @Test
+    fun splitsMultiRegionCompoundMessageIntoSeparateTargets() {
+        val now = 1_700_000_000_000L
+        val decision = com.example.data.telegram.AutonomousTelegramFilterEngine.filterAndParsePost(
+            id = "multi_1",
+            channelUsername = "abk_monitor",
+            channelTitle = "ABK_MONITOR",
+            regionHint = null,
+            rawText = "• БпЛА на Вінниччині\n• БпЛА в районі Запоріжжя",
+            timestampMillis = now - 30_000L
+        )
+
+        val segments = decision.segments
+        assertEquals("Expected 2 separate parsed targets", 2, segments.size)
+        val oblastiIds = segments.mapNotNull { it.oblastId }.toSet()
+        assertTrue(oblastiIds.contains("vinnytsia"))
+        assertTrue(oblastiIds.contains("zaporizhzhia"))
+
+        val fusion = TargetGeoParser.fuseTargets(
+            messages = segments,
+            channelWeights = mapOf("abk_monitor" to 2.0f),
+            nowMillis = now,
+            retentionMinutes = 35
+        )
+        assertEquals("Expected 2 independent RadarTargets on map", 2, fusion.targets.size)
+        assertEquals(RegionAlertState.WARNING, fusion.oblastStatuses["vinnytsia"]?.alertState)
+        assertEquals(RegionAlertState.WARNING, fusion.oblastStatuses["zaporizhzhia"]?.alertState)
+    }
+
+    @Test
+    fun splitsNewlineAndEmojiSeparatedThreatsAndComputesMissileCourse() {
+        val now = 1_700_000_000_000L
+        val decision = com.example.data.telegram.AutonomousTelegramFilterEngine.filterAndParsePost(
+            id = "multi_2",
+            channelUsername = "abk_monitor",
+            channelTitle = "ABK_MONITOR",
+            regionHint = null,
+            rawText = "❗️2х БпЛА на Полтавщині\n🚀 Крилата ракета Кропивницький -> Умань -> Вінниця",
+            timestampMillis = now - 20_000L
+        )
+        val segments = decision.segments
+        assertEquals(2, segments.size)
+        assertTrue(segments.any { it.threatType == ThreatType.UAV && it.oblastId == "poltava" })
+        val missileSeg = segments.first { it.threatType == ThreatType.CRUISE_MISSILE }
+        assertTrue(missileSeg.routePoints.size >= 3)
+
+        val fusion = TargetGeoParser.fuseTargets(
+            messages = segments,
+            channelWeights = mapOf("abk_monitor" to 2.0f),
+            nowMillis = now,
+            retentionMinutes = 35
+        )
+        assertEquals(2, fusion.targets.size)
+        val missileTarget = fusion.targets.first { it.threatType == ThreatType.CRUISE_MISSILE }
+        assertNotNull(missileTarget.headingDegrees)
+        assertEquals(RegionAlertState.CRITICAL, fusion.oblastStatuses["kirovohrad"]?.alertState)
+        assertEquals(RegionAlertState.WARNING, fusion.oblastStatuses["poltava"]?.alertState)
+    }
 }

@@ -2,9 +2,10 @@
     <string name="app_name">ABK_MONITOR</string>
     <string name="nav_radar">Радар</string>
     <string name="nav_feed">Стрічка</string>
+    <string name="nav_chat">Чат</string>
     <string name="nav_channels">Канали</string>
     <string name="nav_regions">Регіони</string>
-    <string name="nav_settings">Налаштування</string>
+    <string name="nav_settings">Опції</string>
     <string name="action_refresh">Оновити дані радара</string>
     <string name="action_center_map">Центрувати карту</string>
     <string name="action_zoom_in">Наблизити карту</string>

@@ -99,7 +99,9 @@ fun FeedScreen(
             val q = searchQuery.trim().lowercase()
             val matchesQuery = q.isEmpty() ||
                 msg.rawText.lowercase().contains(q) ||
-                "abk_monitor".contains(q) ||
+                msg.channelUsername.lowercase().contains(q) ||
+                msg.channelTitle.lowercase().contains(q) ||
+                msg.matchedKeywords.any { it.lowercase().contains(q) } ||
                 (msg.cityNameRu?.lowercase()?.contains(q) == true)
             matchesScope && matchesType && matchesQuery
         }
@@ -129,7 +131,7 @@ fun FeedScreen(
             Column(modifier = Modifier.weight(1f)) {
                 Text("Стрічка перехоплень", style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
                 Text(
-                    text = "Показано: ${filtered.size} • Потік: t.me/ABK_MONITOR",
+                    text = "Цілей: ${filtered.size} • Відсіяно шуму: ${uiState.filterStats.filteredNoiseCount} • Авто-потік",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
@@ -332,7 +334,7 @@ private fun FeedMessageCard(
                         }
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "t.me/ABK_MONITOR",
+                            text = "@${message.channelUsername}",
                             style = MaterialTheme.typography.labelLarge,
                             color = RadarCyan,
                             maxLines = 1,
@@ -352,6 +354,17 @@ private fun FeedMessageCard(
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextPrimary
                 )
+
+                if (message.matchedKeywords.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Ключові слова: ${message.matchedKeywords.joinToString(" • ")}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ThreatUavAmber,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
 
                 if (message.cityNameRu != null || oblastName != null || message.coordinate != null) {
                     Spacer(modifier = Modifier.height(8.dp))
