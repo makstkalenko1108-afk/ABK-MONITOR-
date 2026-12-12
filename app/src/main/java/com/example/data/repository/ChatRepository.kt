@@ -30,7 +30,9 @@ class ChatRepository(
     private val auth: FirebaseAuth = Firebase.auth
 ) {
     constructor(context: Context) : this(
-        db = FirebaseFirestore.getInstance(context.getString(R.string.firestore_database_id)),
+        db = FirebaseFirestore.getInstance(
+            context.applicationContext.getString(R.string.firestore_database_id)
+        ),
         auth = Firebase.auth
     )
 
@@ -53,9 +55,12 @@ class ChatRepository(
                 }
             }
             .catch { e ->
-                if (e is CancellationException) throw e
-                if (e is FirebaseFirestoreException) {
-                    handleFirestoreError(e, OperationType.LIST, path)
+                val firestoreError = generateSequence(e) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && e is CancellationException) throw e
+                if (firestoreError != null) {
+                    handleFirestoreError(firestoreError, OperationType.LIST, path)
                 }
                 throw e
             }

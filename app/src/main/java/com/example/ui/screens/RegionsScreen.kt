@@ -70,20 +70,20 @@ import com.example.data.geo.RaionBoundary
 import com.example.data.model.RegionAlertState
 import com.example.ui.RadarUiState
 import com.example.ui.components.HomeLocationPickerSheet
+import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.RadarBorderSubtle
 import com.example.ui.theme.RadarCyan
 import com.example.ui.theme.RadarGreen
 import com.example.ui.theme.RadarSurface
 import com.example.ui.theme.RadarSurfaceElevated
 import com.example.ui.theme.RadarSurfaceHighlight
+import com.example.ui.theme.TacticalPanelBg
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.ThreatBallisticRed
 import com.example.ui.theme.ThreatUavAmber
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import com.example.ui.util.formatTimeHm
 
 @Composable
 fun RegionsScreen(
@@ -96,11 +96,19 @@ fun RegionsScreen(
     onFocusOnMap: (LatLon, Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var tabIndex by remember { mutableIntStateOf(1) } // Default to Raions so user immediately sees district alerts!
+    var tabIndex by remember { mutableIntStateOf(1) } // Default to Raions
     var search by remember { mutableStateOf("") }
     var showHomePicker by remember { mutableStateOf(false) }
 
     val home = uiState.homeLocation
+
+    // Pre-index oblast & raion names once for O(1) lookup inside filters and LazyColumn items
+    val oblastNamesById = remember {
+        OblastPolygonsData.oblasts.associate { it.id to it.nameUk }
+    }
+    val raionNamesById = remember {
+        RaionBoundariesData.raions.associate { it.id to it.nameUk }
+    }
 
     val sortedOblasts = remember(uiState.regionStatuses, uiState.watchlistKeys, home, search) {
         val q = search.trim().lowercase()
@@ -125,7 +133,7 @@ fun RegionsScreen(
         val q = search.trim().lowercase()
         RaionBoundariesData.raions
             .filter { raion ->
-                val oblastName = OblastPolygonsData.findOblastById(raion.oblastId)?.nameUk.orEmpty().lowercase()
+                val oblastName = oblastNamesById[raion.oblastId].orEmpty().lowercase()
                 q.isEmpty() ||
                     raion.nameUk.lowercase().contains(q) ||
                     raion.nameRu.lowercase().contains(q) ||
@@ -141,22 +149,25 @@ fun RegionsScreen(
             )
     }
 
-    val sortedCities = remember(uiState.allTargets, uiState.watchlistKeys, home, search) {
+    // Uses precomputed uiState.cityTargetCounts (O(1) per city instead of O(N*M))
+    val sortedCities = remember(uiState.cityTargetCounts, uiState.watchlistKeys, home, search) {
         val q = search.trim().lowercase()
         CityGazetteerData.cities
             .filter { city ->
-                val oblastName = OblastPolygonsData.findOblastById(city.oblastId)?.nameUk.orEmpty().lowercase()
-                val raionName = RaionBoundariesData.findRaionById(city.raionId)?.nameUk.orEmpty().lowercase()
-                q.isEmpty() ||
+                if (q.isEmpty()) true
+                else {
+                    val oblastName = oblastNamesById[city.oblastId].orEmpty().lowercase()
+                    val raionName = raionNamesById[city.raionId].orEmpty().lowercase()
                     city.nameUk.lowercase().contains(q) ||
-                    city.nameRu.lowercase().contains(q) ||
-                    oblastName.contains(q) ||
-                    raionName.contains(q)
+                        city.nameRu.lowercase().contains(q) ||
+                        oblastName.contains(q) ||
+                        raionName.contains(q)
+                }
             }
             .sortedWith(
                 compareByDescending<CityBoundary> { home.cityId == it.id }
                     .thenByDescending { uiState.watchlistKeys.contains("city:${it.id}") }
-                    .thenByDescending { c -> uiState.allTargets.count { it.cityId == c.id } }
+                    .thenByDescending { c -> uiState.cityTargetCounts[c.id] ?: 0 }
                     .thenBy { it.tier.ordinal }
                     .thenBy { it.nameUk }
             )
@@ -170,7 +181,7 @@ fun RegionsScreen(
                     brush = Brush.radialGradient(
                         colors = listOf(ThreatBallisticRed.copy(alpha = 0.08f), Color.Transparent),
                         center = Offset(size.width * 0.2f, 0f),
-                        radius = size.width * 0.75f
+                        radius = size.width * 0.8f
                     )
                 )
             }
@@ -178,14 +189,52 @@ fun RegionsScreen(
             .padding(horizontal = 16.dp)
     ) {
         Spacer(modifier = Modifier.height(10.dp))
-        Text("Регіони та мій сектор", style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
+        Text(
+            text = "Регіони та мій сектор",
+            style = MaterialTheme.typography.headlineSmall,
+            color = TextPrimary
+        )
         Spacer(modifier = Modifier.height(8.dp))
 
-        // KPI Telemetry + Home Sector Banner
+        // Compact Alert Telemetry Strip
         Surface(
-            color = RadarSurfaceHighlight.copy(alpha = 0.7f),
+            color = TacticalPanelBg,
             shape = RoundedCornerShape(16.dp),
-            border = BorderStroke(1.dp, if (home.isConfigured) RadarGreen.copy(alpha = 0.55f) else RadarCyan.copy(alpha = 0.45f)),
+            border = BorderStroke(1.dp, RadarBorderSubtle),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                RegionsStatItem(
+                    label = "Областей у тривозі",
+                    value = "${uiState.activeAlertRegionsCount}/${OblastPolygonsData.oblasts.size}",
+                    accent = if (uiState.activeAlertRegionsCount > 0) ThreatBallisticRed else RadarGreen
+                )
+                RegionsStatItem(
+                    label = "Районів у тривозі",
+                    value = "${uiState.activeAlertRaionsCount}/${RaionBoundariesData.raions.size}",
+                    accent = if (uiState.activeAlertRaionsCount > 0) ThreatUavAmber else RadarGreen
+                )
+                RegionsStatItem(
+                    label = "Обране",
+                    value = "${uiState.watchlist.size}",
+                    accent = RadarCyan
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // Home Sector Banner
+        Surface(
+            color = RadarSurfaceHighlight.copy(alpha = 0.72f),
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, if (home.isConfigured) RadarGreen.copy(alpha = 0.58f) else RadarCyan.copy(alpha = 0.45f)),
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
@@ -213,12 +262,15 @@ fun RegionsScreen(
                             color = TextPrimary
                         )
                         Text(
-                            text = "Тривог по районах: ${uiState.activeAlertRaionsCount} з ${RaionBoundariesData.raions.size} • Обране: ${uiState.watchlist.size}",
+                            text = "Натисніть, щоб змінити домашній сектор оповіщення",
                             style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
+                            color = TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
+                Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = if (home.isConfigured) "Змінити" else "Вказати",
                     style = MaterialTheme.typography.labelMedium,
@@ -265,7 +317,7 @@ fun RegionsScreen(
                 val (idx, label) = pair
                 val selected = tabIndex == idx
                 Surface(
-                    color = if (selected) RadarCyan.copy(alpha = 0.2f) else RadarSurface,
+                    color = if (selected) RadarCyan.copy(alpha = 0.22f) else RadarSurface,
                     shape = RoundedCornerShape(999.dp),
                     border = BorderStroke(1.dp, if (selected) RadarCyan else RadarBorderSubtle),
                     modifier = Modifier
@@ -296,16 +348,18 @@ fun RegionsScreen(
                     val isWatch = uiState.watchlistKeys.contains("oblast:${oblast.id}")
                     val isHome = home.oblastId == oblast.id && home.raionId == null && home.cityId == null
                     val statusColor = alertColor(alertState)
+                    val etaLine = remember(status?.estimatedAlertStartMillis, status?.etaMinutes) {
+                        status?.estimatedAlertStartMillis?.let { ms ->
+                            status.etaMinutes?.let { min ->
+                                "Розрах. тривога: ~${formatTimeHm(ms)} (через $min хв)"
+                            }
+                        }
+                    }
 
                     RegionRowCard(
                         title = oblast.nameUk,
                         subtitle = "${alertState.labelRu} • Цілей: ${status?.activeTargetsCount ?: 0}",
-                        etaLine = status?.estimatedAlertStartMillis?.let { ms ->
-                            status.etaMinutes?.let { min ->
-                                val clock = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(ms))
-                                "Розрах. тривога: ~$clock (через $min хв)"
-                            }
-                        },
+                        etaLine = etaLine,
                         accentColor = statusColor,
                         isAlerted = alertState != RegionAlertState.CLEAR,
                         isHome = isHome,
@@ -319,20 +373,22 @@ fun RegionsScreen(
                 1 -> items(sortedRaions, key = { it.id }) { raion ->
                     val status = uiState.raionStatuses[raion.id]
                     val alertState = status?.alertState ?: RegionAlertState.CLEAR
-                    val oblastName = OblastPolygonsData.findOblastById(raion.oblastId)?.nameUk.orEmpty()
+                    val oblastName = oblastNamesById[raion.oblastId].orEmpty()
                     val isWatch = uiState.watchlistKeys.contains("raion:${raion.id}")
                     val isHome = home.raionId == raion.id && home.cityId == null
                     val statusColor = alertColor(alertState)
+                    val etaLine = remember(status?.estimatedAlertStartMillis, status?.etaMinutes, status?.approachingThreat) {
+                        status?.estimatedAlertStartMillis?.let { ms ->
+                            status.etaMinutes?.let { min ->
+                                "Розрах. тривога: ~${formatTimeHm(ms)} ($min хв) — ${status.approachingThreat?.labelRu ?: ""}"
+                            }
+                        }
+                    }
 
                     RegionRowCard(
                         title = raion.nameUk,
                         subtitle = "$oblastName • ${alertState.labelRu} (${status?.activeTargetsCount ?: 0})",
-                        etaLine = status?.estimatedAlertStartMillis?.let { ms ->
-                            status.etaMinutes?.let { min ->
-                                val clock = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(ms))
-                                "Розрах. тривога: ~$clock ($min хв) — ${status.approachingThreat?.labelRu ?: ""}"
-                            }
-                        },
+                        etaLine = etaLine,
                         accentColor = statusColor,
                         isAlerted = alertState != RegionAlertState.CLEAR,
                         isHome = isHome,
@@ -344,9 +400,9 @@ fun RegionsScreen(
                 }
 
                 else -> items(sortedCities, key = { it.id }) { city ->
-                    val targetsInCity = uiState.allTargets.filter { it.cityId == city.id }.sumOf { it.quantity }
-                    val oblastName = OblastPolygonsData.findOblastById(city.oblastId)?.nameUk.orEmpty()
-                    val raionName = RaionBoundariesData.findRaionById(city.raionId)?.nameUk.orEmpty()
+                    val targetsInCity = uiState.cityTargetCounts[city.id] ?: 0
+                    val oblastName = oblastNamesById[city.oblastId].orEmpty()
+                    val raionName = raionNamesById[city.raionId].orEmpty()
                     val isWatch = uiState.watchlistKeys.contains("city:${city.id}")
                     val isHome = home.cityId == city.id
                     val kindBadge = if (city.tier == CityTier.VILLAGE) "с. " else ""
@@ -381,6 +437,27 @@ fun RegionsScreen(
 }
 
 @Composable
+private fun RegionsStatItem(label: String, value: String, accent: Color) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontFamily = JetBrainsMonoFontFamily
+            ),
+            fontWeight = FontWeight.Bold,
+            color = accent,
+            maxLines = 1
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = TextMuted,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
 private fun RegionRowCard(
     title: String,
     subtitle: String,
@@ -400,16 +477,20 @@ private fun RegionRowCard(
     }
     Surface(
         color = RadarSurfaceElevated,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         border = BorderStroke(1.dp, borderCol),
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onFocus)
     ) {
-        Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min)
+        ) {
             Box(
                 modifier = Modifier
-                    .width(3.5.dp)
+                    .width(4.dp)
                     .fillMaxHeight()
                     .background(if (isHome) RadarGreen else if (isAlerted) accentColor else RadarBorderSubtle)
             )

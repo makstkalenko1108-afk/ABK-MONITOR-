@@ -1,17 +1,19 @@
 package com.example.ui.auth
 
-import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.util.Log
-import androidx.activity.ComponentActivity
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.GetCredentialProviderConfigurationException
+import androidx.credentials.exceptions.GetCredentialUnsupportedException
 import androidx.credentials.exceptions.NoCredentialException
+import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -33,21 +35,15 @@ import kotlin.coroutines.resumeWithException
 
 private const val AUTH_TAG = "GoogleAuthHelper"
 
-fun isFirebaseConfigured(context: Context): Boolean =
-    runCatching { FirebaseApp.getApps(context).isNotEmpty() }.getOrDefault(false)
+fun isFirebaseConfigured(context: Context): Boolean = runCatching {
+    val appCtx = context.applicationContext ?: context
+    FirebaseApp.getApps(appCtx).isNotEmpty() || FirebaseApp.initializeApp(appCtx) != null
+}.getOrDefault(false)
 
-@SuppressLint("DiscouragedApi")
-fun resolveDefaultWebClientId(context: Context): String? {
-    val resId = context.resources.getIdentifier(
-        "default_web_client_id",
-        "string",
-        context.packageName
-    )
-    if (resId == 0) return null
-    return runCatching { context.getString(resId) }
+fun resolveDefaultWebClientId(context: Context): String? =
+    runCatching { context.getString(R.string.default_web_client_id) }
         .getOrNull()
         ?.takeIf { it.isNotBlank() }
-}
 
 fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
     val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
@@ -66,6 +62,7 @@ sealed class GoogleSignInOutcome {
 
 suspend fun attemptAutoSignIn(context: Context): Boolean {
     if (!isFirebaseConfigured(context)) return false
+    val activity = context.findActivity() ?: return false
     val clientId = resolveDefaultWebClientId(context) ?: return false
     if (Firebase.auth.currentUser != null) return true
     return try {
@@ -78,8 +75,7 @@ suspend fun attemptAutoSignIn(context: Context): Boolean {
         val request = GetCredentialRequest.Builder()
             .addCredentialOption(googleIdOption)
             .build()
-        val activityContext = context.findActivity() ?: context
-        val result = credentialManager.getCredential(activityContext, request)
+        val result = credentialManager.getCredential(activity, request)
         val credential = result.credential
         if (credential is CustomCredential &&
             credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
@@ -107,6 +103,10 @@ suspend fun onGoogleSignInClicked(context: Context): GoogleSignInOutcome {
             "Сервіс авторизації недоступний: відсутній google-services.json у цій збірці."
         )
     }
+    val activity = context.findActivity()
+        ?: return GoogleSignInOutcome.Failed(
+            "Не вдалося відкрити вікно входу без активного екрану."
+        )
     val clientId = resolveDefaultWebClientId(context)
         ?: return GoogleSignInOutcome.Failed(
             "У конфігурації збірки не знайдено Google Web Client ID (google-services.json)."
@@ -114,14 +114,12 @@ suspend fun onGoogleSignInClicked(context: Context): GoogleSignInOutcome {
 
     return try {
         val credentialManager = CredentialManager.create(context)
-        val signInOption = GetSignInWithGoogleOption.Builder(clientId).build()
-
+        val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
         val request = GetCredentialRequest.Builder()
             .addCredentialOption(signInOption)
             .build()
 
-        val activityContext = context.findActivity() ?: context
-        val result = credentialManager.getCredential(activityContext, request)
+        val result = credentialManager.getCredential(activity, request)
         val credential = result.credential
 
         if (credential is CustomCredential &&
@@ -140,16 +138,33 @@ suspend fun onGoogleSignInClicked(context: Context): GoogleSignInOutcome {
             GoogleSignInOutcome.Failed("Непідтримуваний тип облікових даних Google")
         }
     } catch (e: GetCredentialCancellationException) {
-        Log.w(AUTH_TAG, "Google sign-in cancelled by user", e)
+        Log.w(AUTH_TAG, "Google Sign-In cancelled or dismissed: ${e.message}", e)
         GoogleSignInOutcome.Cancelled
+    } catch (e: NoCredentialException) {
+        Log.w(AUTH_TAG, "No Google credential found on device", e)
+        GoogleSignInOutcome.Failed(
+            "На пристрої не знайдено Google-акаунта. Додайте обліковий запис Google у налаштуваннях пристрою."
+        )
+    } catch (e: GetCredentialUnsupportedException) {
+        Log.e(AUTH_TAG, "CredentialManager unsupported on device", e)
+        GoogleSignInOutcome.Failed(
+            "Вхід через Google не підтримується на цьому пристрої або застарілі Google Play Services."
+        )
+    } catch (e: GetCredentialProviderConfigurationException) {
+        Log.e(AUTH_TAG, "Credential provider configuration error: ${e.message}", e)
+        GoogleSignInOutcome.Failed(
+            "Оновіть Google Play Services або перевірте підключення Google-акаунта на пристрої."
+        )
     } catch (e: GetCredentialException) {
-        Log.e(AUTH_TAG, "CredentialManager sign-in failed", e)
-        GoogleSignInOutcome.Failed("Помилка входу через Google. Перевірте обліковий запис на пристрої.")
+        Log.e(AUTH_TAG, "CredentialManager sign-in failed (${e.type}): ${e.message}", e)
+        GoogleSignInOutcome.Failed(
+            "Помилка входу через Google: ${e.localizedMessage ?: "перевірте обліковий запис та інтернет."}"
+        )
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
         Log.e(AUTH_TAG, "Firebase sign-in failed", e)
-        GoogleSignInOutcome.Failed(e.localizedMessage ?: "Помилка авторизації")
+        GoogleSignInOutcome.Failed(e.localizedMessage ?: "Помилка авторизації Firebase")
     }
 }
 
@@ -181,8 +196,8 @@ private suspend fun <T> com.google.android.gms.tasks.Task<T>.awaitAuthResult(): 
         }
     }
 
-private tailrec fun Context?.findActivity(): ComponentActivity? = when (this) {
-    is ComponentActivity -> this
+private tailrec fun Context?.findActivity(): Activity? = when (this) {
+    is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
 }

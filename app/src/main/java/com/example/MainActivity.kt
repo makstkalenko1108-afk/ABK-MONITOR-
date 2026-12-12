@@ -4,6 +4,9 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -89,6 +92,7 @@ import com.example.ui.theme.RadarDeepBg
 import com.example.ui.theme.RadarSurface
 import com.example.ui.theme.RadarSurfaceElevated
 import com.example.ui.theme.SkyRadarTheme
+import com.example.ui.theme.TacticalPanelBg
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.ThreatBallisticRed
@@ -170,10 +174,12 @@ fun SkyRadarApp(viewModel: RadarViewModel = viewModel()) {
         }
     }
 
-    val radarBadgeCount = if (uiState.homeLocation.isConfigured) {
-        uiState.homeRelevantTargets.sumOf { it.quantity }
-    } else {
-        uiState.totalTargetUnits
+    val radarBadgeCount = remember(uiState.homeLocation, uiState.homeRelevantTargets, uiState.totalTargetUnits) {
+        if (uiState.homeLocation.isConfigured) {
+            uiState.homeRelevantTargets.sumOf { it.quantity }
+        } else {
+            uiState.totalTargetUnits
+        }
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -197,7 +203,7 @@ fun SkyRadarApp(viewModel: RadarViewModel = viewModel()) {
             bottomBar = {
                 if (!isWideScreen) {
                     Surface(
-                        color = RadarSurface,
+                        color = TacticalPanelBg,
                         tonalElevation = 8.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -217,7 +223,7 @@ fun SkyRadarApp(viewModel: RadarViewModel = viewModel()) {
                                     )
                             )
                             NavigationBar(
-                                containerColor = RadarSurface,
+                                containerColor = TacticalPanelBg,
                                 contentColor = TextPrimary,
                                 tonalElevation = 0.dp,
                                 modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)
@@ -246,7 +252,7 @@ fun SkyRadarApp(viewModel: RadarViewModel = viewModel()) {
                                         colors = NavigationBarItemDefaults.colors(
                                             selectedIconColor = RadarCyan,
                                             selectedTextColor = RadarCyan,
-                                            indicatorColor = RadarCyanDim.copy(alpha = 0.62f),
+                                            indicatorColor = RadarCyanDim.copy(alpha = 0.65f),
                                             unselectedIconColor = TextMuted,
                                             unselectedTextColor = TextMuted
                                         ),
@@ -286,7 +292,7 @@ fun SkyRadarApp(viewModel: RadarViewModel = viewModel()) {
                                 colors = NavigationRailItemDefaults.colors(
                                     selectedIconColor = RadarCyan,
                                     selectedTextColor = RadarCyan,
-                                    indicatorColor = RadarCyanDim.copy(alpha = 0.62f),
+                                    indicatorColor = RadarCyanDim.copy(alpha = 0.65f),
                                     unselectedIconColor = TextMuted,
                                     unselectedTextColor = TextMuted
                                 ),
@@ -300,7 +306,9 @@ fun SkyRadarApp(viewModel: RadarViewModel = viewModel()) {
                 Box(modifier = Modifier.weight(1f).fillMaxSize()) {
                     NavHost(
                         navController = navController,
-                        startDestination = RouteRadar
+                        startDestination = RouteRadar,
+                        enterTransition = { fadeIn(animationSpec = tween(180)) },
+                        exitTransition = { fadeOut(animationSpec = tween(140)) }
                     ) {
                         composable<RouteRadar> {
                             RadarScreen(

@@ -232,7 +232,7 @@ object GeoMath {
         val h2 = (p2.lat * 10000.0).roundToLong() * 83492791L xor (p2.lon * 10000.0).roundToLong() * 2971215073L
         val hash = h1 xor h2 xor (depth.toLong() * 49979687L)
         val signedFrac = ((hash % 1000L).toDouble() / 1000.0) // -1..1 approx
-        val disp = signedFrac * 0.16 * len
+        val disp = signedFrac * 0.09 * len
 
         val nx = -dLat / len
         val ny = dLon / len

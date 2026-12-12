@@ -29,6 +29,10 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Radar
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -57,10 +61,12 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.data.geo.CityBoundary
@@ -71,6 +77,7 @@ import com.example.data.model.AlertSettings
 import com.example.data.model.AlertSoundProfile
 import com.example.ui.RadarUiState
 import com.example.ui.components.HomeLocationPickerSheet
+import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.RadarBorderSubtle
 import com.example.ui.theme.RadarCyan
 import com.example.ui.theme.RadarDeepBg
@@ -83,6 +90,8 @@ import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.ThreatBallisticRed
 import com.example.ui.theme.ThreatUavAmber
 import kotlinx.coroutines.launch
+import java.util.Locale
+import kotlin.math.abs
 
 @Composable
 fun SettingsScreen(
@@ -146,7 +155,7 @@ fun SettingsScreen(
                     brush = Brush.radialGradient(
                         colors = listOf(RadarGreen.copy(alpha = 0.08f), Color.Transparent),
                         center = Offset(size.width * 0.15f, 0f),
-                        radius = size.width * 0.7f
+                        radius = size.width * 0.75f
                     )
                 )
             }
@@ -157,15 +166,18 @@ fun SettingsScreen(
     ) {
         Text("Налаштування ABK_MONITOR", style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
         Text(
-            text = "Локація для фільтрації тривог, звук і параметри радара",
+            text = "Локація фільтрації тривог, аудіо-профілі та продуктивність мапи",
             style = MaterialTheme.typography.bodySmall,
             color = TextSecondary
         )
 
         // 0. My Location & Corridor Alert Scope Card
-        SettingsCard(title = "Моя локація та фільтрація загроз") {
+        SettingsCard(
+            title = "Моя локація та фільтрація загроз",
+            icon = Icons.Default.Home
+        ) {
             Surface(
-                color = RadarSurfaceHighlight.copy(alpha = 0.75f),
+                color = RadarSurfaceHighlight.copy(alpha = 0.78f),
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, if (home.isConfigured) RadarGreen.copy(alpha = 0.6f) else RadarCyan.copy(alpha = 0.5f)),
                 modifier = Modifier
@@ -256,7 +268,10 @@ fun SettingsScreen(
         }
 
         // 0b. Target Size & Motion Display Card
-        SettingsCard(title = "Відображення цілей на мапі") {
+        SettingsCard(
+            title = "Відображення цілей на мапі",
+            icon = Icons.Default.Radar
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -264,8 +279,8 @@ fun SettingsScreen(
             ) {
                 Text("Розмір маркерів цілей", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                 Text(
-                    text = String.format(java.util.Locale.US, "%.1fx", settings.targetScale),
-                    style = MaterialTheme.typography.labelLarge,
+                    text = String.format(Locale.US, "%.1fx", settings.targetScale),
+                    style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFontFamily),
                     color = RadarCyan
                 )
             }
@@ -283,7 +298,7 @@ fun SettingsScreen(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 scalePresets.forEach { (value, label) ->
-                    val isSelected = kotlin.math.abs(settings.targetScale - value) < 0.08f
+                    val isSelected = abs(settings.targetScale - value) < 0.08f
                     FilterChip(
                         selected = isSelected,
                         onClick = { onUpdateTargetScale(value) },
@@ -321,7 +336,10 @@ fun SettingsScreen(
         }
 
         // 1. Audio Alerts & Notification Triggers
-        SettingsCard(title = "Звукові сповіщення та пуші") {
+        SettingsCard(
+            title = "Звукові сповіщення та пуші",
+            icon = Icons.Default.NotificationsActive
+        ) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotifPermission) {
                 Surface(
                     color = ThreatBallisticRed.copy(alpha = 0.14f),
@@ -407,7 +425,11 @@ fun SettingsScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("Гучність сигналу", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                Text("${alerts.alertVolumePercent}%", style = MaterialTheme.typography.labelLarge, color = RadarCyan)
+                Text(
+                    text = "${alerts.alertVolumePercent}%",
+                    style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFontFamily),
+                    color = RadarCyan
+                )
             }
             Slider(
                 value = alerts.alertVolumePercent.toFloat(),
@@ -490,11 +512,19 @@ fun SettingsScreen(
         }
 
         // 2. Refresh & Retention
-        SettingsCard(title = "Опитування каналів і час життя цілей") {
+        SettingsCard(
+            title = "Опитування каналів і час життя цілей",
+            icon = Icons.Default.Tune
+        ) {
             Text("Інтервал автооновлення", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
             Spacer(modifier = Modifier.height(6.dp))
             val intervals = listOf(15 to "15с", 30 to "30с", 60 to "60с", 120 to "2хв", 0 to "Вручну")
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 intervals.forEach { (sec, label) ->
                     FilterChip(
                         selected = settings.refreshIntervalSeconds == sec,
@@ -549,7 +579,10 @@ fun SettingsScreen(
         }
 
         // 3. Branding & Demo
-        SettingsCard(title = "Назва HUD і Демо-режим") {
+        SettingsCard(
+            title = "Назва HUD і Демо-режим",
+            icon = Icons.Default.Settings
+        ) {
             OutlinedTextField(
                 value = titleDraft,
                 onValueChange = { titleDraft = it },
@@ -565,7 +598,7 @@ fun SettingsScreen(
                 colors = ButtonDefaults.buttonColors(containerColor = RadarCyan, contentColor = RadarDeepBg),
                 modifier = Modifier.testTag("save_title_button")
             ) {
-                Text("Зберегти назву")
+                Text("Зберегти назву", fontWeight = FontWeight.SemiBold)
             }
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -587,7 +620,10 @@ fun SettingsScreen(
         }
 
         // 4. Backup JSON
-        SettingsCard(title = "Резервна копія каналів") {
+        SettingsCard(
+            title = "Резервна копія каналів",
+            icon = Icons.Default.Share
+        ) {
             Text(
                 text = "Переносьте список Telegram-каналів у JSON.",
                 style = MaterialTheme.typography.bodySmall,
@@ -618,7 +654,7 @@ fun SettingsScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(20.dp))
     }
 
     if (showHomePicker) {
@@ -720,6 +756,7 @@ private fun AlertSwitchRow(
 @Composable
 private fun SettingsCard(
     title: String,
+    icon: ImageVector,
     content: @Composable () -> Unit
 ) {
     Surface(
@@ -729,7 +766,16 @@ private fun SettingsCard(
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, color = RadarCyan)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = RadarCyan,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(title, style = MaterialTheme.typography.titleMedium, color = RadarCyan)
+            }
             Spacer(modifier = Modifier.height(10.dp))
             content()
         }

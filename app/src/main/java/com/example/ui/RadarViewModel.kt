@@ -65,11 +65,20 @@ data class RadarUiState(
     val settings: RadarSettings = RadarSettings(),
     val channels: List<TelegramChannelInfo> = emptyList(),
     val watchlist: List<WatchlistEntity> = emptyList(),
+    val watchlistKeys: Set<String> = emptySet(),
     val parsedMessages: List<ParsedTelegramMessage> = emptyList(),
     val allTargets: List<RadarTarget> = emptyList(),
     val filteredTargets: List<RadarTarget> = emptyList(),
+    val targetCountsByType: Map<ThreatType, Int> = emptyMap(),
+    val cityTargetCounts: Map<String, Int> = emptyMap(),
     val regionStatuses: Map<String, RegionStatus> = emptyMap(),
     val raionStatuses: Map<String, RaionStatus> = emptyMap(),
+    val activeAlertRegionsCount: Int = 0,
+    val activeAlertRaionsCount: Int = 0,
+    val totalTargetUnits: Int = 0,
+    val homeRelevantTargets: List<RadarTarget> = emptyList(),
+    val homeSectorAlertState: RegionAlertState = RegionAlertState.CLEAR,
+    val nextThreatToHomeEtaMinutes: Int? = null,
     val activeThreatFilter: ThreatType? = null,
     val selectedTarget: RadarTarget? = null,
     val selectedCity: CityBoundary? = null,
@@ -78,20 +87,6 @@ data class RadarUiState(
     val focusRequest: MapFocusRequest? = null,
     val statusBanner: String? = null
 ) {
-    val activeAlertRegionsCount: Int
-        get() = regionStatuses.values.count { it.alertState != RegionAlertState.CLEAR }
-
-    val activeAlertRaionsCount: Int
-        get() = raionStatuses.values.count {
-            it.alertState == RegionAlertState.CRITICAL || it.alertState == RegionAlertState.WARNING
-        }
-
-    val totalTargetUnits: Int
-        get() = allTargets.sumOf { it.quantity }
-
-    val watchlistKeys: Set<String>
-        get() = watchlist.map { it.key }.toSet()
-
     val homeLocation: HomeLocation
         get() = settings.homeLocation
 
@@ -100,47 +95,6 @@ data class RadarUiState(
 
     val homeOblastStatus: RegionStatus?
         get() = settings.homeLocation.oblastId?.let { regionStatuses[it] }
-
-    val homeRelevantTargets: List<RadarTarget>
-        get() = if (!settings.homeLocation.isConfigured) {
-            allTargets
-        } else {
-            allTargets.filter { TargetGeoParser.evaluateHomeRelevance(it, settings.homeLocation).isRelevant }
-        }
-
-    val homeSectorAlertState: RegionAlertState
-        get() {
-            if (!settings.homeLocation.isConfigured) return RegionAlertState.CLEAR
-            val raionState = homeRaionStatus?.alertState
-            val oblastState = homeOblastStatus?.alertState
-            val targetMaxState = homeRelevantTargets.maxByOrNull { it.threatType.priority }?.let { t ->
-                when (t.threatType) {
-                    ThreatType.BALLISTIC, ThreatType.CRUISE_MISSILE, ThreatType.AIR_ALERT -> RegionAlertState.CRITICAL
-                    ThreatType.UAV, ThreatType.CAB_GLIDE_BOMB, ThreatType.AVIATION -> RegionAlertState.WARNING
-                    else -> RegionAlertState.WATCH
-                }
-            }
-            val directState = when {
-                settings.homeLocation.raionId != null && raionState != null -> raionState
-                oblastState != null -> oblastState
-                else -> RegionAlertState.CLEAR
-            }
-            return if (targetMaxState != null && targetMaxState.ordinal > directState.ordinal) {
-                targetMaxState
-            } else {
-                directState
-            }
-        }
-
-    val nextThreatToHomeEtaMinutes: Int?
-        get() {
-            if (!settings.homeLocation.isConfigured) return null
-            val targetEta = allTargets
-                .mapNotNull { TargetGeoParser.evaluateHomeRelevance(it, settings.homeLocation).etaMinutes }
-                .minOrNull()
-            val raionEta = homeRaionStatus?.etaMinutes
-            return listOfNotNull(targetEta, raionEta).minOrNull()
-        }
 }
 
 class RadarViewModel(application: Application) : AndroidViewModel(application) {
@@ -180,11 +134,20 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         val settings: RadarSettings,
         val channels: List<TelegramChannelInfo>,
         val watchlist: List<WatchlistEntity>,
+        val watchlistKeys: Set<String>,
         val parsedMessages: List<ParsedTelegramMessage>,
         val filterStats: AutonomousFilterStats,
         val targets: List<RadarTarget>,
+        val targetCountsByType: Map<ThreatType, Int>,
+        val cityTargetCounts: Map<String, Int>,
         val regionStatuses: Map<String, RegionStatus>,
-        val raionStatuses: Map<String, RaionStatus>
+        val raionStatuses: Map<String, RaionStatus>,
+        val activeAlertRegionsCount: Int,
+        val activeAlertRaionsCount: Int,
+        val totalTargetUnits: Int,
+        val homeRelevantTargets: List<RadarTarget>,
+        val homeSectorAlertState: RegionAlertState,
+        val nextThreatToHomeEtaMinutes: Int?
     )
 
     private val coreSnapshotFlow = combine(
@@ -211,15 +174,85 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             retentionMinutes = settings.targetRetentionMinutes,
             liveAlerts = liveAlerts
         )
+
+        val home = settings.homeLocation
+        val watchKeys = watchlist.mapTo(HashSet(watchlist.size)) { it.key }
+        val countsByType = fusion.targets.groupingBy { it.threatType }.eachCount()
+        val cityCounts = buildMap<String, Int> {
+            fusion.targets.forEach { t ->
+                val cid = t.cityId
+                if (cid != null) put(cid, (get(cid) ?: 0) + t.quantity)
+            }
+        }
+        val alertRegionsCount = fusion.oblastStatuses.values.count { it.alertState != RegionAlertState.CLEAR }
+        val alertRaionsCount = fusion.raionStatuses.values.count {
+            it.alertState == RegionAlertState.CRITICAL || it.alertState == RegionAlertState.WARNING
+        }
+        val totalUnits = fusion.targets.sumOf { it.quantity }
+
+        val relevantTargets: List<RadarTarget>
+        val nextHomeEta: Int?
+        val homeAlertState: RegionAlertState
+        if (!home.isConfigured) {
+            relevantTargets = fusion.targets
+            nextHomeEta = null
+            homeAlertState = RegionAlertState.CLEAR
+        } else {
+            val relList = mutableListOf<RadarTarget>()
+            var minEta: Int? = null
+            for (t in fusion.targets) {
+                val eval = TargetGeoParser.evaluateHomeRelevance(t, home)
+                if (eval.isRelevant) {
+                    relList.add(t)
+                    val e = eval.etaMinutes
+                    if (e != null && (minEta == null || e < minEta)) {
+                        minEta = e
+                    }
+                }
+            }
+            relevantTargets = relList
+            val raionStatus = home.raionId?.let { fusion.raionStatuses[it] }
+            val oblastStatus = home.oblastId?.let { fusion.oblastStatuses[it] }
+            val raionEta = raionStatus?.etaMinutes
+            nextHomeEta = listOfNotNull(minEta, raionEta).minOrNull()
+
+            val targetMaxState = relList.maxByOrNull { it.threatType.priority }?.let { t ->
+                when (t.threatType) {
+                    ThreatType.BALLISTIC, ThreatType.CRUISE_MISSILE, ThreatType.AIR_ALERT -> RegionAlertState.CRITICAL
+                    ThreatType.UAV, ThreatType.CAB_GLIDE_BOMB, ThreatType.AVIATION -> RegionAlertState.WARNING
+                    else -> RegionAlertState.WATCH
+                }
+            }
+            val directState = when {
+                home.raionId != null && raionStatus != null -> raionStatus.alertState
+                oblastStatus != null -> oblastStatus.alertState
+                else -> RegionAlertState.CLEAR
+            }
+            homeAlertState = if (targetMaxState != null && targetMaxState.ordinal > directState.ordinal) {
+                targetMaxState
+            } else {
+                directState
+            }
+        }
+
         CoreSnapshot(
             settings = settings,
             channels = channels,
             watchlist = watchlist,
+            watchlistKeys = watchKeys,
             parsedMessages = combinedMessages,
             filterStats = filterResult.stats,
             targets = fusion.targets,
+            targetCountsByType = countsByType,
+            cityTargetCounts = cityCounts,
             regionStatuses = fusion.oblastStatuses,
-            raionStatuses = fusion.raionStatuses
+            raionStatuses = fusion.raionStatuses,
+            activeAlertRegionsCount = alertRegionsCount,
+            activeAlertRaionsCount = alertRaionsCount,
+            totalTargetUnits = totalUnits,
+            homeRelevantTargets = relevantTargets,
+            homeSectorAlertState = homeAlertState,
+            nextThreatToHomeEtaMinutes = nextHomeEta
         )
     }
 
@@ -274,11 +307,20 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             settings = core.settings,
             channels = core.channels,
             watchlist = core.watchlist,
+            watchlistKeys = core.watchlistKeys,
             parsedMessages = core.parsedMessages,
             allTargets = core.targets,
             filteredTargets = filtered,
+            targetCountsByType = core.targetCountsByType,
+            cityTargetCounts = core.cityTargetCounts,
             regionStatuses = core.regionStatuses,
             raionStatuses = core.raionStatuses,
+            activeAlertRegionsCount = core.activeAlertRegionsCount,
+            activeAlertRaionsCount = core.activeAlertRaionsCount,
+            totalTargetUnits = core.totalTargetUnits,
+            homeRelevantTargets = core.homeRelevantTargets,
+            homeSectorAlertState = core.homeSectorAlertState,
+            nextThreatToHomeEtaMinutes = core.nextThreatToHomeEtaMinutes,
             activeThreatFilter = extras.filter,
             selectedTarget = resolvedTarget,
             selectedCity = resolvedCity,

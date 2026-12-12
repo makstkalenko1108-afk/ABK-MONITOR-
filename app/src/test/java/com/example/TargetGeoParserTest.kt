@@ -158,6 +158,50 @@ class TargetGeoParserTest {
         OblastPolygonsData.oblasts.forEach { ob ->
             assertTrue("Polygon too small for ${ob.id}", ob.polygon.size >= 6)
         }
+        assertTrue("Expected Dnipro reservoirs & estuaries", OblastPolygonsData.waterBodies.size >= 6)
+        val containmentChecks = listOf(
+            "kyiv" to "kyiv_city",
+            "bila_tserkva" to "kyiv_oblast",
+            "chernihiv" to "chernihiv",
+            "sumy" to "sumy",
+            "zhytomyr" to "zhytomyr",
+            "rivne" to "rivne",
+            "lutsk" to "volyn",
+            "lviv" to "lviv",
+            "uzhhorod" to "zakarpattia",
+            "ivano_frankivsk" to "ivano_frankivsk",
+            "ternopil" to "ternopil",
+            "khmelnytskyi" to "khmelnytskyi",
+            "chernivtsi" to "chernivtsi",
+            "vinnytsia" to "vinnytsia",
+            "cherkasy" to "cherkasy",
+            "uman" to "cherkasy",
+            "poltava" to "poltava",
+            "kropyvnytskyi" to "kirovohrad",
+            "kryvyi_rih" to "dnipro",
+            "dnipro" to "dnipro",
+            "zaporizhzhia" to "zaporizhzhia",
+            "melitopol" to "zaporizhzhia",
+            "berdiansk" to "zaporizhzhia",
+            "kharkiv" to "kharkiv",
+            "izium" to "kharkiv",
+            "odesa" to "odesa",
+            "izmail" to "odesa",
+            "mykolaiv" to "mykolaiv",
+            "kherson" to "kherson",
+            "simferopol" to "crimea",
+            "mariupol" to "donetsk",
+            "donetsk" to "donetsk",
+            "luhansk" to "luhansk"
+        )
+        containmentChecks.forEach { (cityId, oblastId) ->
+            val city = CityGazetteerData.cities.first { it.id == cityId }
+            val oblast = OblastPolygonsData.findOblastById(oblastId)!!
+            assertTrue(
+                "Expected city $cityId to lie inside oblast $oblastId",
+                com.example.data.geo.GeoMath.containsPoint(oblast.polygon, city.center)
+            )
+        }
         RaionBoundariesData.raions.forEach { rn ->
             assertTrue("Raion polygon too small for ${rn.id}", rn.polygon.size >= 3)
         }

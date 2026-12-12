@@ -16,6 +16,31 @@ const [emulatorHost, emulatorPortStr] = (
 ).split(":");
 const emulatorPort = parseInt(emulatorPortStr, 10);
 
+function pastTimestamp() {
+  return new Date(Date.now() - 1000);
+}
+
+function futureTimestamp() {
+  return new Date(Date.now() + 60000);
+}
+
+function validChatPayload(senderId, roomId = "general", withAttachment = false) {
+  const payload = {
+    senderId,
+    senderName: "Спостерігач ABK",
+    roomId,
+    text: "Шахед курсом на Київ",
+    createdAt: pastTimestamp(),
+  };
+  if (withAttachment) {
+    payload.attachedTargetLabel = "Бровари";
+    payload.attachedThreatType = "UAV";
+    payload.attachedLat = 50.51;
+    payload.attachedLon = 30.79;
+  }
+  return payload;
+}
+
 before(async () => {
   const rules = fs.readFileSync("./firestore.rules", "utf8");
   testEnv = await initializeTestEnvironment({
@@ -40,171 +65,124 @@ beforeEach(async () => {
   }
 });
 
-test("Unauthenticated user: cannot read or write chat messages", async () => {
+test("Chat: unauthenticated user cannot list, get, create, or delete messages", async () => {
   const unauthDb = testEnv.unauthenticatedContext().firestore();
-  await assertFails(
-    unauthDb.collection("chat_rooms").doc("general").collection("messages").get()
-  );
-  await assertFails(
-    unauthDb
-      .collection("chat_rooms")
-      .doc("general")
-      .collection("messages")
-      .doc("msg_1")
-      .set({
-        senderId: ALICE_UID,
-        senderName: "Alice",
-        roomId: "general",
-        text: "Hello",
-        createdAt: new Date(Date.now() - 1000),
-      })
-  );
+  const messagesCol = unauthDb.collection("chat_rooms").doc("general").collection("messages");
+
+  await assertFails(messagesCol.orderBy("createdAt", "desc").limit(100).get());
+  await assertFails(messagesCol.doc("msg_1").get());
+  await assertFails(messagesCol.doc("msg_1").set(validChatPayload(ALICE_UID)));
+  await assertFails(messagesCol.doc("msg_1").delete());
 });
 
-test("Authenticated user: valid Kotlin chat message and target-attached message succeed", async () => {
+test("Chat: authenticated user can create, query, read, and delete own message", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const created = new Date(Date.now() - 1000);
+  const messagesCol = aliceDb.collection("chat_rooms").doc("kyiv").collection("messages");
 
-  await assertSucceeds(
-    aliceDb
-      .collection("chat_rooms")
-      .doc("general")
-      .collection("messages")
-      .doc("msg_1")
-      .set({
-        senderId: ALICE_UID,
-        senderName: "Олег (Київ)",
-        roomId: "general",
-        text: "Бачу рух БпЛА на північ від Броварів",
-        createdAt: created,
-      })
+  await assertSucceeds(messagesCol.doc("msg_1").set(validChatPayload(ALICE_UID, "kyiv", false)));
+  await assertSucceeds(messagesCol.doc("msg_2").set(validChatPayload(ALICE_UID, "kyiv", true)));
+  await assertSucceeds(messagesCol.orderBy("createdAt", "desc").limit(100).get());
+  await assertSucceeds(messagesCol.doc("msg_1").get());
+  await assertSucceeds(messagesCol.doc("msg_1").delete());
+});
+
+test("Chat: rejects spoofed senderId, mismatched roomId, invalid room, and extra/id keys", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const kyivCol = aliceDb.collection("chat_rooms").doc("kyiv").collection("messages");
+
+  // Spoofed senderId
+  await assertFails(kyivCol.doc("bad_sender").set(validChatPayload(BOB_UID, "kyiv")));
+  // Mismatched roomId
+  await assertFails(kyivCol.doc("bad_room_field").set(validChatPayload(ALICE_UID, "general")));
+  // Invalid room name
+  await assertFails(
+    aliceDb.collection("chat_rooms").doc("unknown").collection("messages").doc("m1").set(
+      validChatPayload(ALICE_UID, "unknown")
+    )
   );
-
-  await assertSucceeds(
-    aliceDb
-      .collection("chat_rooms")
-      .doc("kyiv")
-      .collection("messages")
-      .doc("msg_2")
-      .set({
-        senderId: ALICE_UID,
-        senderName: "Олег (Київ)",
-        roomId: "kyiv",
-        text: "Поділився ціллю: Крилата ракета біля Борисполя",
-        attachedTargetLabel: "Бориспіль",
-        attachedThreatType: "CRUISE_MISSILE",
-        attachedLat: 50.351,
-        attachedLon: 30.9553,
-        createdAt: created,
-      })
+  // Extra ghost field or redundant "id" field
+  await assertFails(
+    kyivCol.doc("ghost").set({
+      ...validChatPayload(ALICE_UID, "kyiv"),
+      id: "ghost",
+    })
   );
-
-  // List query matching Kotlin ChatRepository.observeMessages(roomId)
-  await assertSucceeds(
-    aliceDb
-      .collection("chat_rooms")
-      .doc("kyiv")
-      .collection("messages")
-      .orderBy("createdAt", "desc")
-      .limit(100)
-      .get()
+  await assertFails(
+    kyivCol.doc("future_ts").set({
+      ...validChatPayload(ALICE_UID, "kyiv"),
+      createdAt: futureTimestamp(),
+    })
   );
 });
 
-test("Authenticated user: identity spoofing, invalid room, shadow fields, update, and cross-user delete fail", async () => {
+test("Chat: rejects invalid attachment bounds, oversized text, and cross-user delete or update", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
-  const created = new Date(Date.now() - 1000);
+  const colAlice = aliceDb.collection("chat_rooms").doc("general").collection("messages");
+  const colBob = bobDb.collection("chat_rooms").doc("general").collection("messages");
 
-  // Spoof senderId
+  await assertSucceeds(colAlice.doc("msg_owned").set(validChatPayload(ALICE_UID, "general", true)));
+
+  // Cross-user delete forbidden
+  await assertFails(colBob.doc("msg_owned").delete());
+  // Update forbidden even by author
+  await assertFails(colAlice.doc("msg_owned").update({ text: "Edited" }));
+
+  // Oversized text (>600)
   await assertFails(
-    aliceDb
-      .collection("chat_rooms")
-      .doc("general")
-      .collection("messages")
-      .doc("spoof_msg")
-      .set({
-        senderId: BOB_UID,
-        senderName: "Alice",
-        roomId: "general",
-        text: "Spoof",
-        createdAt: created,
-      })
+    colAlice.doc("too_long").set({
+      ...validChatPayload(ALICE_UID, "general"),
+      text: "a".repeat(601),
+    })
   );
 
-  // Invalid roomId
+  // Out-of-bounds attachment coordinates
   await assertFails(
-    aliceDb
-      .collection("chat_rooms")
-      .doc("unknown_room")
-      .collection("messages")
-      .doc("bad_room")
-      .set({
-        senderId: ALICE_UID,
-        senderName: "Alice",
-        roomId: "unknown_room",
-        text: "Bad room",
-        createdAt: created,
-      })
+    colAlice.doc("bad_coords").set({
+      ...validChatPayload(ALICE_UID, "general", true),
+      attachedLat: 10.0,
+    })
   );
 
-  // Shadow extra field / @DocumentId 'id' leak
+  // Invalid threat enum
   await assertFails(
-    aliceDb
-      .collection("chat_rooms")
-      .doc("general")
-      .collection("messages")
-      .doc("ghost_msg")
-      .set({
-        id: "ghost_msg",
-        senderId: ALICE_UID,
-        senderName: "Alice",
-        roomId: "general",
-        text: "Shadow",
-        createdAt: created,
-      })
+    colAlice.doc("bad_threat").set({
+      ...validChatPayload(ALICE_UID, "general", true),
+      attachedThreatType: "ALIEN",
+    })
   );
+});
 
-  // Create legitimate message as Alice, then verify Bob cannot update or delete it, while Alice can delete it
+test("Users config & subcollections: strictly isolated to authenticated owner", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  const aliceDoc = aliceDb.collection("users").doc(ALICE_UID);
+  const ts = pastTimestamp();
   await assertSucceeds(
-    aliceDb
-      .collection("chat_rooms")
-      .doc("general")
-      .collection("messages")
-      .doc("owned_msg")
-      .set({
-        senderId: ALICE_UID,
-        senderName: "Alice",
-        roomId: "general",
-        text: "Летить у бік Обухова",
-        createdAt: created,
-      })
+    aliceDoc.set({
+      userId: ALICE_UID,
+      radarTitle: "ABK_MONITOR",
+      refreshIntervalSeconds: 45,
+      targetRetentionMinutes: 25,
+      vibrateOnWatchlistThreat: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
   );
 
-  await assertFails(
-    bobDb
-      .collection("chat_rooms")
-      .doc("general")
-      .collection("messages")
-      .doc("owned_msg")
-      .update({ text: "Tampered" })
-  );
-
-  await assertFails(
-    bobDb
-      .collection("chat_rooms")
-      .doc("general")
-      .collection("messages")
-      .doc("owned_msg")
-      .delete()
-  );
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(aliceDb.collection("users").get());
 
   await assertSucceeds(
-    aliceDb
-      .collection("chat_rooms")
-      .doc("general")
-      .collection("messages")
-      .doc("owned_msg")
-      .delete()
+    aliceDoc.collection("watchlist").doc("kyiv_city").set({
+      userId: ALICE_UID,
+      kind: "city",
+      refId: "kyiv",
+      displayName: "Київ",
+      createdAt: ts,
+      updatedAt: ts,
+    })
   );
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("watchlist").get());
 });

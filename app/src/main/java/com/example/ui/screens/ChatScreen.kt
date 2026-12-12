@@ -97,6 +97,7 @@ import com.example.ui.auth.authStateFlow
 import com.example.ui.auth.isFirebaseConfigured
 import com.example.ui.auth.onGoogleSignInClicked
 import com.example.ui.auth.signOutGoogle
+import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.RadarBorderBright
 import com.example.ui.theme.RadarBorderSubtle
 import com.example.ui.theme.RadarCyan
@@ -105,18 +106,17 @@ import com.example.ui.theme.RadarGreen
 import com.example.ui.theme.RadarSurface
 import com.example.ui.theme.RadarSurfaceElevated
 import com.example.ui.theme.RadarSurfaceHighlight
+import com.example.ui.theme.TacticalPanelBg
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.ThreatBallisticRed
 import com.example.ui.theme.ThreatUavAmber
+import com.example.ui.util.formatTimeHm
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 @Composable
 fun ChatScreen(
@@ -136,9 +136,9 @@ fun ChatScreen(
             .drawBehind {
                 drawCircle(
                     brush = Brush.radialGradient(
-                        colors = listOf(RadarCyan.copy(alpha = 0.08f), Color.Transparent),
+                        colors = listOf(RadarCyan.copy(alpha = 0.09f), Color.Transparent),
                         center = Offset(size.width * 0.85f, 0f),
-                        radius = size.width * 0.8f
+                        radius = size.width * 0.85f
                     )
                 )
             }
@@ -199,12 +199,8 @@ private fun FirebaseReadyChatScreen(
                     isSigningIn = true
                     authError = null
                     when (val outcome = onGoogleSignInClicked(context)) {
-                        is GoogleSignInOutcome.Success -> {
-                            isSigningIn = false
-                        }
-                        GoogleSignInOutcome.Cancelled -> {
-                            isSigningIn = false
-                        }
+                        is GoogleSignInOutcome.Success -> isSigningIn = false
+                        GoogleSignInOutcome.Cancelled -> isSigningIn = false
                         is GoogleSignInOutcome.Failed -> {
                             isSigningIn = false
                             authError = outcome.messageUk
@@ -247,7 +243,7 @@ private fun ChatAuthGateCard(
         contentAlignment = Alignment.Center
     ) {
         Surface(
-            color = RadarSurface.copy(alpha = 0.94f),
+            color = TacticalPanelBg,
             shape = RoundedCornerShape(24.dp),
             border = BorderStroke(1.dp, RadarBorderBright),
             tonalElevation = 8.dp,
@@ -415,7 +411,7 @@ private fun AuthenticatedChatContent(
             .fillMaxSize()
             .imePadding()
     ) {
-        // Header
+        // Glass Header
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -426,7 +422,7 @@ private fun AuthenticatedChatContent(
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(38.dp)
                         .clip(CircleShape)
                         .background(RadarCyan.copy(alpha = 0.16f))
                         .border(1.dp, RadarCyan.copy(alpha = 0.5f), CircleShape),
@@ -458,17 +454,23 @@ private fun AuthenticatedChatContent(
                 }
             }
 
-            IconButton(
-                onClick = onSignOut,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("chat_sign_out_button")
+            Surface(
+                color = RadarSurfaceHighlight,
+                shape = CircleShape,
+                border = BorderStroke(1.dp, RadarBorderSubtle)
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.Logout,
-                    contentDescription = "Вийти з акаунта",
-                    tint = TextSecondary
-                )
+                IconButton(
+                    onClick = onSignOut,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("chat_sign_out_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Logout,
+                        contentDescription = "Вийти з акаунта",
+                        tint = TextSecondary
+                    )
+                }
             }
         }
 
@@ -483,7 +485,7 @@ private fun AuthenticatedChatContent(
             ChatRoom.entries.forEach { room ->
                 val selected = uiState.selectedRoom == room
                 Surface(
-                    color = if (selected) RadarCyan.copy(alpha = 0.20f) else RadarSurface.copy(alpha = 0.9f),
+                    color = if (selected) RadarCyan.copy(alpha = 0.22f) else RadarSurface.copy(alpha = 0.9f),
                     shape = RoundedCornerShape(999.dp),
                     border = BorderStroke(1.dp, if (selected) RadarCyan else RadarBorderSubtle),
                     modifier = Modifier
@@ -546,12 +548,27 @@ private fun AuthenticatedChatContent(
                             .padding(24.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = stream.messageUk,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = ThreatUavAmber,
-                            textAlign = TextAlign.Center
-                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                text = stream.messageUk,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = ThreatUavAmber,
+                                textAlign = TextAlign.Center
+                            )
+                            Button(
+                                onClick = { chatViewModel.retryStream() },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = RadarCyan,
+                                    contentColor = RadarDeepBg
+                                ),
+                                modifier = Modifier.testTag("chat_retry_button")
+                            ) {
+                                Text("Повторити", fontWeight = FontWeight.Bold)
+                            }
+                        }
                     }
                 }
                 is ChatStreamState.Ready -> {
@@ -609,7 +626,7 @@ private fun AuthenticatedChatContent(
 
         // Composer + Optional Attached Radar Target
         Surface(
-            color = RadarSurface,
+            color = TacticalPanelBg,
             border = BorderStroke(1.dp, RadarBorderSubtle),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -860,8 +877,8 @@ private fun ChatMessageBubble(
     onJumpToTarget: (LatLon) -> Unit
 ) {
     val timeStr = remember(message.createdAt) {
-        val date = message.createdAt?.toDate() ?: Date()
-        SimpleDateFormat("HH:mm", Locale.getDefault()).format(date)
+        val ms = message.createdAt?.toDate()?.time ?: System.currentTimeMillis()
+        formatTimeHm(ms)
     }
     val bubbleBg = if (isOwnMessage) RadarSurfaceHighlight else RadarSurfaceElevated
     val bubbleBorder = if (isOwnMessage) RadarCyan.copy(alpha = 0.45f) else RadarBorderSubtle
@@ -873,10 +890,10 @@ private fun ChatMessageBubble(
         Surface(
             color = bubbleBg,
             shape = RoundedCornerShape(
-                topStart = 16.dp,
-                topEnd = 16.dp,
-                bottomStart = if (isOwnMessage) 16.dp else 4.dp,
-                bottomEnd = if (isOwnMessage) 4.dp else 16.dp
+                topStart = 18.dp,
+                topEnd = 18.dp,
+                bottomStart = if (isOwnMessage) 18.dp else 4.dp,
+                bottomEnd = if (isOwnMessage) 4.dp else 18.dp
             ),
             border = BorderStroke(1.dp, bubbleBorder),
             modifier = Modifier.widthIn(min = 140.dp, max = 340.dp)
@@ -902,7 +919,9 @@ private fun ChatMessageBubble(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = timeStr,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = JetBrainsMonoFontFamily
+                        ),
                         color = TextMuted
                     )
                     if (isOwnMessage) {

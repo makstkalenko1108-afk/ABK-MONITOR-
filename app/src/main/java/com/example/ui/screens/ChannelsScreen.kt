@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -56,6 +57,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -64,6 +66,8 @@ import com.example.data.model.ChannelSyncStatus
 import com.example.data.model.TelegramChannelInfo
 import com.example.data.telegram.AutonomousTelegramFilterEngine
 import com.example.ui.RadarUiState
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.RadarBorderBright
 import com.example.ui.theme.RadarBorderSubtle
 import com.example.ui.theme.RadarCyan
 import com.example.ui.theme.RadarDeepBg
@@ -71,6 +75,7 @@ import com.example.ui.theme.RadarGreen
 import com.example.ui.theme.RadarSurface
 import com.example.ui.theme.RadarSurfaceElevated
 import com.example.ui.theme.RadarSurfaceHighlight
+import com.example.ui.theme.TacticalPanelBg
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
@@ -94,9 +99,14 @@ fun ChannelsScreen(
         if (selectedCategory == null) uiState.channels
         else uiState.channels.filter { it.category == selectedCategory }
     }
-    val enabledCount = uiState.channels.count { it.isEnabled }
-    val onlineCount = uiState.channels.count {
-        it.syncStatus == ChannelSyncStatus.ONLINE || it.syncStatus == ChannelSyncStatus.QUIET
+    val categoryCounts = remember(uiState.channels) {
+        uiState.channels.groupingBy { it.category }.eachCount()
+    }
+    val enabledCount = remember(uiState.channels) { uiState.channels.count { it.isEnabled } }
+    val onlineCount = remember(uiState.channels) {
+        uiState.channels.count {
+            it.syncStatus == ChannelSyncStatus.ONLINE || it.syncStatus == ChannelSyncStatus.QUIET
+        }
     }
 
     Scaffold(
@@ -108,7 +118,7 @@ fun ChannelsScreen(
                 onClick = { showAddDialog = true },
                 containerColor = RadarCyan,
                 contentColor = RadarDeepBg,
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(18.dp),
                 modifier = Modifier.testTag("add_channel_fab")
             ) {
                 Icon(Icons.Default.Add, contentDescription = stringResource(R.string.action_add_channel))
@@ -121,9 +131,9 @@ fun ChannelsScreen(
                 .drawBehind {
                     drawCircle(
                         brush = Brush.radialGradient(
-                            colors = listOf(RadarCyan.copy(alpha = 0.08f), Color.Transparent),
+                            colors = listOf(RadarCyan.copy(alpha = 0.09f), Color.Transparent),
                             center = Offset(size.width * 0.9f, 0f),
-                            radius = size.width * 0.75f
+                            radius = size.width * 0.8f
                         )
                     )
                 }
@@ -148,7 +158,7 @@ fun ChannelsScreen(
                 Surface(
                     color = RadarSurfaceHighlight,
                     shape = CircleShape,
-                    border = BorderStroke(1.dp, RadarBorderSubtle)
+                    border = BorderStroke(1.dp, RadarBorderBright.copy(alpha = 0.7f))
                 ) {
                     IconButton(
                         onClick = onRefresh,
@@ -156,7 +166,15 @@ fun ChannelsScreen(
                             .minimumInteractiveComponentSize()
                             .testTag("channels_refresh_button")
                     ) {
-                        Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.action_refresh), tint = RadarCyan)
+                        if (uiState.isSyncing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                color = RadarCyan,
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.action_refresh), tint = RadarCyan)
+                        }
                     }
                 }
             }
@@ -167,8 +185,8 @@ fun ChannelsScreen(
             val popularTotal = AutonomousTelegramFilterEngine.popularChannelUsernames.size
             val allPopularEnabled = filterStats.activePopularChannelsCount >= popularTotal
             Surface(
-                color = RadarSurfaceElevated,
-                shape = RoundedCornerShape(16.dp),
+                color = TacticalPanelBg,
+                shape = RoundedCornerShape(18.dp),
                 border = BorderStroke(1.dp, RadarCyan.copy(alpha = 0.45f)),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -184,6 +202,7 @@ fun ChannelsScreen(
                             Text(
                                 text = "Авто-фільтр популярних каналів",
                                 style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
                                 color = RadarCyan
                             )
                             Text(
@@ -224,7 +243,7 @@ fun ChannelsScreen(
             ) {
                 val allSel = selectedCategory == null
                 Surface(
-                    color = if (allSel) RadarCyan.copy(alpha = 0.2f) else RadarSurface,
+                    color = if (allSel) RadarCyan.copy(alpha = 0.22f) else RadarSurface,
                     shape = RoundedCornerShape(999.dp),
                     border = BorderStroke(1.dp, if (allSel) RadarCyan else RadarBorderSubtle),
                     modifier = Modifier
@@ -239,10 +258,10 @@ fun ChannelsScreen(
                     )
                 }
                 ChannelCategory.entries.forEach { cat ->
-                    val count = uiState.channels.count { it.category == cat }
+                    val count = categoryCounts[cat] ?: 0
                     val isSel = selectedCategory == cat
                     Surface(
-                        color = if (isSel) RadarCyan.copy(alpha = 0.2f) else RadarSurface,
+                        color = if (isSel) RadarCyan.copy(alpha = 0.22f) else RadarSurface,
                         shape = RoundedCornerShape(999.dp),
                         border = BorderStroke(1.dp, if (isSel) RadarCyan else RadarBorderSubtle),
                         modifier = Modifier
@@ -299,10 +318,14 @@ private fun ChannelItemCard(
         ChannelSyncStatus.IDLE -> TextMuted
         ChannelSyncStatus.ERROR -> ThreatBallisticRed
     }
+    val isPopular = remember(channel.username) {
+        AutonomousTelegramFilterEngine.isPopularChannel(channel.username)
+    }
+
     Surface(
         color = RadarSurfaceElevated,
         shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, RadarBorderSubtle),
+        border = BorderStroke(1.dp, if (channel.isEnabled) RadarBorderSubtle else RadarBorderSubtle.copy(alpha = 0.5f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -329,7 +352,7 @@ private fun ChannelItemCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
-                    if (AutonomousTelegramFilterEngine.isPopularChannel(channel.username)) {
+                    if (isPopular) {
                         Spacer(modifier = Modifier.width(6.dp))
                         Surface(
                             color = RadarCyan.copy(alpha = 0.14f),
@@ -361,7 +384,9 @@ private fun ChannelItemCard(
                 }
                 Text(
                     text = statsText,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = JetBrainsMonoFontFamily
+                    ),
                     color = TextSecondary
                 )
             }

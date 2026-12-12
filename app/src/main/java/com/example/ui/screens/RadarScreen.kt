@@ -92,6 +92,7 @@ import com.example.ui.components.OblastDetailCard
 import com.example.ui.components.RadarMapCanvas
 import com.example.ui.components.RaionDetailCard
 import com.example.ui.components.TargetDetailCard
+import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.RadarBorderBright
 import com.example.ui.theme.RadarBorderSubtle
 import com.example.ui.theme.RadarCyan
@@ -100,6 +101,7 @@ import com.example.ui.theme.RadarGreen
 import com.example.ui.theme.RadarSurface
 import com.example.ui.theme.RadarSurfaceElevated
 import com.example.ui.theme.RadarSurfaceHighlight
+import com.example.ui.theme.TacticalPanelBg
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.ThreatAlertYellow
@@ -108,9 +110,19 @@ import com.example.ui.theme.ThreatBallisticRed
 import com.example.ui.theme.ThreatCabBlue
 import com.example.ui.theme.ThreatMissileOrange
 import com.example.ui.theme.ThreatUavAmber
-import java.text.SimpleDateFormat
-import java.util.Date
+import com.example.ui.util.formatTimeHms
 import java.util.Locale
+import kotlin.math.roundToInt
+
+private val FilterChipOptions = listOf(
+    null to "Усі",
+    ThreatType.UAV to "БпЛА",
+    ThreatType.CRUISE_MISSILE to "Ракети",
+    ThreatType.BALLISTIC to "Балістика",
+    ThreatType.CAB_GLIDE_BOMB to "КАБ",
+    ThreatType.AVIATION to "Авіація",
+    ThreatType.RECON_DRONE to "Розвід"
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -140,7 +152,8 @@ fun RadarScreen(
     onShareTargetToChat: (RadarTarget) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var currentZoom by remember { mutableFloatStateOf(1.06f) }
+    // Rounded to 0.1x so pinch-zoom does NOT recompose RadarScreen 60 times/sec!
+    var displayedZoom by remember { mutableFloatStateOf(1.0f) }
     var zoomTrigger by remember { mutableFloatStateOf(0f) }
     var showLayersSheet by remember { mutableStateOf(false) }
     var showHomePicker by remember { mutableStateOf(false) }
@@ -156,7 +169,7 @@ fun RadarScreen(
     }
 
     Box(modifier = modifier.fillMaxSize()) {
-        // 1. Full-Bleed Redesigned Vector Cartographic Canvas
+        // 1. Lag-Free Two-Layer Cartographic Radar Map
         RadarMapCanvas(
             targets = uiState.filteredTargets,
             regionStatuses = uiState.regionStatuses,
@@ -172,9 +185,14 @@ fun RadarScreen(
             externalZoomTrigger = zoomTrigger,
             targetScale = uiState.settings.targetScale,
             animateTargetMotion = uiState.settings.animateTargetMotion,
-            onZoomChanged = {
-                currentZoom = it
-                zoomTrigger = 0f
+            onZoomChanged = { rawZoom ->
+                val quantized = (rawZoom * 10f).roundToInt() / 10f
+                if (quantized != displayedZoom) {
+                    displayedZoom = quantized
+                }
+                if (zoomTrigger != 0f) {
+                    zoomTrigger = 0f
+                }
             },
             onTargetTap = onSelectTarget,
             onCityTap = onSelectCity,
@@ -187,15 +205,15 @@ fun RadarScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(175.dp)
+                .height(172.dp)
                 .background(
                     Brush.verticalGradient(
-                        listOf(RadarDeepBg.copy(alpha = 0.80f), Color.Transparent)
+                        listOf(RadarDeepBg.copy(alpha = 0.86f), Color.Transparent)
                     )
                 )
         )
 
-        // 2. Midnight Cobalt Glass Cockpit HUD + Filter Pills + Optional Legend
+        // 2. Tactical Glass Cockpit HUD + Filter Pills + Optional Legend
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -204,16 +222,16 @@ fun RadarScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Surface(
-                color = RadarSurface.copy(alpha = 0.88f),
-                shape = RoundedCornerShape(20.dp),
-                border = BorderStroke(1.dp, RadarBorderBright.copy(alpha = 0.72f)),
-                tonalElevation = 8.dp
+                color = TacticalPanelBg,
+                shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(1.dp, RadarBorderBright.copy(alpha = 0.65f)),
+                tonalElevation = 10.dp
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(contentAlignment = Alignment.BottomEnd) {
@@ -255,7 +273,7 @@ fun RadarScreen(
                                 if (uiState.settings.isDemoMode) {
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Surface(
-                                        color = ThreatUavAmber.copy(alpha = 0.2f),
+                                        color = ThreatUavAmber.copy(alpha = 0.18f),
                                         shape = RoundedCornerShape(6.dp),
                                         border = BorderStroke(1.dp, ThreatUavAmber.copy(alpha = 0.8f))
                                     ) {
@@ -268,43 +286,35 @@ fun RadarScreen(
                                     }
                                 }
                             }
-                            val timeStr = if (uiState.lastSyncMillis > 0L) {
-                                SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(uiState.lastSyncMillis))
-                            } else "--:--"
+                            val timeStr = remember(uiState.lastSyncMillis) {
+                                if (uiState.lastSyncMillis > 0L) formatTimeHms(uiState.lastSyncMillis) else "--:--"
+                            }
                             val autoModeLabel = when (uiState.autoSyncHealth) {
                                 AutoSyncHealth.SYNCING -> "СИНХР…"
                                 AutoSyncHealth.ACTIVE -> "LIVE ${uiState.settings.refreshIntervalSeconds}с"
                                 AutoSyncHealth.RETRYING -> "ПОВТОР"
                                 AutoSyncHealth.MANUAL -> "РУЧН."
                             }
+                            val syncBadgeColor = when (uiState.autoSyncHealth) {
+                                AutoSyncHealth.ACTIVE, AutoSyncHealth.SYNCING -> RadarGreen
+                                AutoSyncHealth.RETRYING -> ThreatUavAmber
+                                AutoSyncHealth.MANUAL -> TextSecondary
+                            }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Surface(
-                                    color = when (uiState.autoSyncHealth) {
-                                        AutoSyncHealth.ACTIVE, AutoSyncHealth.SYNCING -> RadarGreen.copy(alpha = 0.18f)
-                                        AutoSyncHealth.RETRYING -> ThreatUavAmber.copy(alpha = 0.2f)
-                                        AutoSyncHealth.MANUAL -> RadarSurfaceHighlight
-                                    },
+                                    color = syncBadgeColor.copy(alpha = 0.16f),
                                     shape = RoundedCornerShape(6.dp),
-                                    border = BorderStroke(
-                                        1.dp,
-                                        when (uiState.autoSyncHealth) {
-                                            AutoSyncHealth.ACTIVE, AutoSyncHealth.SYNCING -> RadarGreen.copy(alpha = 0.65f)
-                                            AutoSyncHealth.RETRYING -> ThreatUavAmber.copy(alpha = 0.65f)
-                                            AutoSyncHealth.MANUAL -> RadarBorderSubtle
-                                        }
-                                    )
+                                    border = BorderStroke(1.dp, syncBadgeColor.copy(alpha = 0.58f))
                                 ) {
                                     Text(
                                         text = autoModeLabel,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = when (uiState.autoSyncHealth) {
-                                            AutoSyncHealth.ACTIVE, AutoSyncHealth.SYNCING -> RadarGreen
-                                            AutoSyncHealth.RETRYING -> ThreatUavAmber
-                                            AutoSyncHealth.MANUAL -> TextSecondary
-                                        },
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = JetBrainsMonoFontFamily
+                                        ),
+                                        color = syncBadgeColor,
                                         modifier = Modifier
                                             .padding(horizontal = 5.dp, vertical = 1.dp)
                                             .testTag("auto_sync_status_badge")
@@ -320,90 +330,72 @@ fun RadarScreen(
                             }
                         }
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Surface(
-                                color = if (showLegend) RadarCyan.copy(alpha = 0.22f) else RadarSurfaceHighlight.copy(alpha = 0.75f),
-                                shape = CircleShape,
-                                border = BorderStroke(1.dp, if (showLegend) RadarCyan else RadarBorderSubtle)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            HudCircleAction(
+                                active = showLegend,
+                                onClick = { showLegend = !showLegend },
+                                testTag = "map_legend_button"
                             ) {
-                                IconButton(
-                                    onClick = { showLegend = !showLegend },
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .size(38.dp)
-                                        .testTag("map_legend_button")
-                                ) {
+                                Icon(
+                                    imageVector = Icons.Default.Info,
+                                    contentDescription = "Легенда карти",
+                                    tint = RadarCyan,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            HudCircleAction(
+                                active = showLayersSheet,
+                                onClick = { showLayersSheet = true },
+                                testTag = "layers_button"
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Layers,
+                                    contentDescription = stringResource(R.string.action_layers),
+                                    tint = RadarCyan,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            HudCircleAction(
+                                active = uiState.isSyncing,
+                                onClick = onRefresh,
+                                testTag = "refresh_radar_button"
+                            ) {
+                                if (uiState.isSyncing) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(17.dp),
+                                        color = RadarCyan,
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
                                     Icon(
-                                        imageVector = Icons.Default.Info,
-                                        contentDescription = "Легенда карти",
+                                        imageVector = Icons.Default.Refresh,
+                                        contentDescription = stringResource(R.string.action_refresh),
                                         tint = RadarCyan,
                                         modifier = Modifier.size(18.dp)
                                     )
-                                }
-                            }
-                            Surface(
-                                color = RadarSurfaceHighlight.copy(alpha = 0.75f),
-                                shape = CircleShape,
-                                border = BorderStroke(1.dp, RadarBorderSubtle)
-                            ) {
-                                IconButton(
-                                    onClick = { showLayersSheet = true },
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .size(38.dp)
-                                        .testTag("layers_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Layers,
-                                        contentDescription = stringResource(R.string.action_layers),
-                                        tint = RadarCyan,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                            Surface(
-                                color = RadarSurfaceHighlight.copy(alpha = 0.75f),
-                                shape = CircleShape,
-                                border = BorderStroke(1.dp, RadarBorderSubtle)
-                            ) {
-                                IconButton(
-                                    onClick = onRefresh,
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .size(38.dp)
-                                        .testTag("refresh_radar_button")
-                                ) {
-                                    if (uiState.isSyncing) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(17.dp),
-                                            color = RadarCyan,
-                                            strokeWidth = 2.dp
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = Icons.Default.Refresh,
-                                            contentDescription = stringResource(R.string.action_refresh),
-                                            tint = RadarCyan,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
                                 }
                             }
                         }
                     }
 
-                    HorizontalDivider(color = RadarBorderSubtle.copy(alpha = 0.65f), thickness = 1.dp)
+                    HorizontalDivider(color = RadarBorderSubtle.copy(alpha = 0.6f), thickness = 1.dp)
 
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { showHomePicker = true }
-                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
                             .testTag("home_sector_selector_bar"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
                             Box(
                                 modifier = Modifier
                                     .size(8.dp)
@@ -430,7 +422,7 @@ fun RadarScreen(
                             border = BorderStroke(1.dp, homeColor.copy(alpha = 0.55f))
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
@@ -458,31 +450,20 @@ fun RadarScreen(
                 }
             }
 
-            // Sleek Floating Threat Filter Pills with Live Per-Type Counts
-            val typeCounts = remember(uiState.allTargets) {
-                uiState.allTargets.groupingBy { it.threatType }.eachCount()
-            }
-            val filterTypes = listOf(
-                null to "Усі",
-                ThreatType.UAV to "БпЛА",
-                ThreatType.CRUISE_MISSILE to "Ракети",
-                ThreatType.BALLISTIC to "Балістика",
-                ThreatType.CAB_GLIDE_BOMB to "КАБ",
-                ThreatType.AVIATION to "Авіація",
-                ThreatType.RECON_DRONE to "Розвід"
-            )
+            // Sleek Floating Threat Filter Pills powered by precomputed ViewModel counts
+            val typeCounts = uiState.targetCountsByType
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                filterTypes.forEach { (type, label) ->
+                FilterChipOptions.forEach { (type, label) ->
                     val selected = uiState.activeThreatFilter == type
                     val accent = type?.color ?: RadarCyan
                     val count = if (type == null) uiState.allTargets.size else (typeCounts[type] ?: 0)
                     Surface(
-                        color = if (selected) accent.copy(alpha = 0.24f) else RadarSurface.copy(alpha = 0.85f),
+                        color = if (selected) accent.copy(alpha = 0.24f) else TacticalPanelBg,
                         shape = RoundedCornerShape(999.dp),
                         border = BorderStroke(1.dp, if (selected) accent else RadarBorderSubtle),
                         modifier = Modifier
@@ -491,7 +472,7 @@ fun RadarScreen(
                             .testTag("filter_chip_${type?.name ?: "ALL"}")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             if (type != null) {
@@ -532,8 +513,8 @@ fun RadarScreen(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Surface(
-                color = RadarSurface.copy(alpha = 0.88f),
-                shape = RoundedCornerShape(16.dp),
+                color = TacticalPanelBg,
+                shape = RoundedCornerShape(18.dp),
                 border = BorderStroke(1.dp, RadarBorderBright.copy(alpha = 0.7f))
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -546,8 +527,10 @@ fun RadarScreen(
                         Icon(Icons.Default.Add, contentDescription = stringResource(R.string.action_zoom_in), tint = TextPrimary)
                     }
                     Text(
-                        text = String.format(Locale.US, "%.1fx", currentZoom),
-                        style = MaterialTheme.typography.labelSmall,
+                        text = String.format(Locale.US, "%.1fx", displayedZoom),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = JetBrainsMonoFontFamily
+                        ),
                         color = RadarCyan
                     )
                     IconButton(
@@ -563,9 +546,9 @@ fun RadarScreen(
 
             if (home.isConfigured) {
                 Surface(
-                    color = RadarSurface.copy(alpha = 0.90f),
+                    color = TacticalPanelBg,
                     shape = CircleShape,
-                    border = BorderStroke(1.dp, RadarGreen.copy(alpha = 0.7f))
+                    border = BorderStroke(1.dp, RadarGreen.copy(alpha = 0.75f))
                 ) {
                     IconButton(
                         onClick = onFocusHome,
@@ -579,7 +562,7 @@ fun RadarScreen(
             }
 
             Surface(
-                color = RadarSurface.copy(alpha = 0.88f),
+                color = TacticalPanelBg,
                 shape = CircleShape,
                 border = BorderStroke(1.dp, RadarBorderBright.copy(alpha = 0.7f))
             ) {
@@ -594,7 +577,7 @@ fun RadarScreen(
             }
 
             Surface(
-                color = RadarSurface.copy(alpha = 0.88f),
+                color = TacticalPanelBg,
                 shape = CircleShape,
                 border = BorderStroke(1.dp, RadarCyan.copy(alpha = 0.65f)),
                 modifier = Modifier
@@ -603,7 +586,7 @@ fun RadarScreen(
                     .testTag("kyiv_focus_button")
             ) {
                 Box(
-                    modifier = Modifier.size(44.dp),
+                    modifier = Modifier.size(48.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -616,7 +599,7 @@ fun RadarScreen(
             }
 
             Surface(
-                color = RadarSurface.copy(alpha = 0.88f),
+                color = TacticalPanelBg,
                 shape = CircleShape,
                 border = BorderStroke(1.dp, RadarBorderBright.copy(alpha = 0.7f))
             ) {
@@ -776,10 +759,34 @@ fun RadarScreen(
 }
 
 @Composable
+private fun HudCircleAction(
+    active: Boolean,
+    onClick: () -> Unit,
+    testTag: String,
+    content: @Composable () -> Unit
+) {
+    Surface(
+        color = if (active) RadarCyan.copy(alpha = 0.22f) else RadarSurfaceHighlight.copy(alpha = 0.72f),
+        shape = CircleShape,
+        border = BorderStroke(1.dp, if (active) RadarCyan else RadarBorderSubtle)
+    ) {
+        IconButton(
+            onClick = onClick,
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .size(40.dp)
+                .testTag(testTag)
+        ) {
+            content()
+        }
+    }
+}
+
+@Composable
 private fun MapLegendCard(onDismiss: () -> Unit) {
     Surface(
-        color = RadarSurfaceElevated.copy(alpha = 0.94f),
-        shape = RoundedCornerShape(16.dp),
+        color = TacticalPanelBg,
+        shape = RoundedCornerShape(18.dp),
         border = BorderStroke(1.dp, RadarBorderBright),
         modifier = Modifier
             .fillMaxWidth()
@@ -809,9 +816,9 @@ private fun MapLegendCard(onDismiss: () -> Unit) {
                 LegendDotItem("Авіація", ThreatAviationPurple)
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                LegendDotItem("Тривога", ThreatBallisticRed.copy(alpha = 0.7f))
-                LegendDotItem("Загроза БпЛА", ThreatUavAmber.copy(alpha = 0.7f))
-                LegendDotItem("Проліт / ETA", ThreatAlertYellow.copy(alpha = 0.7f))
+                LegendDotItem("Тривога", ThreatBallisticRed.copy(alpha = 0.75f))
+                LegendDotItem("Загроза БпЛА", ThreatUavAmber.copy(alpha = 0.75f))
+                LegendDotItem("Проліт / ETA", ThreatAlertYellow.copy(alpha = 0.75f))
                 LegendDotItem("Мій сектор", RadarGreen)
             }
         }
@@ -841,7 +848,9 @@ private fun HomeSectorDockCard(
     val home = uiState.homeLocation
     val sectorState = uiState.homeSectorAlertState
     val etaMin = uiState.nextThreatToHomeEtaMinutes
-    val relevantCount = uiState.homeRelevantTargets.sumOf { it.quantity }
+    val relevantCount = remember(uiState.homeRelevantTargets) {
+        uiState.homeRelevantTargets.sumOf { it.quantity }
+    }
 
     val accent = when {
         !home.isConfigured && uiState.activeAlertRaionsCount > 0 -> ThreatBallisticRed
@@ -853,10 +862,10 @@ private fun HomeSectorDockCard(
     }
 
     Surface(
-        color = RadarSurface.copy(alpha = 0.92f),
-        shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.55f)),
-        tonalElevation = 6.dp,
+        color = TacticalPanelBg,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.58f)),
+        tonalElevation = 8.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -886,7 +895,7 @@ private fun HomeSectorDockCard(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(34.dp)
+                            .size(36.dp)
                             .clip(CircleShape)
                             .background(accent.copy(alpha = 0.16f)),
                         contentAlignment = Alignment.Center

@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -54,9 +55,11 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -66,19 +69,30 @@ import com.example.data.model.ParsedTelegramMessage
 import com.example.data.model.ThreatType
 import com.example.data.telegram.TargetGeoParser
 import com.example.ui.RadarUiState
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.RadarBorderBright
 import com.example.ui.theme.RadarBorderSubtle
 import com.example.ui.theme.RadarCyan
 import com.example.ui.theme.RadarGreen
 import com.example.ui.theme.RadarSurface
 import com.example.ui.theme.RadarSurfaceElevated
 import com.example.ui.theme.RadarSurfaceHighlight
+import com.example.ui.theme.TacticalPanelBg
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.ThreatUavAmber
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import com.example.ui.util.formatTimeHms
+
+private val FeedFilterChips = listOf(
+    null to "Усі",
+    ThreatType.UAV to "БпЛА",
+    ThreatType.CRUISE_MISSILE to "Ракети",
+    ThreatType.BALLISTIC to "Балістика",
+    ThreatType.CAB_GLIDE_BOMB to "КАБ",
+    ThreatType.AIR_ALERT to "Тривога",
+    ThreatType.ALL_CLEAR to "Відбій"
+)
 
 @Composable
 fun FeedScreen(
@@ -92,11 +106,15 @@ fun FeedScreen(
     var selectedType by remember { mutableStateOf<ThreatType?>(null) }
     var mySectorOnly by remember(home.isConfigured) { mutableStateOf(home.isConfigured) }
 
+    val oblastNamesById = remember {
+        OblastPolygonsData.oblasts.associate { it.id to it.nameUk }
+    }
+
     val filtered = remember(uiState.parsedMessages, searchQuery, selectedType, mySectorOnly, home) {
+        val q = searchQuery.trim().lowercase()
         uiState.parsedMessages.filter { msg ->
             val matchesScope = !mySectorOnly || !home.isConfigured || TargetGeoParser.isMessageRelevantToHome(msg, home)
             val matchesType = selectedType == null || msg.threatType == selectedType
-            val q = searchQuery.trim().lowercase()
             val matchesQuery = q.isEmpty() ||
                 msg.rawText.lowercase().contains(q) ||
                 msg.channelUsername.lowercase().contains(q) ||
@@ -113,9 +131,9 @@ fun FeedScreen(
             .drawBehind {
                 drawCircle(
                     brush = Brush.radialGradient(
-                        colors = listOf(RadarCyan.copy(alpha = 0.08f), Color.Transparent),
+                        colors = listOf(RadarCyan.copy(alpha = 0.09f), Color.Transparent),
                         center = Offset(size.width * 0.85f, 0f),
-                        radius = size.width * 0.8f
+                        radius = size.width * 0.85f
                     )
                 )
             }
@@ -123,15 +141,21 @@ fun FeedScreen(
             .padding(horizontal = 16.dp)
     ) {
         Spacer(modifier = Modifier.height(10.dp))
+
+        // Header + Refresh
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("Стрічка перехоплень", style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
                 Text(
-                    text = "Цілей: ${filtered.size} • Відсіяно шуму: ${uiState.filterStats.filteredNoiseCount} • Авто-потік",
+                    text = "Стрічка перехоплень",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = TextPrimary
+                )
+                Text(
+                    text = "Автономний моніторинг та фільтрація шуму",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
@@ -139,7 +163,7 @@ fun FeedScreen(
             Surface(
                 color = RadarSurfaceHighlight,
                 shape = CircleShape,
-                border = BorderStroke(1.dp, RadarBorderSubtle)
+                border = BorderStroke(1.dp, RadarBorderBright.copy(alpha = 0.7f))
             ) {
                 IconButton(
                     onClick = onRefresh,
@@ -147,8 +171,42 @@ fun FeedScreen(
                         .minimumInteractiveComponentSize()
                         .testTag("feed_refresh_button")
                 ) {
-                    Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.action_refresh), tint = RadarCyan)
+                    if (uiState.isSyncing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            color = RadarCyan,
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = stringResource(R.string.action_refresh),
+                            tint = RadarCyan
+                        )
+                    }
                 }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Compact Telemetry Summary Strip
+        Surface(
+            color = TacticalPanelBg,
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, RadarBorderSubtle),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FeedStatPill(label = "Перехоплень", value = "${filtered.size}", accent = RadarCyan)
+                FeedStatPill(label = "Шум відсіяно", value = "${uiState.filterStats.filteredNoiseCount}", accent = TextSecondary)
+                FeedStatPill(label = "Потік", value = uiState.autoSyncHealth.labelUk, accent = RadarGreen)
             }
         }
 
@@ -201,26 +259,17 @@ fun FeedScreen(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        val filterChips = listOf(
-            null to "Усі",
-            ThreatType.UAV to "БпЛА",
-            ThreatType.CRUISE_MISSILE to "Ракети",
-            ThreatType.BALLISTIC to "Балістика",
-            ThreatType.CAB_GLIDE_BOMB to "КАБ",
-            ThreatType.AIR_ALERT to "Тривога",
-            ThreatType.ALL_CLEAR to "Відбій"
-        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            filterChips.forEach { (type, label) ->
+            FeedFilterChips.forEach { (type, label) ->
                 val isSelected = selectedType == type
                 val accent = type?.color ?: RadarCyan
                 Surface(
-                    color = if (isSelected) accent.copy(alpha = 0.2f) else RadarSurface,
+                    color = if (isSelected) accent.copy(alpha = 0.22f) else RadarSurface,
                     shape = RoundedCornerShape(999.dp),
                     border = BorderStroke(1.dp, if (isSelected) accent else RadarBorderSubtle),
                     modifier = Modifier
@@ -251,8 +300,10 @@ fun FeedScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(filtered, key = { it.id }) { msg ->
+                    val oblastName = msg.oblastId?.let { oblastNamesById[it] }
                     FeedMessageCard(
                         message = msg,
+                        oblastName = oblastName,
                         onLocate = { msg.coordinate?.let(onLocateOnRadar) }
                     )
                 }
@@ -262,9 +313,30 @@ fun FeedScreen(
 }
 
 @Composable
+private fun FeedStatPill(label: String, value: String, accent: Color) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontFamily = JetBrainsMonoFontFamily
+            ),
+            fontWeight = FontWeight.Bold,
+            color = accent,
+            maxLines = 1
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = TextMuted,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
 private fun FeedScopePill(
     label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     selected: Boolean,
     accent: Color,
     modifier: Modifier = Modifier,
@@ -283,7 +355,12 @@ private fun FeedScopePill(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
-            Icon(icon, contentDescription = null, tint = if (selected) accent else TextSecondary, modifier = Modifier.size(16.dp))
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (selected) accent else TextSecondary,
+                modifier = Modifier.size(16.dp)
+            )
             Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = label,
@@ -299,27 +376,39 @@ private fun FeedScopePill(
 @Composable
 private fun FeedMessageCard(
     message: ParsedTelegramMessage,
+    oblastName: String?,
     onLocate: () -> Unit
 ) {
-    val timeStr = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(message.timestampMillis))
-    val oblastName = message.oblastId?.let { OblastPolygonsData.findOblastById(it)?.nameUk }
+    val timeStr = remember(message.timestampMillis) { formatTimeHms(message.timestampMillis) }
     val accent = if (message.threatType != ThreatType.INFO) message.threatType.color else RadarBorderSubtle
 
     Surface(
         color = RadarSurfaceElevated,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-            Box(modifier = Modifier.width(3.5.dp).fillMaxHeight().background(accent))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min)
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .fillMaxHeight()
+                    .background(accent)
+            )
             Column(modifier = Modifier.padding(12.dp).weight(1f)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
                         Surface(
                             color = message.threatType.color.copy(alpha = 0.18f),
                             shape = RoundedCornerShape(6.dp)
@@ -345,7 +434,13 @@ private fun FeedMessageCard(
                             Text("[ДЕМО]", style = MaterialTheme.typography.labelSmall, color = ThreatUavAmber)
                         }
                     }
-                    Text(timeStr, style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                    Text(
+                        text = timeStr,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = JetBrainsMonoFontFamily
+                        ),
+                        color = TextMuted
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))
@@ -387,8 +482,9 @@ private fun FeedMessageCard(
                         )
                         if (message.coordinate != null) {
                             Surface(
-                                color = RadarCyan.copy(alpha = 0.12f),
+                                color = RadarCyan.copy(alpha = 0.14f),
                                 shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, RadarCyan.copy(alpha = 0.4f)),
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(10.dp))
                                     .clickable(onClick = onLocate)
@@ -439,7 +535,8 @@ private fun BoxEmptyFeed(
         Text(
             text = if (hasHomeScope) "Для сектора «$homeLabel» загроз немає" else "Стрічка поки порожня",
             style = MaterialTheme.typography.titleMedium,
-            color = TextPrimary
+            color = TextPrimary,
+            textAlign = TextAlign.Center
         )
         Spacer(modifier = Modifier.height(6.dp))
         Text(
@@ -449,7 +546,8 @@ private fun BoxEmptyFeed(
                 "Натисніть «Оновити» для завантаження свіжих даних із підключених каналів."
             },
             style = MaterialTheme.typography.bodySmall,
-            color = TextSecondary
+            color = TextSecondary,
+            textAlign = TextAlign.Center
         )
         if (hasHomeScope) {
             Spacer(modifier = Modifier.height(8.dp))

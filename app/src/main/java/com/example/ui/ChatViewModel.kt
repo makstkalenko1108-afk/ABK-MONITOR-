@@ -40,28 +40,31 @@ class ChatViewModel(
 ) : ViewModel() {
 
     private val selectedRoomState = MutableStateFlow(ChatRoom.GENERAL)
+    private val retryTriggerState = MutableStateFlow(0)
     private val sendingState = MutableStateFlow(false)
     private val errorBannerState = MutableStateFlow<String?>(null)
 
-    private val messagesFlow = selectedRoomState.flatMapLatest { room ->
-        repository.observeMessages(room.id)
-            .map<List<ChatMessage>, ChatStreamState> { msgs -> ChatStreamState.Ready(msgs) }
-            .catch { cause ->
-                val rootFirestore = generateSequence(cause) { it.cause }
-                    .filterIsInstance<FirebaseFirestoreException>()
-                    .firstOrNull()
-                if (cause is CancellationException && rootFirestore == null) throw cause
+    private val messagesFlow = combine(selectedRoomState, retryTriggerState) { room, _ -> room }
+        .flatMapLatest { room ->
+            repository.observeMessages(room.id)
+                .map<List<ChatMessage>, ChatStreamState> { msgs -> ChatStreamState.Ready(msgs) }
+                .catch { cause ->
+                    val rootFirestore = generateSequence(cause) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (cause is CancellationException && rootFirestore == null) throw cause
 
-                val readable = when (rootFirestore?.code) {
-                    FirebaseFirestoreException.Code.PERMISSION_DENIED ->
-                        "Немає доступу до чату. Спробуйте вийти та увійти знову."
-                    FirebaseFirestoreException.Code.UNAVAILABLE ->
-                        "Сервер тимчасово недоступний. Перевірте інтернет."
-                    else -> "Не вдалося завантажити повідомлення чату."
+                    val readable = when (rootFirestore?.code) {
+                        FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+                            "Немає доступу до чату. Спробуйте оновити або вийти та увійти знову."
+                        FirebaseFirestoreException.Code.UNAVAILABLE ->
+                            "Сервер тимчасово недоступний. Перевірте інтернет."
+                        else -> rootFirestore?.localizedMessage
+                            ?: "Не вдалося завантажити повідомлення чату."
+                    }
+                    emit(ChatStreamState.Error(readable))
                 }
-                emit(ChatStreamState.Error(readable))
-            }
-    }
+        }
 
     val uiState: StateFlow<ChatUiState> = combine(
         selectedRoomState,
@@ -83,6 +86,10 @@ class ChatViewModel(
 
     fun selectRoom(room: ChatRoom) {
         selectedRoomState.value = room
+    }
+
+    fun retryStream() {
+        retryTriggerState.value += 1
     }
 
     fun sendMessage(
