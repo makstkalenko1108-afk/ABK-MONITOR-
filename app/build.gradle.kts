@@ -17,8 +17,18 @@ android {
     applicationId = "com.aistudio.skyradar.vktmzn"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    val ciRunNumber = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.toIntOrNull()
+    val ciRunAttempt = providers.environmentVariable("GITHUB_RUN_ATTEMPT").orNull?.toIntOrNull() ?: 1
+    versionCode = if (ciRunNumber != null && ciRunNumber > 0) {
+      (100 + ciRunNumber) * 10 + ciRunAttempt.coerceIn(1, 9)
+    } else {
+      2
+    }
+    versionName = if (ciRunNumber != null && ciRunNumber > 0) {
+      "1.0.$ciRunNumber"
+    } else {
+      "1.0.2"
+    }
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
