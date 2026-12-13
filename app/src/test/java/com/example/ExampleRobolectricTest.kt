@@ -5,9 +5,12 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.data.model.ChatMessage
 import com.example.data.model.ChatRoom
 import com.example.data.model.ThreatType
+import com.example.ui.auth.getOrCreateChatSenderId
+import com.example.ui.auth.resolveChatDisplayName
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -32,7 +35,7 @@ class ExampleRobolectricTest {
 
     val validMsg = ChatMessage(
       id = "m1",
-      senderId = "u1",
+      senderId = "obs_1234abcd5678",
       senderName = "Test",
       roomId = ChatRoom.KYIV.id,
       text = "Шахед біля Броварів",
@@ -46,5 +49,18 @@ class ExampleRobolectricTest {
 
     val outOfBoundsMsg = validMsg.copy(attachedLat = 10.0, attachedLon = 10.0)
     assertNull(outOfBoundsMsg.attachmentCoordinate())
+  }
+
+  @Test
+  fun `passwordless chat sender id persists and nickname resolves with fallback`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val id1 = getOrCreateChatSenderId(context)
+    val id2 = getOrCreateChatSenderId(context)
+    assertEquals(id1, id2)
+    assertTrue(id1.matches(Regex("^[a-zA-Z0-9_\\-]{4,64}$")))
+
+    assertEquals("Позивний-Сокіл", resolveChatDisplayName("  Позивний-Сокіл  ", id1))
+    val fallback = resolveChatDisplayName("   ", id1)
+    assertTrue(fallback.startsWith("Спостерігач-"))
   }
 }

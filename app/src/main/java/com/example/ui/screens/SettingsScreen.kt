@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
@@ -102,6 +103,7 @@ fun SettingsScreen(
     onSetHomeOblast: (OblastBoundary) -> Unit,
     onClearHomeLocation: () -> Unit,
     onSetAlertScopeMode: (AlertScopeMode) -> Unit,
+    onUpdateChatNickname: (String) -> Unit,
     onUpdateTitle: (String) -> Unit,
     onUpdateRefreshInterval: (Int) -> Unit,
     onUpdateRetentionMinutes: (Int) -> Unit,
@@ -121,6 +123,7 @@ fun SettingsScreen(
     val alerts = settings.alerts
     val home = settings.homeLocation
     val context = LocalContext.current
+    var nicknameDraft by remember(settings.chatNickname) { mutableStateOf(settings.chatNickname) }
     var titleDraft by remember(settings.radarTitle) { mutableStateOf(settings.radarTitle) }
     var showImportDialog by remember { mutableStateOf(false) }
     var showExportDialog by remember { mutableStateOf<String?>(null) }
@@ -168,10 +171,61 @@ fun SettingsScreen(
     ) {
         Text("Налаштування ABK_MONITOR", style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
         Text(
-            text = "Локація фільтрації тривог, аудіо-профілі та продуктивність мапи",
+            text = "Локація фільтрації тривог, нік у чаті, аудіо-профілі та продуктивність мапи",
             style = MaterialTheme.typography.bodySmall,
             color = TextSecondary
         )
+
+        // 00. Chat Nickname Card (No Auth Needed)
+        SettingsCard(
+            title = "Нік у чаті (без авторизації)",
+            icon = Icons.Default.Person
+        ) {
+            Text(
+                text = "Вкажіть ім'я або позивний — чат працює одразу без входу в акаунт.",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedTextField(
+                value = nicknameDraft,
+                onValueChange = { if (it.length <= 40) nicknameDraft = it },
+                label = { Text("Мій нік у чаті") },
+                placeholder = { Text("Напр.: Спостерігач Київ") },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("chat_nickname_input")
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Зараз відображається: ${settings.chatNickname.trim().ifBlank { "Спостерігач (автоматичний)" }}",
+                style = MaterialTheme.typography.labelSmall,
+                color = RadarGreen
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    onClick = { onUpdateChatNickname(nicknameDraft) },
+                    colors = ButtonDefaults.buttonColors(containerColor = RadarCyan, contentColor = RadarDeepBg),
+                    modifier = Modifier.testTag("save_nickname_button")
+                ) {
+                    Text("Зберегти нік", fontWeight = FontWeight.SemiBold)
+                }
+                if (settings.chatNickname.isNotBlank() || nicknameDraft.isNotBlank()) {
+                    OutlinedButton(
+                        onClick = {
+                            nicknameDraft = ""
+                            onUpdateChatNickname("")
+                        },
+                        border = BorderStroke(1.dp, RadarBorderSubtle),
+                        modifier = Modifier.testTag("reset_nickname_button")
+                    ) {
+                        Text("Скинути", color = TextSecondary)
+                    }
+                }
+            }
+        }
 
         // 0. My Location & Corridor Alert Scope Card
         SettingsCard(

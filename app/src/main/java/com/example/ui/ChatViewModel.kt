@@ -27,6 +27,7 @@ sealed interface ChatStreamState {
 
 data class ChatUiState(
     val selectedRoom: ChatRoom = ChatRoom.GENERAL,
+    val currentUserName: String = "Спостерігач",
     val streamState: ChatStreamState = ChatStreamState.Loading,
     val isSending: Boolean = false,
     val transientError: String? = null
@@ -36,10 +37,11 @@ data class ChatUiState(
 class ChatViewModel(
     private val repository: ChatRepository,
     val currentUserId: String,
-    val currentUserName: String
+    initialUserName: String
 ) : ViewModel() {
 
     private val selectedRoomState = MutableStateFlow(ChatRoom.GENERAL)
+    private val senderNameState = MutableStateFlow(initialUserName)
     private val retryTriggerState = MutableStateFlow(0)
     private val sendingState = MutableStateFlow(false)
     private val errorBannerState = MutableStateFlow<String?>(null)
@@ -56,7 +58,7 @@ class ChatViewModel(
 
                     val readable = when (rootFirestore?.code) {
                         FirebaseFirestoreException.Code.PERMISSION_DENIED ->
-                            "Немає доступу до чату. Спробуйте оновити або вийти та увійти знову."
+                            "Немає доступу до чату. Спробуйте оновити повідомлення."
                         FirebaseFirestoreException.Code.UNAVAILABLE ->
                             "Сервер тимчасово недоступний. Перевірте інтернет."
                         else -> rootFirestore?.localizedMessage
@@ -68,12 +70,14 @@ class ChatViewModel(
 
     val uiState: StateFlow<ChatUiState> = combine(
         selectedRoomState,
+        senderNameState,
         messagesFlow,
         sendingState,
         errorBannerState
-    ) { room, stream, sending, err ->
+    ) { room, senderName, stream, sending, err ->
         ChatUiState(
             selectedRoom = room,
+            currentUserName = senderName,
             streamState = stream,
             isSending = sending,
             transientError = err
@@ -81,8 +85,15 @@ class ChatViewModel(
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
-        initialValue = ChatUiState()
+        initialValue = ChatUiState(currentUserName = initialUserName)
     )
+
+    fun updateSenderName(name: String) {
+        val clean = name.trim().replace(Regex("\\s+"), " ").take(60)
+        if (clean.isNotEmpty() && senderNameState.value != clean) {
+            senderNameState.value = clean
+        }
+    }
 
     fun selectRoom(room: ChatRoom) {
         selectedRoomState.value = room
@@ -104,8 +115,11 @@ class ChatViewModel(
         viewModelScope.launch {
             sendingState.value = true
             val targetRoomId = selectedRoomState.value.id
+            val senderName = senderNameState.value
             val res = repository.sendMessage(
                 roomId = targetRoomId,
+                senderId = currentUserId,
+                senderName = senderName,
                 rawText = trimmed,
                 attachment = attachment
             )
@@ -124,15 +138,6 @@ class ChatViewModel(
                         "Немає зв'язку з сервером. Повторіть спробу."
                     else -> err.localizedMessage ?: "Не вдалося надіслати повідомлення"
                 }
-            }
-        }
-    }
-
-    fun deleteMessage(messageId: String) {
-        viewModelScope.launch {
-            val res = repository.deleteMessage(selectedRoomState.value.id, messageId)
-            res.onFailure {
-                errorBannerState.value = "Не вдалося видалити повідомлення"
             }
         }
     }

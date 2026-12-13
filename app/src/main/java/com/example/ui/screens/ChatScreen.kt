@@ -31,14 +31,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.GpsFixed
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MyLocation
-import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -48,6 +48,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -57,10 +58,8 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -91,12 +90,9 @@ import com.example.data.model.RadarTarget
 import com.example.data.repository.ChatRepository
 import com.example.ui.ChatStreamState
 import com.example.ui.ChatViewModel
-import com.example.ui.auth.GoogleSignInOutcome
-import com.example.ui.auth.attemptAutoSignIn
-import com.example.ui.auth.authStateFlow
+import com.example.ui.auth.getOrCreateChatSenderId
 import com.example.ui.auth.isFirebaseConfigured
-import com.example.ui.auth.onGoogleSignInClicked
-import com.example.ui.auth.signOutGoogle
+import com.example.ui.auth.resolveChatDisplayName
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.RadarAmber
 import com.example.ui.theme.RadarBorderBright
@@ -114,13 +110,12 @@ import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.ThreatBallisticRed
 import com.example.ui.theme.ThreatUavAmber
 import com.example.ui.util.formatTimeHm
-import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.auth
-import kotlinx.coroutines.launch
 
 @Composable
 fun ChatScreen(
+    chatNickname: String,
+    onUpdateChatNickname: (String) -> Unit,
+    onOpenSettings: () -> Unit,
     activeTargets: List<RadarTarget>,
     pendingSharedTarget: PendingSharedTarget?,
     onSelectPendingTarget: (PendingSharedTarget) -> Unit,
@@ -146,15 +141,12 @@ fun ChatScreen(
             .windowInsetsPadding(WindowInsets.statusBars)
     ) {
         if (!firebaseReady) {
-            ChatAuthGateCard(
-                isSigningIn = false,
-                signInEnabled = false,
-                authError = "Чат недоступний у цій збірці APK: не підключено конфігурацію Firebase (google-services.json).",
-                pendingSharedTarget = pendingSharedTarget,
-                onSignInClick = {}
-            )
+            ChatUnavailableCard(pendingSharedTarget = pendingSharedTarget)
         } else {
-            FirebaseReadyChatScreen(
+            PublicChatContent(
+                chatNickname = chatNickname,
+                onUpdateChatNickname = onUpdateChatNickname,
+                onOpenSettings = onOpenSettings,
                 activeTargets = activeTargets,
                 pendingSharedTarget = pendingSharedTarget,
                 onSelectPendingTarget = onSelectPendingTarget,
@@ -166,77 +158,7 @@ fun ChatScreen(
 }
 
 @Composable
-private fun FirebaseReadyChatScreen(
-    activeTargets: List<RadarTarget>,
-    pendingSharedTarget: PendingSharedTarget?,
-    onSelectPendingTarget: (PendingSharedTarget) -> Unit,
-    onClearSharedTarget: () -> Unit,
-    onJumpToTargetOnRadar: (LatLon) -> Unit
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val currentUser by remember { Firebase.auth.authStateFlow() }
-        .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
-
-    var isSigningIn by remember { mutableStateOf(false) }
-    var authError by remember { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(Unit) {
-        if (Firebase.auth.currentUser == null) {
-            attemptAutoSignIn(context)
-        }
-    }
-
-    val user = currentUser
-    if (user == null) {
-        ChatAuthGateCard(
-            isSigningIn = isSigningIn,
-            signInEnabled = true,
-            authError = authError,
-            pendingSharedTarget = pendingSharedTarget,
-            onSignInClick = {
-                if (isSigningIn) return@ChatAuthGateCard
-                scope.launch {
-                    isSigningIn = true
-                    authError = null
-                    when (val outcome = onGoogleSignInClicked(context)) {
-                        is GoogleSignInOutcome.Success -> isSigningIn = false
-                        GoogleSignInOutcome.Cancelled -> isSigningIn = false
-                        is GoogleSignInOutcome.Failed -> {
-                            isSigningIn = false
-                            authError = outcome.messageUk
-                        }
-                    }
-                }
-            }
-        )
-    } else {
-        key(user.uid) {
-            AuthenticatedChatContent(
-                user = user,
-                activeTargets = activeTargets,
-                pendingSharedTarget = pendingSharedTarget,
-                onSelectPendingTarget = onSelectPendingTarget,
-                onClearSharedTarget = onClearSharedTarget,
-                onJumpToTargetOnRadar = onJumpToTargetOnRadar,
-                onSignOut = {
-                    scope.launch {
-                        signOutGoogle(context)
-                    }
-                }
-            )
-        }
-    }
-}
-
-@Composable
-private fun ChatAuthGateCard(
-    isSigningIn: Boolean,
-    signInEnabled: Boolean = true,
-    authError: String?,
-    pendingSharedTarget: PendingSharedTarget?,
-    onSignInClick: () -> Unit
-) {
+private fun ChatUnavailableCard(pendingSharedTarget: PendingSharedTarget?) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -266,101 +188,32 @@ private fun ChatAuthGateCard(
                         .clip(CircleShape)
                         .border(2.dp, RadarCyan.copy(alpha = 0.75f), CircleShape)
                 )
-
                 Text(
                     text = "Чат спостерігачів ABK_MONITOR",
                     style = MaterialTheme.typography.headlineSmall,
                     color = TextPrimary,
                     textAlign = TextAlign.Center
                 )
-
-                Text(
-                    text = "Обмінюйтесь спостереженнями по регіонах, координуйте рух цілей у реальному часі та миттєво відкривайте мітки на радарі.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary,
-                    textAlign = TextAlign.Center
-                )
-
                 if (pendingSharedTarget != null) {
-                    Surface(
-                        color = pendingSharedTarget.threatType.color.copy(alpha = 0.14f),
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, pendingSharedTarget.threatType.color.copy(alpha = 0.5f))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.GpsFixed,
-                                contentDescription = null,
-                                tint = pendingSharedTarget.threatType.color,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Готово до відправки: ${pendingSharedTarget.label}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = TextPrimary
-                            )
-                        }
-                    }
+                    Text(
+                        text = "Ціль: ${pendingSharedTarget.label}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = pendingSharedTarget.threatType.color
+                    )
                 }
-
-                if (authError != null) {
-                    Surface(
-                        color = ThreatBallisticRed.copy(alpha = 0.14f),
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, ThreatBallisticRed.copy(alpha = 0.5f))
-                    ) {
-                        Text(
-                            text = authError,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = ThreatBallisticRed,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                        )
-                    }
-                }
-
-                Button(
-                    onClick = onSignInClick,
-                    enabled = signInEnabled && !isSigningIn,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = RadarCyan,
-                        contentColor = RadarDeepBg
-                    ),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .testTag("chat_google_sign_in_button")
+                Surface(
+                    color = ThreatBallisticRed.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, ThreatBallisticRed.copy(alpha = 0.5f))
                 ) {
-                    if (isSigningIn) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            color = RadarDeepBg,
-                            strokeWidth = 2.dp
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text("Авторизація...", fontWeight = FontWeight.Bold)
-                    } else {
-                        Icon(
-                            imageVector = Icons.Default.Lock,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Увійти через Google", fontWeight = FontWeight.Bold)
-                    }
+                    Text(
+                        text = "Чат недоступний у цій збірці APK: не підключено конфігурацію Firebase (google-services.json).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ThreatBallisticRed,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                    )
                 }
-
-                Text(
-                    text = "Радар та карта працюють без авторизації. Вхід потрібен лише для захисту чату.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextMuted,
-                    textAlign = TextAlign.Center
-                )
             }
         }
     }
@@ -368,33 +221,43 @@ private fun ChatAuthGateCard(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AuthenticatedChatContent(
-    user: FirebaseUser,
+private fun PublicChatContent(
+    chatNickname: String,
+    onUpdateChatNickname: (String) -> Unit,
+    onOpenSettings: () -> Unit,
     activeTargets: List<RadarTarget>,
     pendingSharedTarget: PendingSharedTarget?,
     onSelectPendingTarget: (PendingSharedTarget) -> Unit,
     onClearSharedTarget: () -> Unit,
-    onJumpToTargetOnRadar: (LatLon) -> Unit,
-    onSignOut: () -> Unit
+    onJumpToTargetOnRadar: (LatLon) -> Unit
 ) {
     val context = LocalContext.current
+    val senderId = remember(context) { getOrCreateChatSenderId(context) }
+    val effectiveNickname = remember(chatNickname, senderId) {
+        resolveChatDisplayName(chatNickname, senderId)
+    }
+
     val chatViewModel: ChatViewModel = viewModel(
-        key = user.uid,
+        key = senderId,
         factory = viewModelFactory {
             initializer {
                 ChatViewModel(
                     repository = ChatRepository(context.applicationContext),
-                    currentUserId = user.uid,
-                    currentUserName = user.displayName
-                        ?: user.email?.substringBefore('@')
-                        ?: "Спостерігач ABK"
+                    currentUserId = senderId,
+                    initialUserName = effectiveNickname
                 )
             }
         }
     )
+
+    LaunchedEffect(effectiveNickname) {
+        chatViewModel.updateSenderName(effectiveNickname)
+    }
+
     val uiState by chatViewModel.uiState.collectAsStateWithLifecycle()
     var messageDraft by remember { mutableStateOf("") }
     var showTargetPicker by remember { mutableStateOf(false) }
+    var showNicknameDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(pendingSharedTarget) {
         if (pendingSharedTarget != null) {
@@ -446,7 +309,7 @@ private fun AuthenticatedChatContent(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${uiState.selectedRoom.subtitleUk} • ${chatViewModel.currentUserName}",
+                        text = "${uiState.selectedRoom.subtitleUk} • Нік: ${uiState.currentUserName}",
                         style = MaterialTheme.typography.labelSmall,
                         color = RadarGreen,
                         maxLines = 1,
@@ -457,19 +320,30 @@ private fun AuthenticatedChatContent(
 
             Surface(
                 color = RadarSurfaceHighlight,
-                shape = CircleShape,
-                border = BorderStroke(1.dp, RadarBorderSubtle)
+                shape = RoundedCornerShape(999.dp),
+                border = BorderStroke(1.dp, RadarCyan.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .minimumInteractiveComponentSize()
+                    .clickable { showNicknameDialog = true }
+                    .testTag("chat_edit_nickname_button")
             ) {
-                IconButton(
-                    onClick = onSignOut,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("chat_sign_out_button")
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Logout,
-                        contentDescription = "Вийти з акаунта",
-                        tint = TextSecondary
+                        imageVector = Icons.Default.Edit,
+                        contentDescription = "Змінити нік",
+                        tint = RadarCyan,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = "Нік",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = RadarCyan,
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
             }
@@ -615,7 +489,6 @@ private fun AuthenticatedChatContent(
                                 ChatMessageBubble(
                                     message = msg,
                                     isOwnMessage = msg.senderId == chatViewModel.currentUserId,
-                                    onDelete = { chatViewModel.deleteMessage(msg.id) },
                                     onJumpToTarget = { coord -> onJumpToTargetOnRadar(coord) }
                                 )
                             }
@@ -828,6 +701,69 @@ private fun AuthenticatedChatContent(
         }
     }
 
+    if (showNicknameDialog) {
+        var draftNick by remember(chatNickname) { mutableStateOf(chatNickname) }
+        AlertDialog(
+            onDismissRequest = { showNicknameDialog = false },
+            containerColor = RadarSurfaceElevated,
+            titleContentColor = TextPrimary,
+            title = { Text("Нік у чаті") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Змініть ім'я або позивний прямо тут чи у вкладці «Опції».",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                    OutlinedTextField(
+                        value = draftNick,
+                        onValueChange = { if (it.length <= 40) draftNick = it },
+                        label = { Text("Мій нік") },
+                        placeholder = { Text("Напр.: Спостерігач Київ") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("chat_dialog_nickname_input")
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            showNicknameDialog = false
+                            onOpenSettings()
+                        },
+                        border = BorderStroke(1.dp, RadarBorderSubtle),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Settings,
+                            contentDescription = null,
+                            tint = RadarCyan,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Відкрити в Налаштуваннях", color = RadarCyan)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onUpdateChatNickname(draftNick)
+                        showNicknameDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = RadarCyan, contentColor = RadarDeepBg),
+                    modifier = Modifier.testTag("chat_dialog_save_nickname")
+                ) {
+                    Text("Зберегти", fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNicknameDialog = false }) {
+                    Text("Скасувати", color = TextSecondary)
+                }
+            }
+        )
+    }
+
     if (showTargetPicker) {
         ModalBottomSheet(
             onDismissRequest = { showTargetPicker = false },
@@ -915,7 +851,6 @@ private fun AuthenticatedChatContent(
 private fun ChatMessageBubble(
     message: ChatMessage,
     isOwnMessage: Boolean,
-    onDelete: () -> Unit,
     onJumpToTarget: (LatLon) -> Unit
 ) {
     val timeStr = remember(message.createdAt) {
@@ -966,18 +901,6 @@ private fun ChatMessageBubble(
                         ),
                         color = TextMuted
                     )
-                    if (isOwnMessage) {
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Icon(
-                            imageVector = Icons.Outlined.Delete,
-                            contentDescription = "Видалити",
-                            tint = TextMuted,
-                            modifier = Modifier
-                                .size(16.dp)
-                                .clickable(onClick = onDelete)
-                                .testTag("delete_message_${message.id}")
-                        )
-                    }
                 }
 
                 Text(

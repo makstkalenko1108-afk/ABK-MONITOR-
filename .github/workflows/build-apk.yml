@@ -21,7 +21,7 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
-      - name: Set up Android SDK & install API 36.1
+      - name: Set up Android SDK & install API 36 / 36.1
         shell: bash
         run: |
           set +o pipefail
@@ -54,7 +54,7 @@ jobs:
             SDKMANAGER="$NEW_SDKMANAGER"
           fi
           yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platform-tools" "platforms;android-36.1" "build-tools;36.0.0"
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platform-tools" "platforms;android-36" "platforms;android-36.1" "build-tools;36.0.0"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
@@ -81,11 +81,14 @@ jobs:
             if printf '%s' "$GOOGLE_SERVICES_JSON" | grep -q '{'; then
               printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
             else
-              printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '\r\n ' | base64 -d > app/google-services.json
+              printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '\r\n ' | base64 -d > app/google-services.json || rm -f app/google-services.json
             fi
             echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret."
           elif [ ! -f app/google-services.json ]; then
             echo "Notice: app/google-services.json is missing. Add GOOGLE_SERVICES_JSON secret in GitHub repo Settings -> Secrets and variables -> Actions to enable Firebase Chat."
+          fi
+          if [ -f app/google-services.json ]; then
+            python3 -c 'import json, os; p="app/google-services.json"; exp="com.aistudio.skyradar.vktmzn"; d=json.load(open(p, encoding="utf-8")); pkgs=[c.get("client_info",{}).get("android_client_info",{}).get("package_name") for c in d.get("client",[])]; (print(f"Verified {p} for {exp}") if exp in pkgs else (print(f"::warning::{p} packages {pkgs} != {exp}; removing so APK build succeeds"), os.remove(p)))' || { echo "::warning::Invalid google-services.json; removing so APK build succeeds"; rm -f app/google-services.json; }
           fi
 
       - name: Set up Gradle
@@ -96,18 +99,24 @@ jobs:
       - name: Build Debug APK
         run: |
           set +e
+          rm -f local.properties
+          GRADLE_ARGS=(assembleDebug --no-daemon --no-configuration-cache --console=plain --stacktrace --max-workers=1 --no-parallel "-Dorg.gradle.jvmargs=-Xmx3072m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8")
           if [ -f ./gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
+            sed -i 's/\r$//' ./gradlew || true
             chmod +x ./gradlew
-            ./gradlew assembleDebug --no-daemon --no-configuration-cache --console=plain --max-workers=1 --no-parallel -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" 2>&1 | tee /tmp/gradle-build.log
+            ./gradlew "${GRADLE_ARGS[@]}" 2>&1 | tee /tmp/gradle-build.log
             STATUS=${PIPESTATUS[0]}
           else
-            gradle assembleDebug --no-daemon --no-configuration-cache --console=plain --max-workers=1 --no-parallel -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" 2>&1 | tee /tmp/gradle-build.log
+            gradle "${GRADLE_ARGS[@]}" 2>&1 | tee /tmp/gradle-build.log
             STATUS=${PIPESTATUS[0]}
           fi
           set -e
           if [ "$STATUS" -ne 0 ]; then
             echo "=== GRADLE FAILURE SUMMARY ==="
-            awk '/FAILURE: Build failed/{flag=1} flag{print; if (++count > 40) exit}' /tmp/gradle-build.log || tail -n 60 /tmp/gradle-build.log
+            grep -E "FAILURE:|What went wrong:|Execution failed|^(e: )|Error:|Exception:" /tmp/gradle-build.log | head -n 40 || true
+            echo "=== LAST 100 LINES OF BUILD LOG ==="
+            tail -n 100 /tmp/gradle-build.log || true
+            echo "::error::Gradle assembleDebug failed with exit code $STATUS"
             exit "$STATUS"
           fi
           cp app/build/outputs/apk/debug/app-debug.apk ABK_MONITOR-debug.apk

@@ -204,11 +204,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             nextHomeEta = listOfNotNull(minEta, raionEta).minOrNull()
 
             val targetMaxState = relList.maxByOrNull { it.threatType.priority }?.let { t ->
-                when (t.threatType) {
-                    ThreatType.BALLISTIC, ThreatType.CRUISE_MISSILE, ThreatType.AIR_ALERT -> RegionAlertState.CRITICAL
-                    ThreatType.UAV, ThreatType.CAB_GLIDE_BOMB, ThreatType.AVIATION -> RegionAlertState.WARNING
-                    else -> RegionAlertState.WATCH
-                }
+                TargetGeoParser.threatToAlertState(t.threatType)
             }
             val directState = when {
                 home.raionId != null && raionStatus != null -> raionStatus.alertState
@@ -591,6 +587,17 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateRadarTitle(title: String) {
         viewModelScope.launch { repository.updateTitle(title) }
+    }
+
+    fun updateChatNickname(nickname: String) {
+        val clean = nickname.trim().replace(Regex("\\s+"), " ").take(40)
+        viewModelScope.launch {
+            repository.updateChatNickname(clean)
+            showBanner(
+                if (clean.isBlank()) "Нік у чаті скинуто до стандартного"
+                else "Нік у чаті збережено: $clean"
+            )
+        }
     }
 
     fun updateRefreshInterval(seconds: Int) {

@@ -1028,9 +1028,13 @@ object TargetGeoParser {
         )
     }
 
-    private fun threatToAlertState(threat: ThreatType?): RegionAlertState = when (threat) {
-        ThreatType.BALLISTIC, ThreatType.CRUISE_MISSILE, ThreatType.AIR_ALERT -> RegionAlertState.CRITICAL
-        ThreatType.UAV, ThreatType.CAB_GLIDE_BOMB, ThreatType.AVIATION -> RegionAlertState.WARNING
+    fun threatToAlertState(threat: ThreatType?): RegionAlertState = when (threat) {
+        ThreatType.BALLISTIC,
+        ThreatType.CRUISE_MISSILE,
+        ThreatType.AIR_ALERT,
+        ThreatType.CAB_GLIDE_BOMB,
+        ThreatType.AVIATION -> RegionAlertState.CRITICAL
+        ThreatType.UAV -> RegionAlertState.WARNING
         ThreatType.RECON_DRONE -> RegionAlertState.WATCH
         else -> RegionAlertState.CLEAR
     }
@@ -1214,7 +1218,7 @@ object TargetGeoParser {
         )
         return scenarios.mapIndexed { idx, (meta, text) ->
             val (minsAgo, ch) = meta
-            val chTitle = if (ch == "ukrainealarmsignal") "єТривога" else "ABK_MONITOR"
+            val chTitle = "ABK_MONITOR"
             parseMessage(
                 id = "demo_abk_$idx",
                 channelUsername = ch,

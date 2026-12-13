@@ -25,6 +25,7 @@ class RadarSettingsStore(private val context: Context) {
 
     private object Keys {
         val RADAR_TITLE = stringPreferencesKey("radar_title")
+        val CHAT_NICKNAME = stringPreferencesKey("chat_nickname")
         val REFRESH_INTERVAL = intPreferencesKey("refresh_interval_sec")
         val RETENTION_MINUTES = intPreferencesKey("retention_minutes")
         val VIBRATE_WATCHLIST = booleanPreferencesKey("vibrate_watchlist")
@@ -93,6 +94,7 @@ class RadarSettingsStore(private val context: Context) {
 
         RadarSettings(
             radarTitle = storedTitle,
+            chatNickname = prefs[Keys.CHAT_NICKNAME].orEmpty(),
             refreshIntervalSeconds = prefs[Keys.REFRESH_INTERVAL] ?: 30,
             targetRetentionMinutes = prefs[Keys.RETENTION_MINUTES] ?: 35,
             vibrateOnWatchlistThreat = prefs[Keys.VIBRATE_WATCHLIST] ?: true,
@@ -129,6 +131,11 @@ class RadarSettingsStore(private val context: Context) {
 
     suspend fun updateTitle(title: String) {
         context.radarDataStore.edit { it[Keys.RADAR_TITLE] = title.trim().ifBlank { "ABK_MONITOR" } }
+    }
+
+    suspend fun updateChatNickname(nickname: String) {
+        val clean = nickname.trim().replace(Regex("\\s+"), " ").take(40)
+        context.radarDataStore.edit { it[Keys.CHAT_NICKNAME] = clean }
     }
 
     suspend fun updateRefreshInterval(seconds: Int) {

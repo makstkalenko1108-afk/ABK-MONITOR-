@@ -142,11 +142,11 @@
       "properties": {
         "senderId": {
           "type": "string",
-          "description": "Authenticated Firebase UID of the sender"
+          "description": "Local anonymous observer identifier generated per device"
         },
         "senderName": {
           "type": "string",
-          "description": "Display name of the sender"
+          "description": "Nickname of the sender configured in Settings"
         },
         "roomId": {
           "type": "string",

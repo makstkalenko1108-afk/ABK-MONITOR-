@@ -250,6 +250,7 @@ data class AlertSettings(
 
 data class RadarSettings(
     val radarTitle: String = "ABK_MONITOR",
+    val chatNickname: String = "",
     val refreshIntervalSeconds: Int = 30,
     val targetRetentionMinutes: Int = 35,
     val vibrateOnWatchlistThreat: Boolean = true,

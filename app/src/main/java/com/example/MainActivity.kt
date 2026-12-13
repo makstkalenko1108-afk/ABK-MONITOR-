@@ -358,6 +358,9 @@ fun SkyRadarApp(viewModel: RadarViewModel = viewModel()) {
                         }
                         composable<RouteChat> {
                             ChatScreen(
+                                chatNickname = uiState.settings.chatNickname,
+                                onUpdateChatNickname = { viewModel.updateChatNickname(it) },
+                                onOpenSettings = { navigateToTab(RouteSettings) },
                                 activeTargets = uiState.allTargets,
                                 pendingSharedTarget = pendingSharedTarget,
                                 onSelectPendingTarget = { pendingSharedTarget = it },
@@ -400,6 +403,7 @@ fun SkyRadarApp(viewModel: RadarViewModel = viewModel()) {
                                 onSetHomeOblast = { viewModel.setHomeOblast(it) },
                                 onClearHomeLocation = { viewModel.clearHomeLocation() },
                                 onSetAlertScopeMode = { viewModel.setAlertScopeMode(it) },
+                                onUpdateChatNickname = { viewModel.updateChatNickname(it) },
                                 onUpdateTitle = { viewModel.updateRadarTitle(it) },
                                 onUpdateRefreshInterval = { viewModel.updateRefreshInterval(it) },
                                 onUpdateRetentionMinutes = { viewModel.updateRetentionMinutes(it) },

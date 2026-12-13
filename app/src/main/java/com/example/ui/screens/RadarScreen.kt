@@ -105,7 +105,6 @@ import com.example.ui.theme.RadarSurfaceHighlight
 import com.example.ui.theme.TacticalPanelBg
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.ThreatAlertYellow
 import com.example.ui.theme.ThreatAviationPurple
 import com.example.ui.theme.ThreatBallisticRed
 import com.example.ui.theme.ThreatCabBlue
@@ -278,18 +277,20 @@ fun RadarScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Surface(
-                                    color = RadarAmber.copy(alpha = 0.14f),
-                                    shape = RoundedCornerShape(6.dp),
-                                    border = BorderStroke(1.dp, RadarAmber.copy(alpha = 0.45f))
-                                ) {
-                                    Text(
-                                        text = if (uiState.settings.isDemoMode) "ДЕМО" else "єТривога",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = RadarAmber,
-                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                    )
+                                if (uiState.settings.isDemoMode) {
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Surface(
+                                        color = RadarAmber.copy(alpha = 0.14f),
+                                        shape = RoundedCornerShape(6.dp),
+                                        border = BorderStroke(1.dp, RadarAmber.copy(alpha = 0.45f))
+                                    ) {
+                                        Text(
+                                            text = "ДЕМО",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = RadarAmber,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                        )
+                                    }
                                 }
                             }
                             val timeStr = remember(uiState.lastSyncMillis) {
@@ -907,9 +908,9 @@ private fun MapLegendCard(onDismiss: () -> Unit) {
                 LegendDotItem("Авіація", ThreatAviationPurple)
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                LegendDotItem("Тривога", ThreatBallisticRed.copy(alpha = 0.75f))
+                LegendDotItem("Тривога / КАБ", ThreatBallisticRed.copy(alpha = 0.75f))
                 LegendDotItem("Загроза БпЛА", ThreatUavAmber.copy(alpha = 0.75f))
-                LegendDotItem("Проліт / ETA", ThreatAlertYellow.copy(alpha = 0.75f))
+                LegendDotItem("Проліт / ETA", RadarCyan.copy(alpha = 0.75f))
                 LegendDotItem("Мій сектор", RadarGreen)
             }
         }

@@ -10,6 +10,7 @@ let testEnv;
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
 const ALICE_UID = "alice_123";
 const BOB_UID = "bob_456";
+const LOCAL_SENDER_ID = "obs_9876abcd1234";
 
 const [emulatorHost, emulatorPortStr] = (
   process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
@@ -27,7 +28,7 @@ function futureTimestamp() {
 function validChatPayload(senderId, roomId = "general", withAttachment = false) {
   const payload = {
     senderId,
-    senderName: "Спостерігач ABK",
+    senderName: "Спостерігач Київ",
     roomId,
     text: "Шахед курсом на Київ",
     createdAt: pastTimestamp(),
@@ -65,97 +66,91 @@ beforeEach(async () => {
   }
 });
 
-test("Chat: unauthenticated user cannot list, get, create, or delete messages", async () => {
+test("Chat: unauthenticated user can create, bounded-list, and read messages without login", async () => {
   const unauthDb = testEnv.unauthenticatedContext().firestore();
-  const messagesCol = unauthDb.collection("chat_rooms").doc("general").collection("messages");
+  const messagesCol = unauthDb.collection("chat_rooms").doc("kyiv").collection("messages");
 
-  await assertFails(messagesCol.orderBy("createdAt", "desc").limit(100).get());
-  await assertFails(messagesCol.doc("msg_1").get());
-  await assertFails(messagesCol.doc("msg_1").set(validChatPayload(ALICE_UID)));
-  await assertFails(messagesCol.doc("msg_1").delete());
-});
-
-test("Chat: authenticated user can create, query, read, and delete own message", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const messagesCol = aliceDb.collection("chat_rooms").doc("kyiv").collection("messages");
-
-  await assertSucceeds(messagesCol.doc("msg_1").set(validChatPayload(ALICE_UID, "kyiv", false)));
-  await assertSucceeds(messagesCol.doc("msg_2").set(validChatPayload(ALICE_UID, "kyiv", true)));
+  await assertSucceeds(messagesCol.doc("msg_1").set(validChatPayload(LOCAL_SENDER_ID, "kyiv", false)));
+  await assertSucceeds(messagesCol.doc("msg_2").set(validChatPayload(LOCAL_SENDER_ID, "kyiv", true)));
   await assertSucceeds(messagesCol.orderBy("createdAt", "desc").limit(100).get());
   await assertSucceeds(messagesCol.doc("msg_1").get());
-  await assertSucceeds(messagesCol.doc("msg_1").delete());
 });
 
-test("Chat: rejects spoofed senderId, mismatched roomId, invalid room, and extra/id keys", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const kyivCol = aliceDb.collection("chat_rooms").doc("kyiv").collection("messages");
+test("Chat: rejects unbounded list, updates, deletes, invalid senderId, and mismatched roomId", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const kyivCol = unauthDb.collection("chat_rooms").doc("kyiv").collection("messages");
 
-  // Spoofed senderId
-  await assertFails(kyivCol.doc("bad_sender").set(validChatPayload(BOB_UID, "kyiv")));
+  await assertSucceeds(kyivCol.doc("msg_existing").set(validChatPayload(LOCAL_SENDER_ID, "kyiv", false)));
+
+  // Unbounded list (>100 or missing limit) rejected
+  await assertFails(kyivCol.orderBy("createdAt", "desc").get());
+  await assertFails(kyivCol.orderBy("createdAt", "desc").limit(101).get());
+
+  // Immutable: updates and deletes rejected
+  await assertFails(kyivCol.doc("msg_existing").update({ text: "Edited" }));
+  await assertFails(kyivCol.doc("msg_existing").delete());
+
+  // Invalid senderId (too short / invalid chars)
+  await assertFails(kyivCol.doc("bad_sender_short").set(validChatPayload("u1", "kyiv")));
+  await assertFails(kyivCol.doc("bad_sender_chars").set(validChatPayload("bad sender!", "kyiv")));
+
   // Mismatched roomId
-  await assertFails(kyivCol.doc("bad_room_field").set(validChatPayload(ALICE_UID, "general")));
+  await assertFails(kyivCol.doc("bad_room_field").set(validChatPayload(LOCAL_SENDER_ID, "general")));
+
   // Invalid room name
   await assertFails(
-    aliceDb.collection("chat_rooms").doc("unknown").collection("messages").doc("m1").set(
-      validChatPayload(ALICE_UID, "unknown")
+    unauthDb.collection("chat_rooms").doc("unknown").collection("messages").doc("m1").set(
+      validChatPayload(LOCAL_SENDER_ID, "unknown")
     )
   );
-  // Extra ghost field or redundant "id" field
+
+  // Extra "id" key or future timestamp
   await assertFails(
     kyivCol.doc("ghost").set({
-      ...validChatPayload(ALICE_UID, "kyiv"),
+      ...validChatPayload(LOCAL_SENDER_ID, "kyiv"),
       id: "ghost",
     })
   );
   await assertFails(
     kyivCol.doc("future_ts").set({
-      ...validChatPayload(ALICE_UID, "kyiv"),
+      ...validChatPayload(LOCAL_SENDER_ID, "kyiv"),
       createdAt: futureTimestamp(),
     })
   );
 });
 
-test("Chat: rejects invalid attachment bounds, oversized text, and cross-user delete or update", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
-  const colAlice = aliceDb.collection("chat_rooms").doc("general").collection("messages");
-  const colBob = bobDb.collection("chat_rooms").doc("general").collection("messages");
+test("Chat: rejects oversized text, invalid attachment coordinates, and unknown threat type", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const col = unauthDb.collection("chat_rooms").doc("general").collection("messages");
 
-  await assertSucceeds(colAlice.doc("msg_owned").set(validChatPayload(ALICE_UID, "general", true)));
-
-  // Cross-user delete forbidden
-  await assertFails(colBob.doc("msg_owned").delete());
-  // Update forbidden even by author
-  await assertFails(colAlice.doc("msg_owned").update({ text: "Edited" }));
-
-  // Oversized text (>600)
   await assertFails(
-    colAlice.doc("too_long").set({
-      ...validChatPayload(ALICE_UID, "general"),
+    col.doc("too_long").set({
+      ...validChatPayload(LOCAL_SENDER_ID, "general"),
       text: "a".repeat(601),
     })
   );
 
-  // Out-of-bounds attachment coordinates
   await assertFails(
-    colAlice.doc("bad_coords").set({
-      ...validChatPayload(ALICE_UID, "general", true),
+    col.doc("bad_coords").set({
+      ...validChatPayload(LOCAL_SENDER_ID, "general", true),
       attachedLat: 10.0,
     })
   );
 
-  // Invalid threat enum
   await assertFails(
-    colAlice.doc("bad_threat").set({
-      ...validChatPayload(ALICE_UID, "general", true),
+    col.doc("bad_threat").set({
+      ...validChatPayload(LOCAL_SENDER_ID, "general", true),
       attachedThreatType: "ALIEN",
     })
   );
 });
 
-test("Users config & subcollections: strictly isolated to authenticated owner", async () => {
+test("Users config & subcollections: strictly isolated to authenticated owner and denied to unauthenticated", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
 
   const aliceDoc = aliceDb.collection("users").doc(ALICE_UID);
   const ts = pastTimestamp();

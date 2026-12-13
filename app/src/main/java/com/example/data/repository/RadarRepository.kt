@@ -246,6 +246,7 @@ class RadarRepository(context: Context) {
     }
 
     suspend fun updateTitle(title: String) = settingsStore.updateTitle(title)
+    suspend fun updateChatNickname(nickname: String) = settingsStore.updateChatNickname(nickname)
     suspend fun updateRefreshInterval(sec: Int) = settingsStore.updateRefreshInterval(sec)
     suspend fun updateRetentionMinutes(min: Int) = settingsStore.updateRetentionMinutes(min)
     suspend fun updateVibrateWatchlist(enabled: Boolean) = settingsStore.updateVibrateWatchlist(enabled)

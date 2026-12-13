@@ -736,7 +736,7 @@ fun RadarMapCanvas(
                             state == RegionAlertState.CRITICAL && hasDirectTargets -> MapRaionAlertBorder
                             state == RegionAlertState.CRITICAL -> Color(0xBD9D283A)
                             state == RegionAlertState.WARNING -> MapRaionWarningBorder.copy(alpha = 0.85f)
-                            state == RegionAlertState.WATCH -> MapRaionWarningBorder.copy(alpha = 0.60f)
+                            state == RegionAlertState.WATCH -> RadarCyan.copy(alpha = 0.45f)
                             else -> MapRaionStroke.copy(alpha = neutralAlpha)
                         }
                         val strokeW = when {
@@ -859,7 +859,7 @@ fun RadarMapCanvas(
                     val labelColor = when (status?.alertState) {
                         RegionAlertState.CRITICAL -> Color(0xFFFFC1CB).copy(alpha = 0.62f)
                         RegionAlertState.WARNING -> Color(0xFFFDE68A).copy(alpha = 0.60f)
-                        RegionAlertState.WATCH -> RadarAmber.copy(alpha = 0.56f)
+                        RegionAlertState.WATCH -> RadarCyan.copy(alpha = 0.54f)
                         else -> TextMuted.copy(alpha = 0.48f)
                     }
                     drawPreMeasuredCenteredLabel(po.regionNameLayout, centerScreen - Offset(0f, 12f), labelColor)

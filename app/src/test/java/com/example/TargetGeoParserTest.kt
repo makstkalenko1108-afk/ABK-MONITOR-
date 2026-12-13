@@ -533,5 +533,76 @@ class TargetGeoParserTest {
             TargetGeoParser.matchesExplicitHomeCityDestination(overOnlyFusion.targets.first(), irpinHome)
         )
     }
+
+    @Test
+    fun kabAndAviationTriggerCriticalRedWhileOnlyUavTriggersWarningYellow() {
+        val now = 1_700_000_000_000L
+
+        assertEquals(RegionAlertState.CRITICAL, TargetGeoParser.threatToAlertState(ThreatType.CAB_GLIDE_BOMB))
+        assertEquals(RegionAlertState.CRITICAL, TargetGeoParser.threatToAlertState(ThreatType.AVIATION))
+        assertEquals(RegionAlertState.CRITICAL, TargetGeoParser.threatToAlertState(ThreatType.BALLISTIC))
+        assertEquals(RegionAlertState.CRITICAL, TargetGeoParser.threatToAlertState(ThreatType.CRUISE_MISSILE))
+        assertEquals(RegionAlertState.CRITICAL, TargetGeoParser.threatToAlertState(ThreatType.AIR_ALERT))
+        assertEquals(RegionAlertState.WARNING, TargetGeoParser.threatToAlertState(ThreatType.UAV))
+        assertEquals(RegionAlertState.WATCH, TargetGeoParser.threatToAlertState(ThreatType.RECON_DRONE))
+        assertEquals(RegionAlertState.CLEAR, TargetGeoParser.threatToAlertState(null))
+
+        val kabMsg = TargetGeoParser.parseMessage(
+            id = "kab_kupyansk",
+            channelUsername = "abk_monitor",
+            channelTitle = "ABK_MONITOR",
+            regionHint = "Харківська",
+            rawText = "КАБ в районі Куп'янськ",
+            timestampMillis = now - 15_000L
+        )
+        val aviationMsg = TargetGeoParser.parseMessage(
+            id = "avi_vovchansk",
+            channelUsername = "abk_monitor",
+            channelTitle = "ABK_MONITOR",
+            regionHint = "Харківська",
+            rawText = "Бойова авіація Су-34 в районі Вовчанськ",
+            timestampMillis = now - 12_000L
+        )
+        val uavMsg = TargetGeoParser.parseMessage(
+            id = "uav_brovary",
+            channelUsername = "abk_monitor",
+            channelTitle = "ABK_MONITOR",
+            regionHint = "Київська",
+            rawText = "БпЛА в районі Бровари",
+            timestampMillis = now - 10_000L
+        )
+        val reactiveUavMsg = TargetGeoParser.parseMessage(
+            id = "rbpla_irpin",
+            channelUsername = "abk_monitor",
+            channelTitle = "ABK_MONITOR",
+            regionHint = "Київська",
+            rawText = "РБпЛА на Ірпінь",
+            timestampMillis = now - 5_000L
+        )
+
+        assertEquals(ThreatType.CAB_GLIDE_BOMB, kabMsg.threatType)
+        assertEquals(ThreatType.AVIATION, aviationMsg.threatType)
+        assertEquals(ThreatType.UAV, uavMsg.threatType)
+        assertEquals(ThreatType.UAV, reactiveUavMsg.threatType)
+
+        val fusion = TargetGeoParser.fuseTargets(
+            messages = listOf(kabMsg, aviationMsg, uavMsg, reactiveUavMsg),
+            channelWeights = mapOf("abk_monitor" to 2.0f),
+            nowMillis = now,
+            retentionMinutes = 35
+        )
+
+        val kupianskRaion = kabMsg.raionId ?: error("Expected raion for Куп'янськ")
+        val vovchanskRaion = aviationMsg.raionId ?: error("Expected raion for Вовчанськ")
+        val brovaryRaion = uavMsg.raionId ?: error("Expected raion for Бровари")
+        val buchaRaion = reactiveUavMsg.raionId ?: error("Expected raion for Ірпінь")
+
+        assertEquals(RegionAlertState.CRITICAL, fusion.raionStatuses[kupianskRaion]?.alertState)
+        assertEquals(RegionAlertState.CRITICAL, fusion.raionStatuses[vovchanskRaion]?.alertState)
+        assertEquals(RegionAlertState.CRITICAL, fusion.oblastStatuses["kharkiv"]?.alertState)
+        assertEquals(RegionAlertState.WARNING, fusion.raionStatuses[brovaryRaion]?.alertState)
+        assertEquals(RegionAlertState.WARNING, fusion.raionStatuses[buchaRaion]?.alertState)
+        assertEquals(RegionAlertState.WARNING, fusion.oblastStatuses["kyiv_oblast"]?.alertState)
+    }
 }
 

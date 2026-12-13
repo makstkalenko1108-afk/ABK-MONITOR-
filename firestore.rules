@@ -86,9 +86,11 @@ service cloud.firestore {
              data.updatedAt <= request.time;
     }
 
-    function isValidChatMessage(data, roomId) {
+    function isValidPublicChatMessage(data, roomId) {
       return data.senderId is string &&
-             data.senderId == request.auth.uid &&
+             data.senderId.size() >= 4 &&
+             data.senderId.size() <= 64 &&
+             data.senderId.matches('^[a-zA-Z0-9_\\-]+$') &&
              data.senderName is string &&
              data.senderName.size() >= 1 &&
              data.senderName.size() <= 60 &&
@@ -198,16 +200,17 @@ service cloud.firestore {
       }
     }
 
-    // Real-time community radar chat messages partitioned by room
+    // Real-time community radar chat messages partitioned by room (no sign-in required)
     match /chat_rooms/{roomId} {
       allow read, write: if false;
 
       match /messages/{messageId} {
-        allow get: if isSignedIn() && isValidChatRoom(roomId) && isValidId(messageId);
-        allow list: if isSignedIn() && isValidChatRoom(roomId);
+        allow get: if isValidChatRoom(roomId) && isValidId(messageId);
+        allow list: if isValidChatRoom(roomId) &&
+                       request.query.limit != null &&
+                       request.query.limit <= 100;
 
-        allow create: if isSignedIn() &&
-                         isValidChatRoom(roomId) &&
+        allow create: if isValidChatRoom(roomId) &&
                          isValidId(messageId) &&
                          incoming().keys().hasAll(['senderId', 'senderName', 'roomId', 'text', 'createdAt']) &&
                          incoming().keys().hasOnly([
@@ -215,14 +218,10 @@ service cloud.firestore {
                            'attachedTargetLabel', 'attachedThreatType', 'attachedLat', 'attachedLon',
                            'createdAt'
                          ]) &&
-                         isValidChatMessage(incoming(), roomId);
+                         isValidPublicChatMessage(incoming(), roomId);
 
         allow update: if false;
-
-        allow delete: if isSignedIn() &&
-                         isValidChatRoom(roomId) &&
-                         isValidId(messageId) &&
-                         existing().senderId == request.auth.uid;
+        allow delete: if false;
       }
     }
   }

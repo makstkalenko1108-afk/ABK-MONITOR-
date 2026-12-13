@@ -8,9 +8,6 @@ import com.example.data.model.ChatMessage
 import com.example.data.model.ChatRoom
 import com.example.data.model.PendingSharedTarget
 import com.google.android.gms.tasks.Task
-import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -26,14 +23,12 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 class ChatRepository(
-    private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val db: FirebaseFirestore
 ) {
     constructor(context: Context) : this(
         db = FirebaseFirestore.getInstance(
             context.applicationContext.getString(R.string.firestore_database_id)
-        ),
-        auth = Firebase.auth
+        )
     )
 
     private fun messagesCollection(roomId: String) =
@@ -68,25 +63,29 @@ class ChatRepository(
 
     suspend fun sendMessage(
         roomId: String,
+        senderId: String,
+        senderName: String,
         rawText: String,
         attachment: PendingSharedTarget? = null
     ): Result<Unit> {
         val validRoom = ChatRoom.fromId(roomId)?.id
             ?: return Result.failure(IllegalArgumentException("Невідома кімната чату"))
-        val user = auth.currentUser
-            ?: return Result.failure(IllegalStateException("Потрібна авторизація через Google"))
+
+        val cleanSenderId = senderId.trim().take(64)
+        if (!cleanSenderId.matches(Regex("^[a-zA-Z0-9_\\-]{4,64}$"))) {
+            return Result.failure(IllegalArgumentException("Некоректний ідентифікатор пристрою"))
+        }
+
+        val cleanSenderName = senderName
+            .trim()
+            .replace(Regex("\\s+"), " ")
+            .take(60)
+            .ifBlank { "Спостерігач" }
 
         val cleanText = rawText.trim().take(600)
         if (cleanText.isEmpty()) {
             return Result.failure(IllegalArgumentException("Повідомлення не може бути порожнім"))
         }
-
-        val senderName = user.displayName
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
-            ?.take(60)
-            ?: user.email?.substringBefore('@')?.take(60)?.takeIf { it.isNotEmpty() }
-            ?: "Спостерігач ABK"
 
         val docRef = messagesCollection(validRoom).document()
         val path = docRef.path
@@ -96,8 +95,8 @@ class ChatRepository(
         }
 
         val payload = buildMap<String, Any?> {
-            put("senderId", user.uid)
-            put("senderName", senderName)
+            put("senderId", cleanSenderId)
+            put("senderName", cleanSenderName)
             put("roomId", validRoom)
             put("text", cleanText)
             if (validAttachment != null) {
@@ -117,31 +116,7 @@ class ChatRepository(
             throw e
         } catch (e: Exception) {
             try {
-                handleFirestoreError(e, OperationType.CREATE, path)
-            } catch (logged: Exception) {
-                Result.failure(logged)
-            }
-        }
-    }
-
-    suspend fun deleteMessage(roomId: String, messageId: String): Result<Unit> {
-        val validRoom = ChatRoom.fromId(roomId)?.id
-            ?: return Result.failure(IllegalArgumentException("Невідома кімната"))
-        if (auth.currentUser == null) {
-            return Result.failure(IllegalStateException("Потрібна авторизація"))
-        }
-        if (!messageId.matches(Regex("^[a-zA-Z0-9_\\-]+$"))) {
-            return Result.failure(IllegalArgumentException("Некоректний ідентифікатор повідомлення"))
-        }
-        val docRef = messagesCollection(validRoom).document(messageId)
-        return try {
-            docRef.delete().awaitResult()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            try {
-                handleFirestoreError(e, OperationType.DELETE, docRef.path)
+                handleFirestoreError(e, OperationType.CREATE, path, cleanSenderId)
             } catch (logged: Exception) {
                 Result.failure(logged)
             }
