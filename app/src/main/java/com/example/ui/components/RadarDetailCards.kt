@@ -222,12 +222,45 @@ fun TargetDetailCard(
                     }
                 }
 
+                // Ballistic Launch Origin Banner (ОТРК / TEL Origin)
+                if (!target.launchOriginLabel.isNullOrBlank()) {
+                    Surface(
+                        color = ThreatBallisticRed.copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, ThreatBallisticRed.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("target_launch_origin_banner")
+                    ) {
+                        Text(
+                            text = "Район пуску БР: ${target.launchOriginLabel}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = ThreatBallisticRed,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+
                 // Telemetry Metrics Pills Row
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (target.isReactiveUav) {
+                        TelemetryChip(
+                            icon = null,
+                            text = "РБпЛА",
+                            accent = ThreatUavAmber
+                        )
+                    } else if (target.isHighSpeed) {
+                        TelemetryChip(
+                            icon = null,
+                            text = "Швидкісна",
+                            accent = ThreatBallisticRed
+                        )
+                    }
                     if (target.headingLabel != null) {
                         TelemetryChip(
                             icon = Icons.Default.Explore,

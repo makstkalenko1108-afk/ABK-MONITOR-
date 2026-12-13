@@ -10,6 +10,7 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.Transaction
 import com.example.data.model.ChannelCategory
 import com.example.data.model.ChannelSyncStatus
 import com.example.data.model.TelegramChannelInfo
@@ -94,9 +95,32 @@ interface ChannelDao {
         latency: Long
     )
 
+    @Transaction
+    suspend fun updateSyncStatsBatch(updates: List<ChannelSyncStatUpdate>) {
+        for (u in updates) {
+            updateSyncStats(
+                username = u.username,
+                status = u.status,
+                syncMillis = u.syncMillis,
+                postMillis = u.postMillis,
+                count = u.count,
+                latency = u.latency
+            )
+        }
+    }
+
     @Query("DELETE FROM telegram_channels WHERE username = :username AND isBuiltIn = 0")
     suspend fun deleteCustom(username: String)
 }
+
+data class ChannelSyncStatUpdate(
+    val username: String,
+    val status: String,
+    val syncMillis: Long,
+    val postMillis: Long,
+    val count: Int,
+    val latency: Long
+)
 
 @Dao
 interface WatchlistDao {

@@ -13,6 +13,8 @@ import android.media.AudioManager
 import android.media.AudioTrack
 import android.media.RingtoneManager
 import android.os.Build
+import android.os.Bundle
+import android.speech.tts.TextToSpeech
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -28,8 +30,13 @@ import com.example.data.telegram.TargetGeoParser
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.Locale
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.PI
+import kotlin.math.exp
 import kotlin.math.sin
 
 class RadarAlertEngine(private val context: Context) {
@@ -37,13 +44,79 @@ class RadarAlertEngine(private val context: Context) {
     companion object {
         const val CHANNEL_EMERGENCY = "skyradar_emergency"
         const val CHANNEL_TARGETS = "skyradar_targets"
+        const val CHANNEL_MONITOR_STATUS = "skyradar_monitor_status"
+
+        const val PHRASE_REACTIVE_UAV = "Загроза застосування Реактивних БпЛА"
+        const val PHRASE_HIGH_SPEED = "Загроза застосування Високошвидкісних цілей"
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var lastAudioPlayMillis = 0L
+    private var lastVoicePlayMillis = 0L
+    private var lastVoicePhrase: String? = null
+
+    private val ttsReady = AtomicBoolean(false)
+    private val pendingSpeech = ConcurrentLinkedQueue<Pair<String, Float>>()
+    private var tts: TextToSpeech? = null
 
     init {
         ensureNotificationChannels()
+        initTextToSpeech()
+    }
+
+    private fun initTextToSpeech() {
+        runCatching {
+            var engineRef: TextToSpeech? = null
+            engineRef = TextToSpeech(context.applicationContext) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    runCatching {
+                        val instance = engineRef ?: return@runCatching
+                        val ukUa = Locale("uk", "UA")
+                        val uk = Locale("uk")
+                        val langResult = when {
+                            instance.isLanguageAvailable(ukUa) >= TextToSpeech.LANG_AVAILABLE ->
+                                instance.setLanguage(ukUa)
+                            instance.isLanguageAvailable(uk) >= TextToSpeech.LANG_AVAILABLE ->
+                                instance.setLanguage(uk)
+                            else -> instance.setLanguage(Locale.getDefault())
+                        }
+                        if (langResult != TextToSpeech.LANG_NOT_SUPPORTED) {
+                            // Calm, steady, non-intimidating voice cadence
+                            instance.setSpeechRate(0.92f)
+                            instance.setPitch(0.98f)
+                            instance.setAudioAttributes(
+                                AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                    .build()
+                            )
+                            ttsReady.set(true)
+                            drainPendingSpeech()
+                        }
+                    }
+                }
+            }
+            tts = engineRef
+        }
+    }
+
+    private fun drainPendingSpeech() {
+        val engine = tts ?: return
+        if (!ttsReady.get()) return
+        while (true) {
+            val item = pendingSpeech.poll() ?: break
+            speakInternal(engine, item.first, item.second)
+        }
+    }
+
+    fun shutdown() {
+        runCatching {
+            tts?.stop()
+            tts?.shutdown()
+        }
+        tts = null
+        ttsReady.set(false)
+        pendingSpeech.clear()
     }
 
     fun ensureNotificationChannels() {
@@ -68,8 +141,19 @@ class RadarAlertEngine(private val context: Context) {
                 setSound(null, null)
             }
 
+            val monitorChannel = NotificationChannel(
+                CHANNEL_MONITOR_STATUS,
+                "Фоновий радар 24/7",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Постійний фоновий моніторинг Telegram-каналів і тривог"
+                setShowBadge(false)
+                setSound(null, null)
+            }
+
             nm.createNotificationChannel(emergencyChannel)
             nm.createNotificationChannel(targetChannel)
+            nm.createNotificationChannel(monitorChannel)
         }
     }
 
@@ -94,38 +178,86 @@ class RadarAlertEngine(private val context: Context) {
     ) {
         if (newTargets.isEmpty() && activatedHomeAlerts.isEmpty() && clearedRegions.isEmpty()) return
 
+        val explicitReactiveUav = newTargets.firstOrNull {
+            it.isReactiveUav && TargetGeoParser.matchesExplicitHomeCityDestination(it, homeLocation)
+        }
+        val explicitHighSpeed = newTargets.firstOrNull {
+            (it.isHighSpeed || it.threatType == ThreatType.BALLISTIC) &&
+                TargetGeoParser.matchesExplicitHomeCityDestination(it, homeLocation)
+        }
+        val ballisticTarget = newTargets.firstOrNull { it.threatType == ThreatType.BALLISTIC }
+
         val hasCriticalTarget = newTargets.any {
             it.threatType == ThreatType.BALLISTIC ||
                 it.threatType == ThreatType.CRUISE_MISSILE ||
                 it.threatType == ThreatType.AVIATION
-        }
+        } || explicitReactiveUav != null || explicitHighSpeed != null
         val hasCriticalRegion = activatedHomeAlerts.any { it.second == RegionAlertState.CRITICAL }
         val hasCritical = hasCriticalTarget || hasCriticalRegion
 
-        // 1. Play audio alert if enabled
-        if (settings.soundAlertsEnabled &&
-            settings.soundProfile != AlertSoundProfile.SILENT &&
-            (newTargets.isNotEmpty() || activatedHomeAlerts.isNotEmpty())
-        ) {
-            playSound(
-                profile = settings.soundProfile,
-                volumePercent = settings.alertVolumePercent,
-                respectSilentMode = settings.respectSilentMode,
-                urgent = hasCritical
-            )
-        } else if (settings.soundAlertsEnabled &&
-            settings.soundProfile != AlertSoundProfile.SILENT &&
-            clearedRegions.isNotEmpty()
-        ) {
-            playSound(
-                profile = AlertSoundProfile.TACTICAL_BEEP,
-                volumePercent = (settings.alertVolumePercent * 0.7f).toInt().coerceAtLeast(20),
-                respectSilentMode = settings.respectSilentMode,
-                urgent = false
-            )
+        // Build calm voice announcement per strict rules
+        val voicePhrase: String? = when {
+            explicitReactiveUav != null -> PHRASE_REACTIVE_UAV
+            explicitHighSpeed != null -> PHRASE_HIGH_SPEED
+            ballisticTarget != null -> {
+                val origin = ballisticTarget.launchOriginLabel
+                if (!origin.isNullOrBlank()) {
+                    "Увага. Загроза балістики з району $origin. Пройдіть в укриття."
+                } else {
+                    "Увага. Загроза балістики. Пройдіть в укриття."
+                }
+            }
+            activatedHomeAlerts.isNotEmpty() -> {
+                val (regionName, state) = activatedHomeAlerts.first()
+                if (state == RegionAlertState.CRITICAL) {
+                    "Повітряна тривога, $regionName. Пройдіть в укриття."
+                } else {
+                    "Увага, загроза у секторі $regionName."
+                }
+            }
+            clearedRegions.isNotEmpty() -> "Відбій тривоги, ${clearedRegions.first()}."
+            else -> null
         }
 
-        // 2. Post Android system notifications if enabled & permitted
+        // 1. Play gentle tone / sound profile + calm voice announcement
+        val shouldPlayTone = settings.soundAlertsEnabled &&
+            settings.soundProfile != AlertSoundProfile.SILENT &&
+            (newTargets.isNotEmpty() || activatedHomeAlerts.isNotEmpty() || clearedRegions.isNotEmpty())
+        val shouldSpeak = settings.voiceAlertsEnabled && voicePhrase != null
+
+        if (shouldPlayTone || shouldSpeak) {
+            scope.launch {
+                var playedTone = false
+                if (shouldPlayTone) {
+                    val profile = if (newTargets.isEmpty() && activatedHomeAlerts.isEmpty() && clearedRegions.isNotEmpty()) {
+                        AlertSoundProfile.SOFT_CHIME
+                    } else {
+                        settings.soundProfile
+                    }
+                    val vol = if (newTargets.isEmpty() && activatedHomeAlerts.isEmpty() && clearedRegions.isNotEmpty()) {
+                        (settings.alertVolumePercent * 0.7f).toInt().coerceAtLeast(20)
+                    } else {
+                        settings.alertVolumePercent
+                    }
+                    playedTone = playSoundSync(
+                        profile = profile,
+                        volumePercent = vol,
+                        respectSilentMode = settings.respectSilentMode,
+                        urgent = hasCritical
+                    )
+                }
+                if (shouldSpeak && voicePhrase != null) {
+                    if (playedTone) delay(350L)
+                    speakCalm(
+                        phrase = voicePhrase,
+                        volumePercent = settings.alertVolumePercent,
+                        respectSilentMode = settings.respectSilentMode
+                    )
+                }
+            }
+        }
+
+        // 2. Post Android system notifications immediately (both foreground & background)
         if (settings.notificationsEnabled && hasNotificationPermission()) {
             activatedHomeAlerts.forEach { (regionName, state) ->
                 postRegionAlertNotification(regionName, state, radarTitle)
@@ -155,7 +287,7 @@ class RadarAlertEngine(private val context: Context) {
         val notification = NotificationCompat.Builder(context, CHANNEL_EMERGENCY)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle("$radarTitle: Тест сповіщення")
-            .setContentText("Сповіщення та звуковий сигнал готові.$sectorText")
+            .setContentText("Сповіщення, фон та голосовий сигнал готові.$sectorText")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(pi)
@@ -168,13 +300,63 @@ class RadarAlertEngine(private val context: Context) {
 
     fun playPreview(profile: AlertSoundProfile, volumePercent: Int) {
         if (profile == AlertSoundProfile.SILENT) return
-        playSound(
-            profile = profile,
-            volumePercent = volumePercent,
-            respectSilentMode = false,
-            urgent = profile == AlertSoundProfile.AIR_SIREN,
-            bypassCooldown = true
-        )
+        scope.launch {
+            playSoundSync(
+                profile = profile,
+                volumePercent = volumePercent,
+                respectSilentMode = false,
+                urgent = profile == AlertSoundProfile.AIR_SIREN,
+                bypassCooldown = true
+            )
+        }
+    }
+
+    fun previewVoicePhrase(phrase: String, volumePercent: Int) {
+        scope.launch {
+            speakCalm(
+                phrase = phrase,
+                volumePercent = volumePercent,
+                respectSilentMode = false,
+                bypassCooldown = true
+            )
+        }
+    }
+
+    private fun isDeviceSilent(): Boolean {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+        return am.ringerMode != AudioManager.RINGER_MODE_NORMAL
+    }
+
+    private fun speakCalm(
+        phrase: String,
+        volumePercent: Int,
+        respectSilentMode: Boolean,
+        bypassCooldown: Boolean = false
+    ) {
+        if (respectSilentMode && isDeviceSilent()) return
+        val now = System.currentTimeMillis()
+        if (!bypassCooldown && phrase == lastVoicePhrase && now - lastVoicePlayMillis < 10_000L) return
+        if (!bypassCooldown && now - lastVoicePlayMillis < 3_500L) return
+        lastVoicePlayMillis = now
+        lastVoicePhrase = phrase
+
+        val gain = (volumePercent.coerceIn(20, 100) / 100f)
+        val engine = tts
+        if (engine != null && ttsReady.get()) {
+            speakInternal(engine, phrase, gain)
+        } else {
+            pendingSpeech.offer(phrase to gain)
+            if (tts == null) initTextToSpeech()
+        }
+    }
+
+    private fun speakInternal(engine: TextToSpeech, phrase: String, gain: Float) {
+        runCatching {
+            val params = Bundle().apply {
+                putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, gain)
+            }
+            engine.speak(phrase, TextToSpeech.QUEUE_ADD, params, "abk_${System.currentTimeMillis()}")
+        }
     }
 
     private fun postRegionAlertNotification(
@@ -185,7 +367,7 @@ class RadarAlertEngine(private val context: Context) {
         val isCritical = alertState == RegionAlertState.CRITICAL
         val channelId = if (isCritical) CHANNEL_EMERGENCY else CHANNEL_TARGETS
         val title = if (isCritical) {
-            "ТРИВОГА ($regionName)"
+            "ПОВІТРЯНА ТРИВОГА ($regionName)"
         } else {
             "ЗАГРОЗА У СЕКТОРІ ($regionName)"
         }
@@ -220,20 +402,26 @@ class RadarAlertEngine(private val context: Context) {
         radarTitle: String
     ) {
         val relevance = TargetGeoParser.evaluateHomeRelevance(target, homeLocation)
+        val explicitDestMatch = TargetGeoParser.matchesExplicitHomeCityDestination(target, homeLocation)
         val isEmergency = target.threatType == ThreatType.BALLISTIC ||
             target.threatType == ThreatType.CRUISE_MISSILE ||
             target.threatType == ThreatType.AVIATION ||
-            relevance.isDirectHit
+            relevance.isDirectHit ||
+            explicitDestMatch
 
         val channelId = if (isEmergency) CHANNEL_EMERGENCY else CHANNEL_TARGETS
-        val prefix = when {
+        val cityNoticePrefix = when {
+            explicitDestMatch && target.isReactiveUav -> PHRASE_REACTIVE_UAV
+            explicitDestMatch && (target.isHighSpeed || target.threatType == ThreatType.BALLISTIC) -> PHRASE_HIGH_SPEED
             relevance.isDirectHit && homeLocation.isConfigured -> "ДЛЯ ${homeLocation.displayLabel.uppercase()}"
             relevance.isRelevant && homeLocation.isConfigured && relevance.etaMinutes != null ->
                 "КУРС НА ${homeLocation.displayLabel.uppercase()} (~${relevance.etaMinutes}хв)"
+            target.threatType == ThreatType.BALLISTIC -> "ЗАГРОЗА БАЛІСТИКИ"
             isEmergency -> "ЕКСТРЕНО"
             else -> "ЦІЛЬ"
         }
         val qtyStr = if (target.quantity > 1) " ×${target.quantity}" else ""
+        val originStr = target.launchOriginLabel?.let { " • Пуск: $it" }.orEmpty()
         val courseStr = target.headingLabel?.let { " • Курс: $it" }.orEmpty()
         val etaStr = when {
             homeLocation.isConfigured && relevance.reasonRu != null -> " • ${relevance.reasonRu}"
@@ -245,8 +433,8 @@ class RadarAlertEngine(private val context: Context) {
         }
         val demoTag = if (target.isSimulated) " [ДЕМО]" else ""
 
-        val title = "$prefix$demoTag: ${target.threatType.labelRu}$qtyStr — ${target.locationLabel}"
-        val body = "$radarTitle$courseStr$etaStr • t.me/ABK_MONITOR"
+        val title = "$cityNoticePrefix$demoTag: ${target.threatType.labelRu}$qtyStr — ${target.locationLabel}"
+        val body = "$radarTitle$originStr$courseStr$etaStr"
 
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -299,45 +487,77 @@ class RadarAlertEngine(private val context: Context) {
         }
     }
 
-    private fun playSound(
+    private fun playSoundSync(
         profile: AlertSoundProfile,
         volumePercent: Int,
         respectSilentMode: Boolean,
         urgent: Boolean,
         bypassCooldown: Boolean = false
-    ) {
+    ): Boolean {
         val now = System.currentTimeMillis()
-        if (!bypassCooldown && now - lastAudioPlayMillis < 3500L) return
+        if (!bypassCooldown && now - lastAudioPlayMillis < 3500L) return false
+        if (respectSilentMode && isDeviceSilent()) return false
         lastAudioPlayMillis = now
-
-        if (respectSilentMode) {
-            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-            if (am != null && am.ringerMode != AudioManager.RINGER_MODE_NORMAL) {
-                return
-            }
-        }
 
         val gain = (volumePercent.coerceIn(20, 100) / 100f)
 
-        scope.launch {
-            runCatching {
-                when (profile) {
-                    AlertSoundProfile.SYSTEM_ALARM -> {
-                        val uri = RingtoneManager.getDefaultUri(
-                            if (urgent) RingtoneManager.TYPE_ALARM else RingtoneManager.TYPE_NOTIFICATION
-                        ) ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                        val ringtone = RingtoneManager.getRingtone(context, uri)
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && ringtone != null) {
-                            ringtone.volume = gain
-                        }
-                        ringtone?.play()
-                    }
-                    AlertSoundProfile.TACTICAL_BEEP -> playSynthesizedPing(gain, doublePulse = urgent)
-                    AlertSoundProfile.AIR_SIREN -> playSynthesizedSiren(gain)
-                    AlertSoundProfile.SILENT -> Unit
+        return runCatching {
+            when (profile) {
+                AlertSoundProfile.SOFT_CHIME -> {
+                    playSoftChime(gain, urgent = urgent)
+                    true
                 }
+                AlertSoundProfile.SYSTEM_ALARM -> {
+                    val uri = RingtoneManager.getDefaultUri(
+                        if (urgent) RingtoneManager.TYPE_ALARM else RingtoneManager.TYPE_NOTIFICATION
+                    ) ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                    val ringtone = RingtoneManager.getRingtone(context, uri)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && ringtone != null) {
+                        ringtone.volume = gain
+                    }
+                    ringtone?.play()
+                    true
+                }
+                AlertSoundProfile.TACTICAL_BEEP -> {
+                    playSynthesizedPing(gain, doublePulse = urgent)
+                    true
+                }
+                AlertSoundProfile.AIR_SIREN -> {
+                    playSynthesizedSiren(gain)
+                    true
+                }
+                AlertSoundProfile.SILENT -> false
             }
+        }.getOrDefault(false)
+    }
+
+    private fun playSoftChime(gain: Float, urgent: Boolean) {
+        val sampleRate = 22050
+        val durationMs = if (urgent) 720 else 560
+        val totalSamples = (sampleRate * durationMs) / 1000
+        val buffer = ShortArray(totalSamples)
+
+        for (i in 0 until totalSamples) {
+            val t = i.toDouble() / sampleRate
+            // Two soft ascending harmonic notes (C5 -> E5 / G5), gentle exponential bell decay
+            val note1 = sin(2.0 * PI * 523.25 * t) * exp(-t * 5.2) * 0.65 +
+                sin(2.0 * PI * 1046.5 * t) * exp(-t * 8.0) * 0.20
+            val t2 = (t - 0.16).coerceAtLeast(0.0)
+            val note2 = if (t >= 0.16) {
+                sin(2.0 * PI * 659.25 * t2) * exp(-t2 * 4.6) * 0.72 +
+                    sin(2.0 * PI * 1318.5 * t2) * exp(-t2 * 7.5) * 0.18
+            } else 0.0
+            val note3 = if (urgent && t >= 0.34) {
+                val t3 = t - 0.34
+                sin(2.0 * PI * 783.99 * t3) * exp(-t3 * 4.5) * 0.65
+            } else 0.0
+
+            val fadeIn = (t / 0.015).coerceIn(0.0, 1.0)
+            val combined = (note1 + note2 + note3) * fadeIn * 0.45
+            val sample = (combined * gain * Short.MAX_VALUE).toInt()
+            buffer[i] = sample.coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
         }
+        playPcmBuffer(sampleRate, buffer, urgent = false)
     }
 
     private fun playSynthesizedPing(gain: Float, doublePulse: Boolean) {
@@ -367,7 +587,7 @@ class RadarAlertEngine(private val context: Context) {
             val sample = (sin(2.0 * PI * freq * t) * env * gain * Short.MAX_VALUE * 0.65).toInt()
             buffer[i] = sample.coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
         }
-        playPcmBuffer(sampleRate, buffer)
+        playPcmBuffer(sampleRate, buffer, urgent = doublePulse)
     }
 
     private fun playSynthesizedSiren(gain: Float) {
@@ -393,15 +613,15 @@ class RadarAlertEngine(private val context: Context) {
             val sample = (sin(phase) * fade * gain * Short.MAX_VALUE * 0.60).toInt()
             buffer[i] = sample.coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
         }
-        playPcmBuffer(sampleRate, buffer)
+        playPcmBuffer(sampleRate, buffer, urgent = true)
     }
 
-    private fun playPcmBuffer(sampleRate: Int, buffer: ShortArray) {
+    private fun playPcmBuffer(sampleRate: Int, buffer: ShortArray, urgent: Boolean) {
         val byteLen = buffer.size * 2
         val track = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setUsage(if (urgent) AudioAttributes.USAGE_ALARM else AudioAttributes.USAGE_NOTIFICATION_EVENT)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                     .build()
             )

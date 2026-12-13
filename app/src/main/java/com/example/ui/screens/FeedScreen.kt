@@ -450,6 +450,38 @@ private fun FeedMessageCard(
                     color = TextPrimary
                 )
 
+                if (message.launchOriginLabel != null || message.isReactiveUav || message.isHighSpeed) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (message.launchOriginLabel != null) {
+                            Text(
+                                text = "Пуск з: ${message.launchOriginLabel}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = com.example.ui.theme.ThreatBallisticRed
+                            )
+                        }
+                        if (message.isReactiveUav) {
+                            Text(
+                                text = "Реактивний БпЛА",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = ThreatUavAmber
+                            )
+                        } else if (message.isHighSpeed && message.launchOriginLabel == null) {
+                            Text(
+                                text = "Високошвидкісна ціль",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = com.example.ui.theme.ThreatBallisticRed
+                            )
+                        }
+                    }
+                }
+
                 if (message.matchedKeywords.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(

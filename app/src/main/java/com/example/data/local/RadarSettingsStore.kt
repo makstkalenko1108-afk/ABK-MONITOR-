@@ -47,6 +47,8 @@ class RadarSettingsStore(private val context: Context) {
         val LAYER_ALERT_FILLS = booleanPreferencesKey("layer_alert_fills")
 
         val ALERT_SOUND_ENABLED = booleanPreferencesKey("alert_sound_enabled")
+        val ALERT_VOICE_ENABLED = booleanPreferencesKey("alert_voice_enabled")
+        val ALERT_BG_MONITOR_ENABLED = booleanPreferencesKey("alert_bg_monitor_enabled")
         val ALERT_SOUND_PROFILE = stringPreferencesKey("alert_sound_profile")
         val ALERT_VOLUME_PCT = intPreferencesKey("alert_volume_pct")
         val ALERT_NOTIF_ENABLED = booleanPreferencesKey("alert_notif_enabled")
@@ -61,7 +63,7 @@ class RadarSettingsStore(private val context: Context) {
     val settingsFlow: Flow<RadarSettings> = context.radarDataStore.data.map { prefs ->
         val profile = prefs[Keys.ALERT_SOUND_PROFILE]?.let { raw ->
             runCatching { AlertSoundProfile.valueOf(raw) }.getOrNull()
-        } ?: AlertSoundProfile.TACTICAL_BEEP
+        } ?: AlertSoundProfile.SOFT_CHIME
 
         val savedCityId = prefs[Keys.HOME_CITY_ID]?.takeIf { it.isNotBlank() }
         val savedRaionId = prefs[Keys.HOME_RAION_ID]?.takeIf { it.isNotBlank() }
@@ -102,14 +104,16 @@ class RadarSettingsStore(private val context: Context) {
                 showNationalBorder = prefs[Keys.LAYER_NATIONAL] ?: true,
                 showOblastBorders = prefs[Keys.LAYER_OBLASTS] ?: true,
                 showRaionBorders = prefs[Keys.LAYER_RAIONS] ?: true,
-                showCityBoundaries = prefs[Keys.LAYER_CITY_BORDERS] ?: true,
-                showCityLabels = prefs[Keys.LAYER_CITY_LABELS] ?: true,
+                showCityBoundaries = prefs[Keys.LAYER_CITY_BORDERS] ?: false,
+                showCityLabels = prefs[Keys.LAYER_CITY_LABELS] ?: false,
                 showRiversAndGrid = prefs[Keys.LAYER_RIVERS_GRID] ?: true,
                 showTrajectoryVectors = prefs[Keys.LAYER_VECTORS] ?: true,
                 showAlertFills = prefs[Keys.LAYER_ALERT_FILLS] ?: true
             ),
             alerts = AlertSettings(
                 soundAlertsEnabled = prefs[Keys.ALERT_SOUND_ENABLED] ?: true,
+                voiceAlertsEnabled = prefs[Keys.ALERT_VOICE_ENABLED] ?: true,
+                backgroundMonitoringEnabled = prefs[Keys.ALERT_BG_MONITOR_ENABLED] ?: true,
                 soundProfile = profile,
                 alertVolumePercent = (prefs[Keys.ALERT_VOLUME_PCT] ?: 80).coerceIn(20, 100),
                 notificationsEnabled = prefs[Keys.ALERT_NOTIF_ENABLED] ?: true,
@@ -175,8 +179,8 @@ class RadarSettingsStore(private val context: Context) {
                 showNationalBorder = prefs[Keys.LAYER_NATIONAL] ?: true,
                 showOblastBorders = prefs[Keys.LAYER_OBLASTS] ?: true,
                 showRaionBorders = prefs[Keys.LAYER_RAIONS] ?: true,
-                showCityBoundaries = prefs[Keys.LAYER_CITY_BORDERS] ?: true,
-                showCityLabels = prefs[Keys.LAYER_CITY_LABELS] ?: true,
+                showCityBoundaries = prefs[Keys.LAYER_CITY_BORDERS] ?: false,
+                showCityLabels = prefs[Keys.LAYER_CITY_LABELS] ?: false,
                 showRiversAndGrid = prefs[Keys.LAYER_RIVERS_GRID] ?: true,
                 showTrajectoryVectors = prefs[Keys.LAYER_VECTORS] ?: true,
                 showAlertFills = prefs[Keys.LAYER_ALERT_FILLS] ?: true
@@ -197,7 +201,7 @@ class RadarSettingsStore(private val context: Context) {
         context.radarDataStore.edit { prefs ->
             val profile = prefs[Keys.ALERT_SOUND_PROFILE]?.let { raw ->
                 runCatching { AlertSoundProfile.valueOf(raw) }.getOrNull()
-            } ?: AlertSoundProfile.TACTICAL_BEEP
+            } ?: AlertSoundProfile.SOFT_CHIME
             val legacyWatchlist = prefs[Keys.ALERT_WATCHLIST_ONLY] ?: false
             val scope = prefs[Keys.ALERT_SCOPE_MODE]?.let { raw ->
                 runCatching { AlertScopeMode.valueOf(raw) }.getOrNull()
@@ -205,6 +209,8 @@ class RadarSettingsStore(private val context: Context) {
 
             val current = AlertSettings(
                 soundAlertsEnabled = prefs[Keys.ALERT_SOUND_ENABLED] ?: true,
+                voiceAlertsEnabled = prefs[Keys.ALERT_VOICE_ENABLED] ?: true,
+                backgroundMonitoringEnabled = prefs[Keys.ALERT_BG_MONITOR_ENABLED] ?: true,
                 soundProfile = profile,
                 alertVolumePercent = (prefs[Keys.ALERT_VOLUME_PCT] ?: 80).coerceIn(20, 100),
                 notificationsEnabled = prefs[Keys.ALERT_NOTIF_ENABLED] ?: true,
@@ -224,6 +230,8 @@ class RadarSettingsStore(private val context: Context) {
                 next.scopeMode
             }
             prefs[Keys.ALERT_SOUND_ENABLED] = next.soundAlertsEnabled
+            prefs[Keys.ALERT_VOICE_ENABLED] = next.voiceAlertsEnabled
+            prefs[Keys.ALERT_BG_MONITOR_ENABLED] = next.backgroundMonitoringEnabled
             prefs[Keys.ALERT_SOUND_PROFILE] = next.soundProfile.name
             prefs[Keys.ALERT_VOLUME_PCT] = next.alertVolumePercent.coerceIn(20, 100)
             prefs[Keys.ALERT_NOTIF_ENABLED] = next.notificationsEnabled

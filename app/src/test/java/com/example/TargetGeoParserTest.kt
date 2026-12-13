@@ -360,4 +360,178 @@ class TargetGeoParserTest {
         assertEquals(RegionAlertState.CRITICAL, fusion.oblastStatuses["kirovohrad"]?.alertState)
         assertEquals(RegionAlertState.WARNING, fusion.oblastStatuses["poltava"]?.alertState)
     }
+
+    @Test
+    fun coMentionedOblastAndCapitalAlertActivatesAllRaionsInOblast() {
+        val now = 1_700_000_000_000L
+        val msg = TargetGeoParser.parseMessage(
+            id = "kha_full_1",
+            channelUsername = "ukrainealarmsignal",
+            channelTitle = "єТривога",
+            regionHint = null,
+            rawText = "🔴 Повітряна тривога: Харківська область (м. Харків)",
+            timestampMillis = now - 60_000L
+        )
+        assertEquals(ThreatType.AIR_ALERT, msg.threatType)
+
+        val fusion = TargetGeoParser.fuseTargets(
+            messages = listOf(msg),
+            channelWeights = mapOf("ukrainealarmsignal" to 1.65f),
+            nowMillis = now,
+            retentionMinutes = 35
+        )
+        val kharkivRaions = RaionBoundariesData.raions.filter { it.oblastId == "kharkiv" }
+        assertTrue(kharkivRaions.size >= 5)
+        kharkivRaions.forEach { raion ->
+            assertEquals(
+                "Expected CRITICAL alert across whole Kharkiv oblast (${raion.id})",
+                RegionAlertState.CRITICAL,
+                fusion.raionStatuses[raion.id]?.alertState
+            )
+        }
+    }
+
+    @Test
+    fun showcaseMessagesProduceValidTargetsAndMixedAlertStates() {
+        val now = 1_700_000_000_000L
+        val msgs = TargetGeoParser.generateShowcaseMessages(now)
+        assertTrue(msgs.any { it.channelUsername == "ukrainealarmsignal" })
+        val fusion = TargetGeoParser.fuseTargets(
+            messages = msgs,
+            channelWeights = mapOf("ukrainealarmsignal" to 1.65f, "abk_monitor" to 2.0f),
+            nowMillis = now,
+            retentionMinutes = 35
+        )
+        assertTrue(fusion.targets.any { it.threatType == ThreatType.UAV })
+        assertTrue(fusion.targets.any { it.threatType == ThreatType.CRUISE_MISSILE })
+        assertTrue(fusion.targets.any { it.threatType == ThreatType.BALLISTIC && it.launchOriginCoord != null })
+        assertTrue(fusion.targets.all { it.coordinate.lat in 44.0..53.0 && it.coordinate.lon in 22.0..41.0 })
+        assertTrue(fusion.raionStatuses.values.any { it.alertState == RegionAlertState.CRITICAL })
+        assertTrue(fusion.raionStatuses.values.any { it.alertState == RegionAlertState.WARNING })
+    }
+
+    @Test
+    fun ballisticOriginDetectionPopulatesLauncherCoordinate() {
+        val now = 1_700_000_000_000L
+        val kurskAlert = TargetGeoParser.parseMessage(
+            id = "bal_kursk",
+            channelUsername = "ukrainealarmsignal",
+            channelTitle = "єТривога",
+            regionHint = null,
+            rawText = "Загроза балістики з Курська!",
+            timestampMillis = now - 30_000L
+        )
+        assertEquals(ThreatType.BALLISTIC, kurskAlert.threatType)
+        assertEquals("Курська обл.", kurskAlert.launchOriginLabel)
+        assertNotNull(kurskAlert.launchOriginCoord)
+        assertNotNull(kurskAlert.coordinate)
+
+        val crimeaLaunch = TargetGeoParser.parseMessage(
+            id = "bal_crimea",
+            channelUsername = "abk_monitor",
+            channelTitle = "ABK_MONITOR",
+            regionHint = null,
+            rawText = "Пуск балістики з Криму у напрямку Дніпро",
+            timestampMillis = now - 20_000L
+        )
+        assertEquals(ThreatType.BALLISTIC, crimeaLaunch.threatType)
+        assertEquals("Крим", crimeaLaunch.launchOriginLabel)
+        assertNotNull(crimeaLaunch.launchOriginCoord)
+        assertTrue(crimeaLaunch.isHighSpeed)
+        assertEquals("dnipro", crimeaLaunch.targetCityId)
+
+        val fusion = TargetGeoParser.fuseTargets(
+            messages = listOf(kurskAlert, crimeaLaunch),
+            channelWeights = mapOf("ukrainealarmsignal" to 1.65f, "abk_monitor" to 2.0f),
+            nowMillis = now,
+            retentionMinutes = 35
+        )
+        assertTrue(fusion.targets.any { it.launchOriginLabel == "Курська обл." && it.launchOriginCoord != null })
+        assertTrue(fusion.targets.any { it.launchOriginLabel == "Крим" && it.launchOriginCoord != null })
+    }
+
+    @Test
+    fun strictExplicitDestinationCityRuleMatchesOnlyConfiguredDestinationCity() {
+        val now = 1_700_000_000_000L
+        val irpinHome = com.example.data.model.HomeLocation(
+            cityId = "irpin",
+            raionId = "r_kyiv_bucha",
+            oblastId = "kyiv_oblast",
+            displayLabel = "Ірпінь"
+        )
+
+        val directReactiveToIrpin = TargetGeoParser.parseMessage(
+            id = "rbpla_irpin_direct",
+            channelUsername = "abk_monitor",
+            channelTitle = "ABK_MONITOR",
+            regionHint = null,
+            rawText = "РБпЛА на Ірпінь",
+            timestampMillis = now - 30_000L
+        )
+        val routedReactiveToIrpin = TargetGeoParser.parseMessage(
+            id = "rbpla_irpin_route",
+            channelUsername = "abk_monitor",
+            channelTitle = "ABK_MONITOR",
+            regionHint = null,
+            rawText = "РБпЛА Київ -> Ірпінь",
+            timestampMillis = now - 25_000L
+        )
+        val highSpeedToIrpin = TargetGeoParser.parseMessage(
+            id = "hs_irpin",
+            channelUsername = "abk_monitor",
+            channelTitle = "ABK_MONITOR",
+            regionHint = null,
+            rawText = "Високошвидкісна ціль на Ірпінь",
+            timestampMillis = now - 20_000L
+        )
+        val reactiveToRivne = TargetGeoParser.parseMessage(
+            id = "rbpla_rivne",
+            channelUsername = "abk_monitor",
+            channelTitle = "ABK_MONITOR",
+            regionHint = null,
+            rawText = "РБпЛА на Рівне",
+            timestampMillis = now - 15_000L
+        )
+        val reactiveOverIrpinNoDest = TargetGeoParser.parseMessage(
+            id = "rbpla_over_irpin",
+            channelUsername = "abk_monitor",
+            channelTitle = "ABK_MONITOR",
+            regionHint = null,
+            rawText = "РБпЛА над Ірпінь",
+            timestampMillis = now - 10_000L
+        )
+
+        assertTrue(directReactiveToIrpin.isReactiveUav)
+        assertEquals("irpin", directReactiveToIrpin.targetCityId)
+        assertTrue(routedReactiveToIrpin.isReactiveUav)
+        assertEquals("irpin", routedReactiveToIrpin.targetCityId)
+        assertTrue(highSpeedToIrpin.isHighSpeed)
+        assertEquals("irpin", highSpeedToIrpin.targetCityId)
+        assertEquals(null, reactiveOverIrpinNoDest.targetCityId)
+
+        val fusion = TargetGeoParser.fuseTargets(
+            messages = listOf(directReactiveToIrpin, highSpeedToIrpin, reactiveToRivne),
+            channelWeights = mapOf("abk_monitor" to 2.0f),
+            nowMillis = now,
+            retentionMinutes = 35
+        )
+        val irpinReactiveTarget = fusion.targets.first { it.isReactiveUav && it.targetCityId == "irpin" }
+        val irpinHighSpeedTarget = fusion.targets.first { it.isHighSpeed && it.targetCityId == "irpin" }
+        val rivneTarget = fusion.targets.first { it.targetCityId == "rivne" }
+
+        assertTrue(TargetGeoParser.matchesExplicitHomeCityDestination(irpinReactiveTarget, irpinHome))
+        assertTrue(TargetGeoParser.matchesExplicitHomeCityDestination(irpinHighSpeedTarget, irpinHome))
+        org.junit.Assert.assertFalse(TargetGeoParser.matchesExplicitHomeCityDestination(rivneTarget, irpinHome))
+
+        val overOnlyFusion = TargetGeoParser.fuseTargets(
+            messages = listOf(reactiveOverIrpinNoDest),
+            channelWeights = mapOf("abk_monitor" to 2.0f),
+            nowMillis = now,
+            retentionMinutes = 35
+        )
+        org.junit.Assert.assertFalse(
+            TargetGeoParser.matchesExplicitHomeCityDestination(overOnlyFusion.targets.first(), irpinHome)
+        )
+    }
 }
+

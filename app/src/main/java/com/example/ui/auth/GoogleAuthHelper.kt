@@ -6,6 +6,7 @@ import android.content.ContextWrapper
 import android.util.Log
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
+import androidx.credentials.CredentialOption
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
@@ -114,28 +115,24 @@ suspend fun onGoogleSignInClicked(context: Context): GoogleSignInOutcome {
 
     return try {
         val credentialManager = CredentialManager.create(context)
-        val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
-        val request = GetCredentialRequest.Builder()
-            .addCredentialOption(signInOption)
-            .build()
-
-        val result = credentialManager.getCredential(activity, request)
-        val credential = result.credential
-
-        if (credential is CustomCredential &&
-            credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
-        ) {
-            val googleIdTokenCredential = GoogleIdTokenCredential.createFrom(credential.data)
-            val firebaseCred = GoogleAuthProvider.getCredential(googleIdTokenCredential.idToken, null)
-            val authResult = Firebase.auth.signInWithCredential(firebaseCred).awaitAuthResult()
-            val user = authResult.user
-            if (user != null) {
-                GoogleSignInOutcome.Success(user)
-            } else {
-                GoogleSignInOutcome.Failed("Не вдалося отримати профіль користувача")
+        val primaryOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
+        try {
+            signInWithOption(activity, credentialManager, primaryOption)
+        } catch (primaryErr: Exception) {
+            when (primaryErr) {
+                is NoCredentialException,
+                is GetCredentialUnsupportedException,
+                is GetCredentialProviderConfigurationException -> {
+                    Log.w(AUTH_TAG, "Primary SignInWithGoogle failed (${primaryErr.javaClass.simpleName}), trying GetGoogleIdOption fallback")
+                    val fallbackOption = GetGoogleIdOption.Builder()
+                        .setFilterByAuthorizedAccounts(false)
+                        .setServerClientId(clientId)
+                        .setAutoSelectEnabled(false)
+                        .build()
+                    signInWithOption(activity, credentialManager, fallbackOption)
+                }
+                else -> throw primaryErr
             }
-        } else {
-            GoogleSignInOutcome.Failed("Непідтримуваний тип облікових даних Google")
         }
     } catch (e: GetCredentialCancellationException) {
         Log.w(AUTH_TAG, "Google Sign-In cancelled or dismissed: ${e.message}", e)
@@ -165,6 +162,34 @@ suspend fun onGoogleSignInClicked(context: Context): GoogleSignInOutcome {
     } catch (e: Exception) {
         Log.e(AUTH_TAG, "Firebase sign-in failed", e)
         GoogleSignInOutcome.Failed(e.localizedMessage ?: "Помилка авторизації Firebase")
+    }
+}
+
+private suspend fun signInWithOption(
+    activity: Activity,
+    credentialManager: CredentialManager,
+    option: CredentialOption
+): GoogleSignInOutcome {
+    val request = GetCredentialRequest.Builder()
+        .addCredentialOption(option)
+        .build()
+    val result = credentialManager.getCredential(activity, request)
+    val credential = result.credential
+
+    return if (credential is CustomCredential &&
+        credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+    ) {
+        val googleIdTokenCredential = GoogleIdTokenCredential.createFrom(credential.data)
+        val firebaseCred = GoogleAuthProvider.getCredential(googleIdTokenCredential.idToken, null)
+        val authResult = Firebase.auth.signInWithCredential(firebaseCred).awaitAuthResult()
+        val user = authResult.user
+        if (user != null) {
+            GoogleSignInOutcome.Success(user)
+        } else {
+            GoogleSignInOutcome.Failed("Не вдалося отримати профіль користувача")
+        }
+    } else {
+        GoogleSignInOutcome.Failed("Непідтримуваний тип облікових даних Google")
     }
 }
 

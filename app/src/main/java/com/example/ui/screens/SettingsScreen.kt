@@ -69,6 +69,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.example.alerts.RadarAlertEngine
 import com.example.data.geo.CityBoundary
 import com.example.data.geo.OblastBoundary
 import com.example.data.geo.RaionBoundary
@@ -110,6 +111,7 @@ fun SettingsScreen(
     onUpdateAnimateTargetMotion: (Boolean) -> Unit,
     onUpdateAlertSettings: ((AlertSettings) -> AlertSettings) -> Unit,
     onTestAudioAlert: () -> Unit,
+    onPreviewVoicePhrase: (String) -> Unit,
     onTestNotification: () -> Unit,
     onExportChannelsJson: suspend () -> String,
     onImportChannelsJson: (String) -> Unit,
@@ -385,12 +387,35 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
             AlertSwitchRow(
+                title = "Моніторинг у фоні 24/7",
+                subtitle = "Перевіряти тривоги і Telegram-канали навіть коли додаток згорнуто",
+                checked = alerts.backgroundMonitoringEnabled,
+                testTag = "background_monitor_switch"
+            ) { checked ->
+                if (checked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotifPermission) {
+                    permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+                onUpdateAlertSettings { it.copy(backgroundMonitoringEnabled = checked) }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            AlertSwitchRow(
                 title = "Звуковий сигнал тривоги",
                 subtitle = "Відтворювати звуковий профіль при новій загрозі",
                 checked = alerts.soundAlertsEnabled,
                 testTag = "sound_alerts_switch"
             ) { checked ->
                 onUpdateAlertSettings { it.copy(soundAlertsEnabled = checked) }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            AlertSwitchRow(
+                title = "Спокійне голосове озвучення",
+                subtitle = "Голосові сповіщення про тривоги, пуски БР та «РБпЛА / Високошвидкісні» лише при курсі на ваше місто",
+                checked = alerts.voiceAlertsEnabled,
+                testTag = "voice_alerts_switch"
+            ) { checked ->
+                onUpdateAlertSettings { it.copy(voiceAlertsEnabled = checked) }
             }
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -470,6 +495,39 @@ fun SettingsScreen(
                     Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = RadarGreen, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Тест пуша", color = RadarGreen)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { onPreviewVoicePhrase(RadarAlertEngine.PHRASE_REACTIVE_UAV) },
+                    border = BorderStroke(1.dp, ThreatUavAmber.copy(alpha = 0.7f)),
+                    modifier = Modifier.testTag("preview_voice_reactive_uav")
+                ) {
+                    Text("Голос: РБпЛА", color = ThreatUavAmber)
+                }
+                OutlinedButton(
+                    onClick = { onPreviewVoicePhrase(RadarAlertEngine.PHRASE_HIGH_SPEED) },
+                    border = BorderStroke(1.dp, ThreatBallisticRed.copy(alpha = 0.75f)),
+                    modifier = Modifier.testTag("preview_voice_high_speed")
+                ) {
+                    Text("Голос: Швидкісна", color = ThreatBallisticRed)
+                }
+                OutlinedButton(
+                    onClick = {
+                        val sector = if (home.isConfigured) home.displayLabel else "Київська область"
+                        onPreviewVoicePhrase("Повітряна тривога, $sector. Пройдіть в укриття.")
+                    },
+                    border = BorderStroke(1.dp, RadarCyan.copy(alpha = 0.7f)),
+                    modifier = Modifier.testTag("preview_voice_air_alert")
+                ) {
+                    Text("Голос: Тривога", color = RadarCyan)
                 }
             }
 

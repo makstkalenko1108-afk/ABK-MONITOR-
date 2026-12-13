@@ -33,7 +33,7 @@ data class AutonomousFilterBatchResult(
 object AutonomousTelegramFilterEngine {
 
     private val footerNoiseLineRegex = Regex(
-        """^(?:👉|📲|🔗|📢|✅)?\s*(?:підписат|подписат|надіслати\s+новин|прислать\s+новост|запропонуват|підтримат|долучайт|читайте\s+також|t\.me/|https?://t\.me/).*$""",
+        """^(?:👉|📲|🔗|📢|✅|☑️)?\s*(?:підписат|подписат|надіслати\s+новин|прислать\s+новост|запропонуват|підтримат|долучайт|читайте\s+також|єтривога\s*\|.*|t\.me/|https?://t\.me/|https?://linktr\.ee/|@ukrainealarmsignal\b|@etryvoga\b).*$""",
         RegexOption.IGNORE_CASE
     )
 
@@ -57,15 +57,22 @@ object AutonomousTelegramFilterEngine {
         "курс", "рух", "летит", "летять", "прямує", "прямують", "наближа",
         "фіксує", "фіксують", "фиксирует", "зараз", "сейчас", "наразі",
         "нові груп", "новые групп", "повторн", "тривога", "тревога",
+        "відбій", "отбой", "підвищена небезпека", "потенційна загроза",
+        "ракетна небезпека", "ракетная опасность", "артобстріл", "артобстрел",
         "в укриття", "в укрытие", "загроза", "угроза", "пуск", "в повітрі",
         "в воздухе", "напрямок", "направление", "у бік", "в сторону", "над ",
         "в районі", "в районе", "біля ", "возле ", "->" , "→"
     )
 
-    private val bulletPrefixRegex = Regex("""^\s*[•▪▪️▫🔸🔹⚡️⚡❗️❗🚀🛸✈️🔴🟢⚠️📌➤▶\-—*]+\s*""")
+    private val bulletPrefixRegex = Regex(
+        """^\s*(?:[•▪▪️▫🔸🔹⚡️⚡❗️❗🚀🛸✈️🔴🟢🟡🟠🔵⚪⚠️🚨📢📍💥🎯🛡️🔔⏱️⏰📌➤▶\-—*]+\s*)*(?:\[?\d{1,2}:\d{2}\]?\s*[-–—|]?\s*)?(?:[•▪▪️▫🔸🔹⚡️⚡❗️❗🚀🛸✈️🔴🟢🟡🟠🔵⚪⚠️🚨📢📍💥🎯🛡️🔔⏱️⏰📌➤▶\-—*]+\s*)*"""
+    )
 
     private val headerContextTokens = listOf(
-        "бпла", "шахед", "шахід", "ракет", "крилат", "балістик", "каб", "тривог", "міг-31", "розвід"
+        "рбпла", "бпла", "реактивн", "високошвидкісн", "швидкісн",
+        "шахед", "шахід", "ракет", "крилат", "балістик", "баліст",
+        "каб", "тривог", "тревог", "відбій", "отбой", "небезпек", "опасност",
+        "загроз", "угроз", "міг-31", "розвід", "артобстріл"
     )
 
     /**
@@ -73,6 +80,7 @@ object AutonomousTelegramFilterEngine {
      */
     val popularChannelUsernames: Set<String> = setOf(
         "abk_monitor",
+        "ukrainealarmsignal",
         "kpszsu",
         "vanek_nikolaev",
         "war_monitor",
@@ -236,6 +244,7 @@ object AutonomousTelegramFilterEngine {
         }
         // ALL_CLEAR або AIR_ALERT приймаємо, якщо є хоча б область/район/місто
         val hasGeo = parsed.coordinate != null ||
+            parsed.launchOriginCoord != null ||
             parsed.oblastId != null ||
             parsed.raionId != null ||
             parsed.mentionedOblastIds.isNotEmpty() ||
@@ -279,12 +288,16 @@ object AutonomousTelegramFilterEngine {
             return if (semiParts.size > 1 && independentSemi >= 2) semiParts else listOf(cleanedText)
         }
 
-        val firstLower = lines.first().lowercase()
+        val firstLine = lines.first()
+        val firstLower = firstLine.lowercase()
         val firstHasHeaderToken = headerContextTokens.any { firstLower.contains(it) }
-        val firstLooksLikeHeader = lines.first().endsWith(":") && firstHasHeaderToken
+        val firstLooksLikeHeader = firstHasHeaderToken && (
+            firstLine.endsWith(":") ||
+                (firstLine.length <= 48 && !TargetGeoParser.containsAnyGeoEntity(firstLine))
+            )
 
         val headerPrefix = if (firstLooksLikeHeader) {
-            lines.first().removeSuffix(":").trim()
+            firstLine.removeSuffix(":").trim()
         } else {
             null
         }
@@ -325,6 +338,11 @@ object AutonomousTelegramFilterEngine {
             lower.contains("зліт") ||
             lower.contains("взлет") ||
             lower.contains("загроза") ||
-            lower.contains("угроза")
+            lower.contains("угроза") ||
+            lower.contains("небезпек") ||
+            lower.contains("опасност") ||
+            lower.contains("обстріл") ||
+            lower.contains("обстрел") ||
+            lower.contains("попереджен")
     }
 }

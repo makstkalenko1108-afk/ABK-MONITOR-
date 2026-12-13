@@ -2,6 +2,7 @@ package com.example.data.repository
 
 import android.content.Context
 import com.example.data.local.CachedPostEntity
+import com.example.data.local.ChannelSyncStatUpdate
 import com.example.data.local.RadarDatabase
 import com.example.data.local.RadarSettingsStore
 import com.example.data.local.TelegramChannelEntity
@@ -73,6 +74,7 @@ class RadarRepository(context: Context) {
 
         val now = System.currentTimeMillis()
         val allNewPosts = mutableListOf<CachedPostEntity>()
+        val statUpdates = ArrayList<ChannelSyncStatUpdate>(results.size)
         var onlineCount = 0
 
         for (result in results) {
@@ -80,13 +82,15 @@ class RadarRepository(context: Context) {
                 onlineCount++
             }
             val latestPost = result.posts.maxOfOrNull { it.timestampMillis } ?: 0L
-            channelDao.updateSyncStats(
-                username = result.username,
-                status = result.status.name,
-                syncMillis = now,
-                postMillis = latestPost,
-                count = result.posts.size,
-                latency = result.latencyMs
+            statUpdates.add(
+                ChannelSyncStatUpdate(
+                    username = result.username,
+                    status = result.status.name,
+                    syncMillis = now,
+                    postMillis = latestPost,
+                    count = result.posts.size,
+                    latency = result.latencyMs
+                )
             )
             result.posts.forEach { post ->
                 allNewPosts.add(
@@ -101,6 +105,9 @@ class RadarRepository(context: Context) {
             }
         }
 
+        if (statUpdates.isNotEmpty()) {
+            channelDao.updateSyncStatsBatch(statUpdates)
+        }
         if (allNewPosts.isNotEmpty()) {
             postDao.insertAll(allNewPosts)
         }

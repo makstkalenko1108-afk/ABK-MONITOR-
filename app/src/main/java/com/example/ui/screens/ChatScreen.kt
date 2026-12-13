@@ -98,6 +98,7 @@ import com.example.ui.auth.isFirebaseConfigured
 import com.example.ui.auth.onGoogleSignInClicked
 import com.example.ui.auth.signOutGoogle
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.RadarAmber
 import com.example.ui.theme.RadarBorderBright
 import com.example.ui.theme.RadarBorderSubtle
 import com.example.ui.theme.RadarCyan
@@ -424,14 +425,14 @@ private fun AuthenticatedChatContent(
                     modifier = Modifier
                         .size(38.dp)
                         .clip(CircleShape)
-                        .background(RadarCyan.copy(alpha = 0.16f))
-                        .border(1.dp, RadarCyan.copy(alpha = 0.5f), CircleShape),
+                        .background(RadarAmber.copy(alpha = 0.16f))
+                        .border(1.dp, RadarAmber.copy(alpha = 0.55f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.Forum,
                         contentDescription = null,
-                        tint = RadarCyan,
+                        tint = RadarAmber,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -675,6 +676,47 @@ private fun AuthenticatedChatContent(
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
+                        }
+                    }
+                }
+
+                val quickChips = remember {
+                    listOf(
+                        "Чисто" to "Локаційно чисто, без звуків.",
+                        "Чую БпЛА" to "Чую проліт БпЛА поруч.",
+                        "Вибухи" to "Чути вибухи / роботу ППО.",
+                        "Ціль пішла далі" to "Ціль пройшла транзитом далі за курсом."
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    quickChips.forEachIndexed { idx, (chipLabel, templateText) ->
+                        Surface(
+                            color = RadarSurfaceElevated,
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.dp, RadarBorderSubtle),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .minimumInteractiveComponentSize()
+                                .clickable {
+                                    messageDraft = if (messageDraft.isBlank()) {
+                                        templateText
+                                    } else {
+                                        "$messageDraft $templateText".take(600)
+                                    }
+                                }
+                                .testTag("chat_quick_chip_$idx")
+                        ) {
+                            Text(
+                                text = chipLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = RadarAmber,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            )
                         }
                     }
                 }

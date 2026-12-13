@@ -4,6 +4,9 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -95,10 +98,10 @@ jobs:
           set +e
           if [ -f ./gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
             chmod +x ./gradlew
-            ./gradlew assembleDebug --no-daemon --no-configuration-cache --console=plain --max-workers=1 --no-parallel -Dorg.gradle.jvmargs="-Xmx3584m -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" 2>&1 | tee /tmp/gradle-build.log
+            ./gradlew assembleDebug --no-daemon --no-configuration-cache --console=plain --max-workers=1 --no-parallel -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" 2>&1 | tee /tmp/gradle-build.log
             STATUS=${PIPESTATUS[0]}
           else
-            gradle assembleDebug --no-daemon --no-configuration-cache --console=plain --max-workers=1 --no-parallel -Dorg.gradle.jvmargs="-Xmx3584m -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" 2>&1 | tee /tmp/gradle-build.log
+            gradle assembleDebug --no-daemon --no-configuration-cache --console=plain --max-workers=1 --no-parallel -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" 2>&1 | tee /tmp/gradle-build.log
             STATUS=${PIPESTATUS[0]}
           fi
           set -e
@@ -107,10 +110,24 @@ jobs:
             awk '/FAILURE: Build failed/{flag=1} flag{print; if (++count > 40) exit}' /tmp/gradle-build.log || tail -n 60 /tmp/gradle-build.log
             exit "$STATUS"
           fi
+          cp app/build/outputs/apk/debug/app-debug.apk ABK_MONITOR-debug.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: ABK_MONITOR-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: ABK_MONITOR-debug.apk
+          retention-days: 30
           if-no-files-found: error
+
+      - name: Publish Direct Download APK Release
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view latest-apk >/dev/null 2>&1; then
+            gh release upload latest-apk ABK_MONITOR-debug.apk --clobber
+          else
+            gh release create latest-apk ABK_MONITOR-debug.apk --title "ABK_MONITOR Latest Debug APK" --notes "Direct APK download (ABK_MONITOR-debug.apk) built from commit ${GITHUB_SHA::7}."
+          fi

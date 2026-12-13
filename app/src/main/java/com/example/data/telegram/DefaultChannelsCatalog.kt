@@ -34,6 +34,7 @@ object DefaultChannelsCatalog {
     val builtInChannels: List<TelegramChannelEntity> = listOf(
         // === ОСНОВНИЙ БРЕНДОВАНИЙ ДЖЕРЕЛЬНИЙ КАНАЛ ===
         ch("abk_monitor", "ABK_MONITOR", ChannelCategory.NATIONAL, null, 2.0f),
+        ch("ukrainealarmsignal", "єТривога (@UkraineAlarmSignal)", ChannelCategory.NATIONAL, null, 1.65f),
 
         // === НАЦІОНАЛЬНІ ТА СТРАТЕГІЧНІ РАДАРИ ===
         ch("kpszsu", "Повітряні Сили ЗСУ", ChannelCategory.NATIONAL, null, 1.5f),
@@ -43,6 +44,7 @@ object DefaultChannelsCatalog {
         ch("radar_raketaa", "Радар Ракета", ChannelCategory.UAV_MISSILE, null, 1.3f),
         ch("raketa_trevoga", "Ракета / Тривога", ChannelCategory.UAV_MISSILE, null, 1.25f),
         ch("air_alert_ua", "Повітряна Тривога", ChannelCategory.NATIONAL, null, 1.3f),
+        ch("etryvoga", "єТривога (дзеркало)", ChannelCategory.NATIONAL, null, 1.35f, enabled = false),
         ch("monitoring_ua_radar", "Моніторинг Радар UA", ChannelCategory.UAV_MISSILE, null, 1.2f),
         ch("povitryana_tryvoga_ua", "Карта Тривог", ChannelCategory.NATIONAL, null, 1.2f),
         ch("shahed_monitor", "Шахед Монітор", ChannelCategory.UAV_MISSILE, null, 1.25f),

@@ -84,10 +84,11 @@ import com.example.ui.screens.FeedScreen
 import com.example.ui.screens.RadarScreen
 import com.example.ui.screens.RegionsScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.theme.RadarAmber
+import com.example.ui.theme.RadarAmberDim
 import com.example.ui.theme.RadarBorderBright
 import com.example.ui.theme.RadarBorderSubtle
 import com.example.ui.theme.RadarCyan
-import com.example.ui.theme.RadarCyanDim
 import com.example.ui.theme.RadarDeepBg
 import com.example.ui.theme.RadarSurface
 import com.example.ui.theme.RadarSurfaceElevated
@@ -250,9 +251,9 @@ fun SkyRadarApp(viewModel: RadarViewModel = viewModel()) {
                                             )
                                         },
                                         colors = NavigationBarItemDefaults.colors(
-                                            selectedIconColor = RadarCyan,
-                                            selectedTextColor = RadarCyan,
-                                            indicatorColor = RadarCyanDim.copy(alpha = 0.65f),
+                                            selectedIconColor = RadarAmber,
+                                            selectedTextColor = RadarAmber,
+                                            indicatorColor = RadarAmberDim.copy(alpha = 0.72f),
                                             unselectedIconColor = TextMuted,
                                             unselectedTextColor = TextMuted
                                         ),
@@ -290,9 +291,9 @@ fun SkyRadarApp(viewModel: RadarViewModel = viewModel()) {
                                 },
                                 label = { Text(stringResource(tab.labelRes), maxLines = 1) },
                                 colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = RadarCyan,
-                                    selectedTextColor = RadarCyan,
-                                    indicatorColor = RadarCyanDim.copy(alpha = 0.65f),
+                                    selectedIconColor = RadarAmber,
+                                    selectedTextColor = RadarAmber,
+                                    indicatorColor = RadarAmberDim.copy(alpha = 0.72f),
                                     unselectedIconColor = TextMuted,
                                     unselectedTextColor = TextMuted
                                 ),
@@ -408,6 +409,7 @@ fun SkyRadarApp(viewModel: RadarViewModel = viewModel()) {
                                 onUpdateAnimateTargetMotion = { viewModel.updateAnimateTargetMotion(it) },
                                 onUpdateAlertSettings = { viewModel.updateAlertSettings(it) },
                                 onTestAudioAlert = { viewModel.testAudioAlert() },
+                                onPreviewVoicePhrase = { viewModel.previewVoice(it) },
                                 onTestNotification = { viewModel.testNotification() },
                                 onExportChannelsJson = { viewModel.exportChannelsJson() },
                                 onImportChannelsJson = { viewModel.importChannelsJson(it) }

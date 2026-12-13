@@ -25,19 +25,182 @@ data class FusionResult(
 object TargetGeoParser {
 
     private val quantityRegex = Regex(
-        """(?:до\s+)?(\d{1,2})\s*[xх×]?\s*(?:бпла|бплa|шахед|шахід|дрон|ракет|каб|цел|ціл)""",
+        """(?<![:\d.])(?:до\s+)?(\d{1,2})\s*[xх×]?\s*(?:бпла|бплa|шахед|шахід|дрон|ракет|каб|цел|ціл)""",
         RegexOption.IGNORE_CASE
     )
     private val prefixQtyRegex = Regex(
-        """(\d{1,2})\s*[xх×]\s*""",
+        """(?<![:\d.])(\d{1,2})\s*[xх×]\s*""",
         RegexOption.IGNORE_CASE
     )
     private val coursePhraseRegex = Regex(
-        """(?:курс(?:\s+на)?|напрямок(?:\s+на)?|направление(?:\s+на)?|летит(?:\s+на|\s+у\s+бік|\s+в\s+сторону)?|летять(?:\s+на|\s+у\s+бік|\s+в\s+сторону)?|рух(?:\s+на|\s+у\s+напрямку|\s+в\s+напрямку|\s+у\s+бік|\s+в\s+сторону)?|вектор(?:\s+на)?|у\s+напрямку|в\s+напрямку|у\s+бік|в\s+сторону|->|→|через\s+[\wа-яА-ЯёЁіїєґІЇЄҐ'-]+\s+на)\s+([а-яА-ЯёЁіїєґІЇЄҐ'-]{3,28}(?:\s+[а-яА-ЯёЁіїєґІЇЄҐ'-]{3,20})?)""",
+        """(?:курс(?:\s+на)?|напрямок(?:\s+на)?|направление(?:\s+на)?|летит(?:\s+на|\s+у\s+бік|\s+в\s+сторону)?|летять(?:\s+на|\s+у\s+бік|\s+в\s+сторону)?|рух(?:\s+на|\s+у\s+напрямку|\s+в\s+напрямку|\s+у\s+бік|\s+в\s+сторону)?|вектор(?:\s+на)?|у\s+напрямку|в\s+напрямку|у\s+бік|в\s+бік|в\s+сторону|->|→|через\s+[\wа-яА-ЯёЁіїєґІЇЄҐ'-]+\s+на|(?<!\p{L})на|(?<!\p{L})до)\s+([а-яА-ЯёЁіїєґІЇЄҐ'-]{3,28}(?:\s+[а-яА-ЯёЁіїєґІЇЄҐ'-]{3,20})?)""",
         RegexOption.IGNORE_CASE
     )
 
+    private data class LaunchOriginSite(
+        val labelUk: String,
+        val coord: LatLon,
+        val defaultBorderTargetCoord: LatLon,
+        val defaultBorderOblastId: String,
+        val aliases: List<String>,
+        val requiresOriginPreposition: Boolean = false
+    )
+
+    private val launchOriginCatalog: List<LaunchOriginSite> = listOf(
+        LaunchOriginSite(
+            labelUk = "Курська обл.",
+            coord = LatLon(51.73, 36.19),
+            defaultBorderTargetCoord = LatLon(50.91, 34.80),
+            defaultBorderOblastId = "sumy",
+            aliases = listOf("курськ", "курск", "курська", "курської", "курской", "з курська", "із курська")
+        ),
+        LaunchOriginSite(
+            labelUk = "Бєлгородська обл.",
+            coord = LatLon(50.60, 36.59),
+            defaultBorderTargetCoord = LatLon(49.99, 36.23),
+            defaultBorderOblastId = "kharkiv",
+            aliases = listOf("бєлгород", "белгород", "бєлгородськ", "белгородск")
+        ),
+        LaunchOriginSite(
+            labelUk = "Воронезька обл.",
+            coord = LatLon(51.67, 39.21),
+            defaultBorderTargetCoord = LatLon(49.99, 36.23),
+            defaultBorderOblastId = "kharkiv",
+            aliases = listOf("воронеж", "воронезьк", "воронежск")
+        ),
+        LaunchOriginSite(
+            labelUk = "Брянська обл.",
+            coord = LatLon(53.24, 34.37),
+            defaultBorderTargetCoord = LatLon(51.49, 31.29),
+            defaultBorderOblastId = "chernihiv",
+            aliases = listOf("брянськ", "брянск", "брянська", "брянської", "брянской")
+        ),
+        LaunchOriginSite(
+            labelUk = "Орловська обл.",
+            coord = LatLon(52.97, 36.07),
+            defaultBorderTargetCoord = LatLon(51.49, 31.29),
+            defaultBorderOblastId = "chernihiv",
+            aliases = listOf("орел", "орла", "орловськ", "орловск")
+        ),
+        LaunchOriginSite(
+            labelUk = "Липецька обл.",
+            coord = LatLon(52.61, 39.59),
+            defaultBorderTargetCoord = LatLon(50.91, 34.80),
+            defaultBorderOblastId = "sumy",
+            aliases = listOf("липецьк", "липецк")
+        ),
+        LaunchOriginSite(
+            labelUk = "Таганрог",
+            coord = LatLon(47.24, 38.90),
+            defaultBorderTargetCoord = LatLon(47.84, 35.14),
+            defaultBorderOblastId = "zaporizhzhia",
+            aliases = listOf("таганрог", "таганрогу", "таганрога")
+        ),
+        LaunchOriginSite(
+            labelUk = "Ростов-на-Дону",
+            coord = LatLon(47.23, 39.72),
+            defaultBorderTargetCoord = LatLon(48.46, 35.05),
+            defaultBorderOblastId = "dnipro",
+            aliases = listOf("ростов", "ростова", "ростовськ", "ростовск")
+        ),
+        LaunchOriginSite(
+            labelUk = "Міллерово",
+            coord = LatLon(48.92, 40.39),
+            defaultBorderTargetCoord = LatLon(49.99, 36.23),
+            defaultBorderOblastId = "kharkiv",
+            aliases = listOf("міллерово", "миллерово")
+        ),
+        LaunchOriginSite(
+            labelUk = "Приморсько-Ахтарськ",
+            coord = LatLon(46.05, 38.17),
+            defaultBorderTargetCoord = LatLon(47.84, 35.14),
+            defaultBorderOblastId = "zaporizhzhia",
+            aliases = listOf("приморсько-ахтарськ", "приморско-ахтарск", "ахтарськ", "ахтарск")
+        ),
+        LaunchOriginSite(
+            labelUk = "Єйськ",
+            coord = LatLon(46.71, 38.28),
+            defaultBorderTargetCoord = LatLon(47.84, 35.14),
+            defaultBorderOblastId = "zaporizhzhia",
+            aliases = listOf("єйськ", "ейск")
+        ),
+        LaunchOriginSite(
+            labelUk = "Тамбов",
+            coord = LatLon(52.72, 41.45),
+            defaultBorderTargetCoord = LatLon(49.59, 34.55),
+            defaultBorderOblastId = "poltava",
+            aliases = listOf("тамбов", "тамбова")
+        ),
+        LaunchOriginSite(
+            labelUk = "Капустин Яр",
+            coord = LatLon(48.57, 45.75),
+            defaultBorderTargetCoord = LatLon(48.46, 35.05),
+            defaultBorderOblastId = "dnipro",
+            aliases = listOf("капустин яр", "астрахан")
+        ),
+        LaunchOriginSite(
+            labelUk = "мис Чауда (Крим)",
+            coord = LatLon(45.01, 35.84),
+            defaultBorderTargetCoord = LatLon(46.48, 30.72),
+            defaultBorderOblastId = "odesa",
+            aliases = listOf("чауда", "чауди", "чауды")
+        ),
+        LaunchOriginSite(
+            labelUk = "Джанкой (Крим)",
+            coord = LatLon(45.71, 34.39),
+            defaultBorderTargetCoord = LatLon(46.63, 32.62),
+            defaultBorderOblastId = "kherson",
+            aliases = listOf("джанкой", "джанкоя", "джанкою"),
+            requiresOriginPreposition = true
+        ),
+        LaunchOriginSite(
+            labelUk = "Гвардійське (Крим)",
+            coord = LatLon(45.12, 34.03),
+            defaultBorderTargetCoord = LatLon(46.63, 32.62),
+            defaultBorderOblastId = "kherson",
+            aliases = listOf("гвардійськ", "гвардейск"),
+            requiresOriginPreposition = true
+        ),
+        LaunchOriginSite(
+            labelUk = "Крим",
+            coord = LatLon(45.42, 34.18),
+            defaultBorderTargetCoord = LatLon(46.63, 32.62),
+            defaultBorderOblastId = "kherson",
+            aliases = listOf("з криму", "зі криму", "із криму", "из крыма", "пуск крим"),
+            requiresOriginPreposition = false
+        ),
+        LaunchOriginSite(
+            labelUk = "Чорне море",
+            coord = LatLon(44.62, 31.70),
+            defaultBorderTargetCoord = LatLon(46.48, 30.72),
+            defaultBorderOblastId = "odesa",
+            aliases = listOf("з чорного моря", "із чорного моря", "из черного моря", "акваторії чорного моря")
+        ),
+        LaunchOriginSite(
+            labelUk = "Азовське море",
+            coord = LatLon(46.18, 36.50),
+            defaultBorderTargetCoord = LatLon(47.84, 35.14),
+            defaultBorderOblastId = "zaporizhzhia",
+            aliases = listOf("з азовського моря", "із азовського моря", "из азовского моря")
+        )
+    )
+
+    private val directionalLaunchOrigins: List<Pair<List<String>, LaunchOriginSite>> = listOf(
+        listOf("з північного сходу", "зі сходу-півночі", "с северо-востока", "північний схід", "пн-сх") to
+            LaunchOriginSite("Пн-Сх напрямок", LatLon(51.45, 35.85), LatLon(50.91, 34.80), "sumy", emptyList()),
+        listOf("з півночі", "с севера") to
+            LaunchOriginSite("Північний напрямок", LatLon(52.10, 33.40), LatLon(51.49, 31.29), "chernihiv", emptyList()),
+        listOf("зі сходу", "с востока", "східний напрямок") to
+            LaunchOriginSite("Східний напрямок", LatLon(48.55, 39.75), LatLon(48.46, 35.05), "dnipro", emptyList()),
+        listOf("з півдня", "с юга", "південний напрямок") to
+            LaunchOriginSite("Південний напрямок", LatLon(45.55, 34.25), LatLon(46.97, 32.00), "mykolaiv", emptyList())
+    )
+
     private val keywordCatalog: List<Pair<String, String>> = listOf(
+        "рбпла" to "РБпЛА",
+        "р-бпла" to "РБпЛА",
+        "реактивн" to "Реактивний БпЛА",
+        "високошвидкісн" to "Високошвидкісна ціль",
         "балістик" to "Балістика",
         "баллистик" to "Балістика",
         "іскандер" to "Іскандер",
@@ -142,6 +305,54 @@ object TargetGeoParser {
         return result
     }
 
+    fun containsAnyGeoEntity(text: String): Boolean {
+        val lower = text.lowercase()
+        if (extractLaunchOrigin(lower, classifyThreat(lower)) != null) return true
+        val hasRaion = RaionBoundariesData.raions.any { raion ->
+            raion.aliases.any { alias ->
+                if (alias.length <= 5) findWordStart(lower, alias) >= 0 else lower.contains(alias)
+            }
+        }
+        if (hasRaion) return true
+        val hasOblast = OblastPolygonsData.oblasts.any { oblast ->
+            oblast.aliases.any { alias ->
+                if (alias.length <= 4) findWordStart(lower, alias) >= 0 else lower.contains(alias)
+            }
+        }
+        if (hasOblast) return true
+        return findMentionedCities(lower, emptySet()).isNotEmpty()
+    }
+
+    private fun extractLaunchOrigin(lower: String, threatType: ThreatType): LaunchOriginSite? {
+        for (site in launchOriginCatalog) {
+            for (alias in site.aliases) {
+                val idx = lower.indexOf(alias)
+                if (idx < 0) continue
+                val beforeOk = idx == 0 || !lower[idx - 1].isLetterOrDigit()
+                if (!beforeOk) continue
+                if (site.requiresOriginPreposition) {
+                    val prefixWindow = lower.substring(maxOf(0, idx - 12), idx)
+                    val hasPrep = prefixWindow.endsWith("з ") ||
+                        prefixWindow.endsWith("зі ") ||
+                        prefixWindow.endsWith("із ") ||
+                        prefixWindow.endsWith("из ") ||
+                        prefixWindow.endsWith("від ") ||
+                        prefixWindow.contains("пуск")
+                    if (!hasPrep) continue
+                }
+                return site
+            }
+        }
+        if (threatType == ThreatType.BALLISTIC || threatType == ThreatType.CRUISE_MISSILE) {
+            for ((tokens, site) in directionalLaunchOrigins) {
+                if (tokens.any { lower.contains(it) }) {
+                    return site
+                }
+            }
+        }
+        return null
+    }
+
     fun parseMessage(
         id: String,
         channelUsername: String,
@@ -154,6 +365,18 @@ object TargetGeoParser {
         val lower = rawText.lowercase()
         val threatType = classifyThreat(lower)
         val quantity = extractQuantity(lower)
+        val isReactiveUav = containsAny(
+            lower,
+            "рбпла", "р-бпла", "реактивний бпла", "реактивні бпла", "реактивних бпла",
+            "реактивний дрон", "реактивні дрони", "реактивних дронів", "реактивний шахед"
+        )
+        val isHighSpeed = threatType == ThreatType.BALLISTIC || containsAny(
+            lower,
+            "високошвидкісн", "высокоскоростн", "швидкісна ціль", "швидкісні цілі",
+            "быстрая цель", "скоростная цель", "кинджал", "кинжал", "циркон",
+            "іскандер", "искандер", "х-22", "х-32", "х-47"
+        )
+        val launchOrigin = extractLaunchOrigin(lower, threatType)
 
         val explicitlyMatchedRaions = RaionBoundariesData.raions.filter { raion ->
             raion.aliases.any { alias ->
@@ -176,20 +399,25 @@ object TargetGeoParser {
         var primaryCity = mentionedCities.firstOrNull()
         var targetCity: CityBoundary? = null
 
-        val courseMatch = coursePhraseRegex.find(lower)
-        val courseTargetPhrase = courseMatch?.groupValues?.getOrNull(1)?.trim()
-        if (courseTargetPhrase != null) {
+        val courseMatches = coursePhraseRegex.findAll(lower).toList()
+        for (courseMatch in courseMatches.asReversed()) {
+            val courseTargetPhrase = courseMatch.groupValues.getOrNull(1)?.trim() ?: continue
             val phraseKey = normalizePhraseKey(courseTargetPhrase)
             val courseTokens = phraseKey.split(' ').filter { it.isNotBlank() }
+            var found: CityBoundary? = null
             outer@ for (len in minOf(3, courseTokens.size) downTo 1) {
                 for (i in 0..(courseTokens.size - len)) {
                     val key = courseTokens.subList(i, i + len).joinToString(" ")
                     val cands = aliasIndex[key]
                     if (cands != null) {
-                        targetCity = disambiguateCandidate(cands, preferredOblasts, mentionedCities)
+                        found = disambiguateCandidate(cands, preferredOblasts, mentionedCities)
                         break@outer
                     }
                 }
+            }
+            if (found != null) {
+                targetCity = found
+                break
             }
         }
         if (targetCity == null && mentionedCities.size >= 2) {
@@ -202,15 +430,29 @@ object TargetGeoParser {
 
         // CRITICAL: city "kyiv" alone does NOT restrict alerts to one Kyiv district —
         // city-wide alerts apply to all 10 Kyiv City districts unless specific microdistricts/raions were mentioned!
+        val wholeExplicitOblasts = if (threatType == ThreatType.AIR_ALERT || threatType == ThreatType.ALL_CLEAR) {
+            explicitlyMatchedOblasts
+                .filter { ob -> explicitlyMatchedRaions.none { it.oblastId == ob.id } }
+                .map { it.id }
+                .toSet()
+        } else {
+            emptySet()
+        }
         val specificCityRaionIds = mentionedCities
-            .filter { it.id != "kyiv" }
+            .filter { it.id != "kyiv" && it.oblastId !in wholeExplicitOblasts }
             .map { it.raionId }
         val specificRaionIds = (explicitlyMatchedRaions.map { it.id } + specificCityRaionIds).distinct()
 
-        val matchedOblast = primaryCity?.oblastId?.let { OblastPolygonsData.findOblastById(it) }
+        val rawMatchedOblast = primaryCity?.oblastId?.let { OblastPolygonsData.findOblastById(it) }
             ?: explicitlyMatchedRaions.firstOrNull()?.oblastId?.let { OblastPolygonsData.findOblastById(it) }
             ?: explicitlyMatchedOblasts.firstOrNull()
             ?: if (threatType != ThreatType.INFO) regionHint?.let { OblastPolygonsData.findOblastById(it) } else null
+
+        val matchedOblast = rawMatchedOblast ?: if (threatType == ThreatType.BALLISTIC && launchOrigin != null) {
+            OblastPolygonsData.findOblastById(launchOrigin.defaultBorderOblastId)
+        } else {
+            null
+        }
 
         val mentionedOblastIds = (
             explicitlyMatchedOblasts.map { it.id } +
@@ -220,7 +462,15 @@ object TargetGeoParser {
             listOfNotNull(matchedOblast?.id)
         }
 
-        val coordinate = primaryCity?.center ?: explicitlyMatchedRaions.firstOrNull()?.center ?: matchedOblast?.center
+        val coordinate = primaryCity?.center
+            ?: explicitlyMatchedRaions.firstOrNull()?.center
+            ?: rawMatchedOblast?.center
+            ?: if (threatType == ThreatType.BALLISTIC && launchOrigin != null) {
+                launchOrigin.defaultBorderTargetCoord
+            } else {
+                null
+            }
+
         val resolvedRaionId = when {
             primaryCity != null && primaryCity.id != "kyiv" -> primaryCity.raionId
             explicitlyMatchedRaions.isNotEmpty() -> explicitlyMatchedRaions.first().id
@@ -228,7 +478,6 @@ object TargetGeoParser {
             else -> coordinate?.let { RaionBoundariesData.findNearestRaion(it, matchedOblast?.id)?.id }
         }
 
-        // Ordered point-to-point route extracted from message settlements
         val routeCities = buildList {
             addAll(mentionedCities)
             if (targetCity != null && none { it.id == targetCity.id }) {
@@ -237,6 +486,10 @@ object TargetGeoParser {
         }
         val routePoints = mutableListOf<LatLon>()
         val routeLabels = mutableListOf<String>()
+        if (launchOrigin != null && (threatType == ThreatType.BALLISTIC || threatType == ThreatType.CRUISE_MISSILE)) {
+            routePoints.add(launchOrigin.coord)
+            routeLabels.add(launchOrigin.labelUk)
+        }
         for (rc in routeCities) {
             if (routePoints.isEmpty() || GeoMath.distanceKm(routePoints.last(), rc.center) >= 1.5) {
                 routePoints.add(rc.center)
@@ -248,7 +501,11 @@ object TargetGeoParser {
             routeLabels.add(primaryCity?.nameUk ?: explicitlyMatchedRaions.firstOrNull()?.nameUk ?: matchedOblast?.nameUk ?: "")
         }
 
-        val (headingDeg, headingLabel) = resolveHeading(lower, primaryCity, targetCity)
+        var (headingDeg, headingLabel) = resolveHeading(lower, primaryCity, targetCity)
+        if (headingDeg == null && launchOrigin != null && coordinate != null) {
+            headingDeg = GeoMath.bearingDegrees(launchOrigin.coord, coordinate)
+            headingLabel = "з ${launchOrigin.labelUk}"
+        }
         val matchedKeywords = extractMatchedKeywords(lower)
 
         return ParsedTelegramMessage(
@@ -273,6 +530,10 @@ object TargetGeoParser {
             routePoints = routePoints,
             routeLabels = routeLabels,
             matchedKeywords = matchedKeywords,
+            launchOriginLabel = launchOrigin?.labelUk,
+            launchOriginCoord = launchOrigin?.coord,
+            isReactiveUav = isReactiveUav,
+            isHighSpeed = isHighSpeed,
             isSimulated = isSimulated
         )
     }
@@ -360,20 +621,23 @@ object TargetGeoParser {
 
     private fun classifyThreat(lower: String): ThreatType {
         val hasClear = containsAny(lower, "відбій", "отбой", "чисто", "локаційно чисто", "локационно чисто", "загрози немає", "угрозы нет")
-        val hasBallistic = containsAny(lower, "балістик", "баллистик", "іскандер", "искандер", "кинжал", "кинджал", "х-47", "циркон", "с-300", "с-400", "швидкісна ціль", "быстрая цель")
-        val hasMissile = containsAny(lower, "крилата ракета", "крылатая ракета", "крилаті ракети", "крылатые ракеты", "калібр", "калибр", "х-101", "х-59", "х-69", "х-22", "х-555", "онікс", "оникс", "ракета", "ракети", "ракеты", "ракетна небезпека", "ракетная опасность", "пуск ракет")
+        val hasBallistic = containsAny(lower, "балістик", "баллистик", "іскандер", "искандер", "кинжал", "кинджал", "х-47", "циркон", "с-300", "с-400", "високошвидкісн", "высокоскоростн", "швидкісна ціль", "швидкісні цілі", "быстрая цель", "скоростная цель")
+        val hasMissile = containsAny(lower, "крилата ракета", "крылатая ракета", "крилаті ракети", "крылатые ракеты", "калібр", "калибр", "х-101", "х-59", "х-69", "х-22", "х-32", "х-555", "онікс", "оникс", "ракета", "ракети", "ракеты", "ракетна небезпека", "ракетная опасность", "пуск ракет")
         val hasAviation = containsAny(lower, "міг-31", "миг-31", "ту-95", "ту-22", "су-34", "су-35", "тактичної авіації", "тактической авиации", "зліт", "взлет")
         val hasCab = containsAny(lower, "каб", "умпб", "пуски каб", "авіабомб", "авиабомб")
         val hasRecon = containsAny(lower, "розвід", "развед", "орлан", "zala", "суперкам", "supercam", "ланцет")
-        val hasUav = containsAny(lower, "бпла", "бплa", "шахед", "шахід", "shahed", "мопед", "герань", "ударний дрон", "ударный дрон", "безпілот", "беспилот", "дроны", "дрони", "дрон")
+        val hasUav = containsAny(lower, "рбпла", "р-бпла", "реактивний бпла", "реактивні бпла", "реактивних бпла", "реактивний дрон", "бпла", "бплa", "шахед", "шахід", "shahed", "мопед", "герань", "ударний дрон", "ударный дрон", "безпілот", "беспилот", "дроны", "дрони", "дрон")
         val hasAirAlert = containsAny(
             lower,
             "повітряна тривога", "повітряної тривоги", "повітряну тривогу",
             "воздушная тревога", "воздушной тревоги", "воздушную тревогу",
-            "тривога в", "тривога у", "тривога:", "тревога в", "тревога:",
+            "тривога в", "тривога у", "тривога:", "тривога —", "тривога -",
+            "тревога в", "тревога:", "тревога —", "тревога -",
             "оголошено тривогу", "объявлена тревога",
-            "підвищена небезпека", "загроза для", "угроза для"
-        )
+            "підвищена небезпека", "потенційна загроза",
+            "артобстріл", "артобстрел", "загроза артобстрілу",
+            "загроза для", "угроза для"
+        ) || lower.trim() == "повітряна тривога" || lower.trim() == "тривога"
 
         return when {
             hasBallistic -> ThreatType.BALLISTIC
@@ -583,6 +847,9 @@ object TargetGeoParser {
             }
 
             val destLabel = newest.targetCityNameRu ?: cluster.firstNotNullOfOrNull { it.targetCityNameRu }
+            val destCityId = newest.targetCityId ?: cluster.firstNotNullOfOrNull { it.targetCityId }
+            val originLabel = newest.launchOriginLabel ?: cluster.firstNotNullOfOrNull { it.launchOriginLabel }
+            val originCoord = newest.launchOriginCoord ?: cluster.firstNotNullOfOrNull { it.launchOriginCoord }
             val computedHeadingDeg = newest.headingDegrees
                 ?: cluster.firstNotNullOfOrNull { it.headingDegrees }
                 ?: if (waypoints.size >= 2) {
@@ -603,6 +870,7 @@ object TargetGeoParser {
                 oblastId = newest.oblastId,
                 raionId = newest.raionId,
                 cityId = newest.cityId,
+                targetCityId = destCityId,
                 locationLabel = locationLabel,
                 destinationLabel = destLabel,
                 headingDegrees = computedHeadingDeg,
@@ -614,6 +882,10 @@ object TargetGeoParser {
                 corroboratingChannels = channels,
                 latestSummary = newest.rawText.take(180),
                 matchedKeywords = keywords,
+                launchOriginLabel = originLabel,
+                launchOriginCoord = originCoord,
+                isReactiveUav = cluster.any { it.isReactiveUav },
+                isHighSpeed = cluster.any { it.isHighSpeed },
                 isSimulated = cluster.any { it.isSimulated }
             )
         }
@@ -911,26 +1183,42 @@ object TargetGeoParser {
         return false
     }
 
+    /**
+     * Strict destination-city check: returns true ONLY if the user configured a Home City
+     * AND the threat message explicitly states that destination city (e.g. "РБпЛА на Ірпінь").
+     */
+    fun matchesExplicitHomeCityDestination(
+        target: RadarTarget,
+        home: com.example.data.model.HomeLocation
+    ): Boolean {
+        val homeCityId = home.cityId ?: return false
+        return target.targetCityId != null && target.targetCityId == homeCityId
+    }
+
     fun generateShowcaseMessages(nowMillis: Long): List<ParsedTelegramMessage> {
         val scenarios = listOf(
-            1 to "Повітряна тривога у м. Київ! Увага всім районам столиці.",
-            1 to "2х БпЛА над Оболонь, проліт через Поділ (Виноградар), курс на Печерськ.",
-            2 to "3х БпЛА: Біла Церква -> Узин -> Васильків -> Глеваха, курс на Київ.",
-            2 to "1х БпЛА з боку Бровари через Велика Димерка у бік Троєщина.",
-            1 to "2х ударних БпЛА у районі Кременчук через Сміла, курс на Черкаси.",
-            1 to "Крилата ракета в районі Кропивницький, курс на Умань та Вінниця!",
-            2 to "Пуски КАБ у напрямку Харків та Чугуїв, в укриття!",
-            3 to "4х БпЛА з акваторії моря у бік Одеса та Затока.",
-            4 to "Розвід-БпЛА Орлан у районі Кривий Ріг.",
-            5 to "Зафіксовано зліт МіГ-31К, балістична загроза для Житомир та Рівне.",
-            6 to "Повітряна тривога в Сумський район та Шосткинський район!",
-            8 to "Львів: на даний момент чисто, локаційно загроз немає."
+            1 to "ukrainealarmsignal" to "Загроза балістики з Курська у напрямку Суми та Полтава!",
+            1 to "ukrainealarmsignal" to "РБпЛА в районі Київ, курс на Ірпінь!",
+            1 to "ukrainealarmsignal" to "🟡 Загроза БпЛА в Сумський район та Конотопський район!",
+            1 to "ukrainealarmsignal" to "🔴 Повітряна тривога в Ізюмський район, Куп'янський район, Покровський район, Краматорський район, Запорізький район!",
+            1 to "ukrainealarmsignal" to "🟡 Загроза БпЛА: Харківський район та Богодухівський район",
+            1 to "abk_monitor" to "2х БпЛА в районі Куп'янськ, курс на Харків",
+            2 to "abk_monitor" to "3х БпЛА над Слов'янськ -> Покровськ -> Павлоград",
+            1 to "abk_monitor" to "Крилата ракета в районі Краматорськ, курс на Дніпро!",
+            1 to "abk_monitor" to "Крилата ракета в районі Херсон, курс на Миколаїв!",
+            2 to "abk_monitor" to "2х БпЛА з боку Очаків у напрямку Одеса",
+            2 to "ukrainealarmsignal" to "🔴 Повітряна тривога в Донецька область та Запорізька область",
+            3 to "abk_monitor" to "2х ударних БпЛА у районі Кременчук, курс на Черкаси",
+            4 to "abk_monitor" to "Розвід-БпЛА Орлан у районі Кривий Ріг",
+            6 to "ukrainealarmsignal" to "🟢 Відбій тривоги в Львівська область, чисто"
         )
-        return scenarios.mapIndexed { idx, (minsAgo, text) ->
+        return scenarios.mapIndexed { idx, (meta, text) ->
+            val (minsAgo, ch) = meta
+            val chTitle = if (ch == "ukrainealarmsignal") "єТривога" else "ABK_MONITOR"
             parseMessage(
                 id = "demo_abk_$idx",
-                channelUsername = "abk_monitor",
-                channelTitle = "ABK_MONITOR",
+                channelUsername = ch,
+                channelTitle = chTitle,
                 regionHint = null,
                 rawText = text,
                 timestampMillis = nowMillis - minsAgo * 60_000L,

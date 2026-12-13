@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -23,12 +24,15 @@ import com.example.data.geo.GeoMath
 import com.example.data.geo.LatLon
 import com.example.data.model.RadarTarget
 import com.example.data.model.ThreatType
+import com.example.ui.theme.InterFontFamily
 import com.example.ui.theme.JetBrainsMonoFontFamily
-import com.example.ui.theme.RadarCyan
+import com.example.ui.theme.RadarAmber
 import com.example.ui.theme.RadarDeepBg
 import com.example.ui.theme.RadarGreen
 import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
@@ -167,48 +171,6 @@ internal fun computeSegmentHeading(target: RadarTarget, motionPhase: Float): Flo
     return target.headingDegrees
 }
 
-internal fun DrawScope.drawRadarSweepOverlay(
-    centerScreen: Offset,
-    sweepAngleDeg: Float,
-    accentColor: Color,
-    maxRadiusPx: Float
-) {
-    if (!isInsideCanvas(centerScreen, size, margin = maxRadiusPx)) return
-
-    val ringRatios = floatArrayOf(0.28f, 0.56f, 0.85f)
-    for (ratio in ringRatios) {
-        drawCircle(
-            color = accentColor.copy(alpha = 0.08f),
-            radius = maxRadiusPx * ratio,
-            center = centerScreen,
-            style = Stroke(
-                width = 1.0f,
-                pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 8f))
-            )
-        )
-    }
-
-    rotate(degrees = sweepAngleDeg, pivot = centerScreen) {
-        drawCircle(
-            brush = Brush.sweepGradient(
-                0.0f to Color.Transparent,
-                0.82f to Color.Transparent,
-                0.96f to accentColor.copy(alpha = 0.055f),
-                1.0f to accentColor.copy(alpha = 0.13f),
-                center = centerScreen
-            ),
-            radius = maxRadiusPx * 0.85f,
-            center = centerScreen
-        )
-        drawLine(
-            color = accentColor.copy(alpha = 0.15f),
-            start = centerScreen,
-            end = Offset(centerScreen.x + maxRadiusPx * 0.85f, centerScreen.y),
-            strokeWidth = 1.1f
-        )
-    }
-}
-
 internal class ScaleBarLayoutCache(textMeasurer: TextMeasurer) {
     val northLayout: TextLayoutResult = textMeasurer.measure(
         text = "N",
@@ -233,6 +195,21 @@ internal class ScaleBarLayoutCache(textMeasurer: TextMeasurer) {
         }
 }
 
+internal class ClusterBadgeLayoutCache(textMeasurer: TextMeasurer) {
+    private val style = TextStyle(
+        fontFamily = InterFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 10.sp,
+        color = TextPrimary
+    )
+    val countLayouts: Map<Int, TextLayoutResult> = (2..25).associateWith { n ->
+        textMeasurer.measure(text = n.toString(), style = style)
+    }
+    val plusLayout: TextLayoutResult = textMeasurer.measure(text = "25+", style = style)
+
+    fun layoutFor(count: Int): TextLayoutResult = countLayouts[count] ?: plusLayout
+}
+
 internal fun DrawScope.drawGeodesicScaleBarAndCompassCached(
     cache: ScaleBarLayoutCache,
     projection: CameraProjection
@@ -250,56 +227,302 @@ internal fun DrawScope.drawGeodesicScaleBarAndCompassCached(
     if (pxPerKm <= 0.05f) return
 
     val candidatesKm = intArrayOf(200, 100, 50, 25, 10, 5, 2, 1)
-    val targetPx = 74.dp.toPx()
+    val targetPx = 68.dp.toPx()
     val chosenKm = candidatesKm.minByOrNull { abs(it * pxPerKm - targetPx) } ?: 50
-    val barPx = (chosenKm * pxPerKm).coerceIn(36f, 136.dp.toPx())
+    val barPx = (chosenKm * pxPerKm).coerceIn(34f, 128.dp.toPx())
 
-    val startX = 14.dp.toPx()
+    val startX = 74.dp.toPx()
     val baseY = size.height - 96.dp.toPx()
-    val tickH = 5.dp.toPx()
+    val tickH = 4.dp.toPx()
 
-    val compassWidth = 24.dp.toPx()
-    val totalPillW = compassWidth + barPx + 22.dp.toPx()
+    val compassWidth = 22.dp.toPx()
+    val totalPillW = compassWidth + barPx + 18.dp.toPx()
     drawRoundRect(
-        color = Color(0xCC060D1A),
-        topLeft = Offset(startX - 6f, baseY - 24f),
-        size = Size(totalPillW, 34f),
+        color = Color(0xD615171D),
+        topLeft = Offset(startX - 6f, baseY - 22f),
+        size = Size(totalPillW, 30f),
         cornerRadius = CornerRadius(10f, 10f)
     )
     drawRoundRect(
-        color = Color(0x4D38BDF8),
-        topLeft = Offset(startX - 6f, baseY - 24f),
-        size = Size(totalPillW, 34f),
+        color = Color(0x55474D5C),
+        topLeft = Offset(startX - 6f, baseY - 22f),
+        size = Size(totalPillW, 30f),
         cornerRadius = CornerRadius(10f, 10f),
         style = Stroke(width = 1f)
     )
 
-    val compassX = startX + 8.dp.toPx()
+    val compassX = startX + 7.dp.toPx()
     val compassY = baseY - 7f
     val arrow = Path().apply {
-        moveTo(compassX, compassY - 9f)
-        lineTo(compassX + 4.5f, compassY + 3f)
+        moveTo(compassX, compassY - 8f)
+        lineTo(compassX + 4f, compassY + 2.5f)
         lineTo(compassX, compassY + 0.5f)
-        lineTo(compassX - 4.5f, compassY + 3f)
+        lineTo(compassX - 4f, compassY + 2.5f)
         close()
     }
-    drawPath(arrow, color = RadarGreen)
+    drawPath(arrow, color = RadarAmber)
     drawText(
         cache.northLayout,
-        topLeft = Offset(compassX - cache.northLayout.size.width / 2f, compassY + 3.5f)
+        topLeft = Offset(compassX - cache.northLayout.size.width / 2f, compassY + 3f)
     )
 
     val barStartX = startX + compassWidth + 2.dp.toPx()
-    drawLine(RadarCyan, Offset(barStartX, baseY), Offset(barStartX + barPx, baseY), strokeWidth = 2.0f)
-    drawLine(RadarCyan, Offset(barStartX, baseY - tickH), Offset(barStartX, baseY + 1f), strokeWidth = 2.0f)
-    drawLine(RadarCyan, Offset(barStartX + barPx, baseY - tickH), Offset(barStartX + barPx, baseY + 1f), strokeWidth = 2.0f)
+    drawLine(TextSecondary, Offset(barStartX, baseY), Offset(barStartX + barPx, baseY), strokeWidth = 1.8f)
+    drawLine(TextSecondary, Offset(barStartX, baseY - tickH), Offset(barStartX, baseY + 1f), strokeWidth = 1.8f)
+    drawLine(TextSecondary, Offset(barStartX + barPx, baseY - tickH), Offset(barStartX + barPx, baseY + 1f), strokeWidth = 1.8f)
 
     cache.distanceLayouts[chosenKm]?.let { layout ->
         drawText(
             textLayoutResult = layout,
-            topLeft = Offset(barStartX + (barPx - layout.size.width) / 2f, baseY - layout.size.height - 4f)
+            topLeft = Offset(barStartX + (barPx - layout.size.width) / 2f, baseY - layout.size.height - 3f)
         )
     }
+}
+
+/**
+ * Draws a sleek curved Небосхил/єТривога-style directional trajectory wake behind the target
+ * with smooth alpha fade and animated forward-rippling directional chevrons (`▸`).
+ * Zero per-frame Path allocations.
+ */
+internal fun DrawScope.drawCurvedChevronTrail(
+    head: Offset,
+    headingDeg: Float,
+    color: Color,
+    lengthPx: Float,
+    curveBendSign: Float = 1f,
+    wavePhase: Float = 0f
+) {
+    val rad = Math.toRadians((headingDeg - 90f).toDouble())
+    val dirX = cos(rad).toFloat()
+    val dirY = sin(rad).toFloat()
+    val tail = Offset(head.x - dirX * lengthPx, head.y - dirY * lengthPx)
+
+    val perpX = -dirY
+    val perpY = dirX
+    val bend = lengthPx * 0.16f * curveBendSign
+    val ctrl = Offset(
+        x = (tail.x + head.x) * 0.5f + perpX * bend,
+        y = (tail.y + head.y) * 0.5f + perpY * bend
+    )
+
+    val segments = 10
+    var prev = tail
+    for (i in 1..segments) {
+        val t = i / segments.toFloat()
+        val omt = 1f - t
+        val next = Offset(
+            x = omt * omt * tail.x + 2f * omt * t * ctrl.x + t * t * head.x,
+            y = omt * omt * tail.y + 2f * omt * t * ctrl.y + t * t * head.y
+        )
+        val wave = 0.78f + 0.22f * sin(wavePhase * 6.28318f - t * 4.5f)
+        val segAlpha = ((t * t) * 0.88f * wave).coerceIn(0f, 0.96f)
+        drawLine(
+            color = color.copy(alpha = segAlpha * 0.32f),
+            start = prev,
+            end = next,
+            strokeWidth = 5.4f,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = color.copy(alpha = segAlpha),
+            start = prev,
+            end = next,
+            strokeWidth = 2.0f,
+            cap = StrokeCap.Round
+        )
+        prev = next
+    }
+
+    val chevronTs = floatArrayOf(0.26f, 0.52f, 0.78f)
+    for (t in chevronTs) {
+        val omt = 1f - t
+        val pt = Offset(
+            x = omt * omt * tail.x + 2f * omt * t * ctrl.x + t * t * head.x,
+            y = omt * omt * tail.y + 2f * omt * t * ctrl.y + t * t * head.y
+        )
+        val tx = 2f * omt * (ctrl.x - tail.x) + 2f * t * (head.x - ctrl.x)
+        val ty = 2f * omt * (ctrl.y - tail.y) + 2f * t * (head.y - ctrl.y)
+        val angle = atan2(ty.toDouble(), tx.toDouble())
+        val wingLen = 5.6f
+        val wingSpread = 0.56
+        val leftWing = Offset(
+            x = pt.x - (cos(angle - wingSpread) * wingLen).toFloat(),
+            y = pt.y - (sin(angle - wingSpread) * wingLen).toFloat()
+        )
+        val rightWing = Offset(
+            x = pt.x - (cos(angle + wingSpread) * wingLen).toFloat(),
+            y = pt.y - (sin(angle + wingSpread) * wingLen).toFloat()
+        )
+        val waveBoost = (0.5f + 0.5f * sin(wavePhase * 6.28318f - t * 6.28318f))
+        val chevAlpha = ((0.40f + t * 0.44f) + waveBoost * 0.16f).coerceIn(0f, 1.0f)
+        drawLine(
+            color = color.copy(alpha = chevAlpha),
+            start = leftWing,
+            end = pt,
+            strokeWidth = 2.15f,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = color.copy(alpha = chevAlpha),
+            start = rightWing,
+            end = pt,
+            strokeWidth = 2.15f,
+            cap = StrokeCap.Round
+        )
+    }
+}
+
+/**
+ * Draws an animated parabolic ballistic launch trajectory arc from TEL origin (`from`)
+ * to threat target zone (`to`) with a traveling luminous pulse bead.
+ */
+internal fun DrawScope.drawBallisticLaunchArc(
+    from: Offset,
+    to: Offset,
+    color: Color,
+    pulse: Float
+) {
+    val dx = to.x - from.x
+    val dy = to.y - from.y
+    val dist = hypot(dx, dy)
+    if (dist < 10f) return
+
+    // Arc bows upward (negative Y on screen) proportional to distance for true ballistic loft feel
+    val lift = (dist * 0.24f).coerceIn(18f, 92f)
+    val ctrl = Offset(
+        x = (from.x + to.x) * 0.5f,
+        y = min(from.y, to.y) - lift
+    )
+
+    val steps = 14
+    var prev = from
+    for (i in 1..steps) {
+        val t = i / steps.toFloat()
+        val omt = 1f - t
+        val next = Offset(
+            x = omt * omt * from.x + 2f * omt * t * ctrl.x + t * t * to.x,
+            y = omt * omt * from.y + 2f * omt * t * ctrl.y + t * t * to.y
+        )
+        // Dashed look cleanly without PathEffect allocations
+        if (i % 2 == 1) {
+            drawLine(
+                color = color.copy(alpha = 0.28f),
+                start = prev,
+                end = next,
+                strokeWidth = 4.6f,
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                color = color.copy(alpha = 0.78f),
+                start = prev,
+                end = next,
+                strokeWidth = 1.9f,
+                cap = StrokeCap.Round
+            )
+        }
+        prev = next
+    }
+
+    // Traveling ballistic pulse bead along arc
+    val bt = pulse.coerceIn(0f, 1f)
+    val omtB = 1f - bt
+    val bead = Offset(
+        x = omtB * omtB * from.x + 2f * omtB * bt * ctrl.x + bt * bt * to.x,
+        y = omtB * omtB * from.y + 2f * omtB * bt * ctrl.y + bt * bt * to.y
+    )
+    drawCircle(color = color.copy(alpha = 0.35f), radius = 7.5f, center = bead)
+    drawCircle(color = Color(0xFFFFD6DF), radius = 3.2f, center = bead)
+}
+
+/**
+ * Draws a crisp tactical ballistic TEL (Iskander-style armored launcher vehicle) icon
+ * at the launch origin coordinate with elevated missile rail & expanding launch shockwave.
+ */
+internal fun DrawScope.drawBallisticLauncherVehicle(
+    center: Offset,
+    headingDeg: Float,
+    color: Color,
+    pulse: Float,
+    scale: Float = 1.0f
+) {
+    val s = scale.coerceIn(0.85f, 1.45f)
+    // Shockwave launch rings
+    val ring1R = (13f + pulse * 17f) * s
+    drawCircle(
+        color = color.copy(alpha = (1f - pulse) * 0.48f),
+        radius = ring1R,
+        center = center,
+        style = Stroke(width = 1.8f)
+    )
+    drawCircle(
+        color = Color(0xEB15171D),
+        radius = 12.5f * s,
+        center = center
+    )
+    drawCircle(
+        color = color.copy(alpha = 0.85f),
+        radius = 12.5f * s,
+        center = center,
+        style = Stroke(width = 1.5f)
+    )
+
+    // Face chassis left or right toward target bearing
+    val facingRight = headingDeg in 0f..180f
+    val dir = if (facingRight) 1f else -1f
+
+    // Truck lower chassis + cab silhouette
+    val cx = center.x
+    val cy = center.y + 3.2f * s
+    drawRoundRect(
+        color = Color(0xFF94A3B8),
+        topLeft = Offset(cx - 8.5f * s, cy - 3.2f * s),
+        size = Size(17f * s, 4.0f * s),
+        cornerRadius = CornerRadius(1.5f * s, 1.5f * s)
+    )
+    // Armored cab at front
+    val cabX = if (facingRight) cx + 4.0f * s else cx - 8.5f * s
+    drawRoundRect(
+        color = Color(0xFFCBD5E1),
+        topLeft = Offset(cabX, cy - 6.6f * s),
+        size = Size(4.6f * s, 4.0f * s),
+        cornerRadius = CornerRadius(1.2f * s, 1.2f * s)
+    )
+    // Four heavy axle wheels
+    val wheelOffsets = floatArrayOf(-6.2f, -2.0f, 2.2f, 6.4f)
+    for (wx in wheelOffsets) {
+        drawCircle(
+            color = Color(0xFF0B0D11),
+            radius = 1.75f * s,
+            center = Offset(cx + wx * s, cy + 1.6f * s)
+        )
+        drawCircle(
+            color = Color(0xFF64748B),
+            radius = 0.85f * s,
+            center = Offset(cx + wx * s, cy + 1.6f * s)
+        )
+    }
+
+    // Elevated tactical ballistic missile rail angled up at ~42 degrees toward firing direction
+    val railBase = Offset(cx - 4.0f * dir * s, cy - 3.2f * s)
+    val railTip = Offset(cx + 6.5f * dir * s, cy - 11.8f * s)
+    drawLine(
+        color = Color(0xFFE2E8F0),
+        start = railBase,
+        end = railTip,
+        strokeWidth = 3.2f * s,
+        cap = StrokeCap.Round
+    )
+    // Red warhead tip + launch flash
+    drawCircle(
+        color = color,
+        radius = 2.4f * s,
+        center = railTip
+    )
+    drawCircle(
+        color = color.copy(alpha = 0.45f + 0.4f * sin(pulse * 6.28318f)),
+        radius = 4.2f * s,
+        center = railTip
+    )
 }
 
 internal fun DrawScope.drawTrajectoryVector(
@@ -313,50 +536,30 @@ internal fun DrawScope.drawTrajectoryVector(
         origin.x + (cos(rad) * lengthPx).toFloat(),
         origin.y + (sin(rad) * lengthPx).toFloat()
     )
-    val spread = 0.24
-    val cone1 = Offset(
-        origin.x + (cos(rad - spread) * lengthPx * 0.92).toFloat(),
-        origin.y + (sin(rad - spread) * lengthPx * 0.92).toFloat()
-    )
-    val cone2 = Offset(
-        origin.x + (cos(rad + spread) * lengthPx * 0.92).toFloat(),
-        origin.y + (sin(rad + spread) * lengthPx * 0.92).toFloat()
-    )
-    val conePath = Path().apply {
-        moveTo(origin.x, origin.y)
-        lineTo(cone1.x, cone1.y)
-        lineTo(cone2.x, cone2.y)
-        close()
-    }
-    drawPath(
-        path = conePath,
-        brush = Brush.radialGradient(
-            colors = listOf(color.copy(alpha = 0.20f), color.copy(alpha = 0.02f)),
-            center = origin,
-            radius = lengthPx
-        )
-    )
-
     drawLine(
-        color = color.copy(alpha = 0.88f),
+        color = color.copy(alpha = 0.42f),
         start = origin,
         end = end,
-        strokeWidth = 2.2f,
-        pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 5f))
+        strokeWidth = 1.6f,
+        pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f))
     )
-    val headSize = 9.0f
+    val headSize = 7.0f
     val left = Offset(
-        end.x - (cos(rad - 0.45) * headSize).toFloat(),
-        end.y - (sin(rad - 0.45) * headSize).toFloat()
+        end.x - (cos(rad - 0.48) * headSize).toFloat(),
+        end.y - (sin(rad - 0.48) * headSize).toFloat()
     )
     val right = Offset(
-        end.x - (cos(rad + 0.45) * headSize).toFloat(),
-        end.y - (sin(rad + 0.45) * headSize).toFloat()
+        end.x - (cos(rad + 0.48) * headSize).toFloat(),
+        end.y - (sin(rad + 0.48) * headSize).toFloat()
     )
-    drawLine(color, end, left, strokeWidth = 2.2f, cap = StrokeCap.Round)
-    drawLine(color, end, right, strokeWidth = 2.2f, cap = StrokeCap.Round)
+    drawLine(color.copy(alpha = 0.72f), end, left, strokeWidth = 1.8f, cap = StrokeCap.Round)
+    drawLine(color.copy(alpha = 0.72f), end, right, strokeWidth = 1.8f, cap = StrokeCap.Round)
 }
 
+/**
+ * Draws crisp єТривога-style outlined target silhouettes (delta-wing Shahed drone,
+ * swept-fin missile, CAB diamond) directly on the map without bulky ring backgrounds.
+ */
 internal fun DrawScope.drawTargetGlyph(
     center: Offset,
     threatType: ThreatType,
@@ -364,59 +567,107 @@ internal fun DrawScope.drawTargetGlyph(
     color: Color,
     scale: Float = 1.0f
 ) {
-    val circleR = 13.0f * scale
-    drawCircle(
-        color = color.copy(alpha = 0.14f),
-        radius = circleR * 1.45f,
-        center = center
-    )
-    drawCircle(color = RadarDeepBg.copy(alpha = 0.92f), radius = circleR, center = center)
-    drawCircle(
-        color = color.copy(alpha = 0.96f),
-        radius = circleR,
-        center = center,
-        style = Stroke(width = (1.9f * scale).coerceIn(1.4f, 3.0f))
-    )
+    val s = scale.coerceIn(0.85f, 1.85f)
+    val outlineColor = Color(0xFF0E0F13)
 
     rotate(degrees = headingDeg, pivot = center) {
         when (threatType) {
             ThreatType.UAV, ThreatType.RECON_DRONE -> {
                 val delta = Path().apply {
-                    moveTo(center.x, center.y - 8.5f * scale)
-                    lineTo(center.x + 7.5f * scale, center.y + 6.2f * scale)
-                    lineTo(center.x, center.y + 3.0f * scale)
-                    lineTo(center.x - 7.5f * scale, center.y + 6.2f * scale)
+                    moveTo(center.x, center.y - 11.5f * s)
+                    lineTo(center.x + 10.5f * s, center.y + 6.5f * s)
+                    lineTo(center.x + 2.2f * s, center.y + 5.2f * s)
+                    lineTo(center.x, center.y + 8.6f * s)
+                    lineTo(center.x - 2.2f * s, center.y + 5.2f * s)
+                    lineTo(center.x - 10.5f * s, center.y + 6.5f * s)
                     close()
                 }
-                drawPath(delta, color = color)
+                drawPath(
+                    path = delta,
+                    color = outlineColor,
+                    style = Stroke(width = 3.4f * s, join = StrokeJoin.Round, cap = StrokeCap.Round)
+                )
+                drawPath(path = delta, color = color)
+                drawLine(
+                    color = Color(0x8816171C),
+                    start = Offset(center.x, center.y - 7.5f * s),
+                    end = Offset(center.x, center.y + 5.0f * s),
+                    strokeWidth = 1.2f * s,
+                    cap = StrokeCap.Round
+                )
             }
             ThreatType.CRUISE_MISSILE, ThreatType.BALLISTIC -> {
                 val missile = Path().apply {
-                    moveTo(center.x, center.y - 9.5f * scale)
-                    lineTo(center.x + 4.2f * scale, center.y)
-                    lineTo(center.x + 5.2f * scale, center.y + 7.2f * scale)
-                    lineTo(center.x, center.y + 4.0f * scale)
-                    lineTo(center.x - 5.2f * scale, center.y + 7.2f * scale)
-                    lineTo(center.x - 4.2f * scale, center.y)
+                    moveTo(center.x, center.y - 13.0f * s)
+                    lineTo(center.x + 3.2f * s, center.y - 6.0f * s)
+                    lineTo(center.x + 3.5f * s, center.y + 3.2f * s)
+                    lineTo(center.x + 7.2f * s, center.y + 8.2f * s)
+                    lineTo(center.x + 2.5f * s, center.y + 7.2f * s)
+                    lineTo(center.x + 1.8f * s, center.y + 10.2f * s)
+                    lineTo(center.x - 1.8f * s, center.y + 10.2f * s)
+                    lineTo(center.x - 2.5f * s, center.y + 7.2f * s)
+                    lineTo(center.x - 7.2f * s, center.y + 8.2f * s)
+                    lineTo(center.x - 3.5f * s, center.y + 3.2f * s)
+                    lineTo(center.x - 3.2f * s, center.y - 6.0f * s)
                     close()
                 }
-                drawPath(missile, color = color)
+                drawPath(
+                    path = missile,
+                    color = outlineColor,
+                    style = Stroke(width = 3.6f * s, join = StrokeJoin.Round, cap = StrokeCap.Round)
+                )
+                drawPath(path = missile, color = color)
+                // White accent band like єТривога missile badge
+                drawLine(
+                    color = Color(0xDDFFFFFF),
+                    start = Offset(center.x - 2.4f * s, center.y + 1.8f * s),
+                    end = Offset(center.x + 2.4f * s, center.y + 1.8f * s),
+                    strokeWidth = 1.5f * s
+                )
+                drawLine(
+                    color = Color(0x99FFFFFF),
+                    start = Offset(center.x - 2.0f * s, center.y - 2.5f * s),
+                    end = Offset(center.x + 2.0f * s, center.y - 2.5f * s),
+                    strokeWidth = 1.1f * s
+                )
             }
             ThreatType.CAB_GLIDE_BOMB -> {
                 val cab = Path().apply {
-                    moveTo(center.x, center.y - 7.5f * scale)
-                    lineTo(center.x + 7.5f * scale, center.y)
-                    lineTo(center.x, center.y + 7.5f * scale)
-                    lineTo(center.x - 7.5f * scale, center.y)
+                    moveTo(center.x, center.y - 9.5f * s)
+                    lineTo(center.x + 8.5f * s, center.y)
+                    lineTo(center.x, center.y + 9.5f * s)
+                    lineTo(center.x - 8.5f * s, center.y)
                     close()
                 }
-                drawPath(cab, color = color)
+                drawPath(
+                    path = cab,
+                    color = outlineColor,
+                    style = Stroke(width = 3.2f * s, join = StrokeJoin.Round)
+                )
+                drawPath(path = cab, color = color)
             }
             else -> {
-                drawCircle(color = color, radius = 5.2f * scale, center = center)
+                drawCircle(color = outlineColor, radius = 7.4f * s, center = center)
+                drawCircle(color = color, radius = 5.6f * s, center = center)
             }
         }
     }
+}
+
+internal fun DrawScope.drawClusterBadge(
+    center: Offset,
+    layout: TextLayoutResult,
+    scale: Float = 1.0f
+) {
+    val r = 10.5f * scale.coerceIn(0.85f, 1.25f)
+    drawCircle(color = Color(0xF5191B22), radius = r, center = center)
+    drawCircle(
+        color = Color(0xFF5D6372),
+        radius = r,
+        center = center,
+        style = Stroke(width = 1.4f)
+    )
+    drawPreMeasuredCenteredLabel(layout = layout, center = center, color = TextPrimary)
 }
 
 internal fun DrawScope.drawPreMeasuredCenteredLabel(
@@ -445,7 +696,7 @@ internal fun DrawScope.drawCachedPillTag(
     val h = layout.size.height + padV * 2
     val topLeft = Offset(anchor.x - w / 2f, anchor.y - h / 2f)
     drawRoundRect(
-        color = Color(0xE6060D1A),
+        color = Color(0xEB15171D),
         topLeft = topLeft,
         size = Size(w, h),
         cornerRadius = CornerRadius(8f, 8f)
@@ -486,3 +737,4 @@ internal fun containsPlanar(poly: List<Offset>, bounds: Rect, pt: Offset): Boole
 internal fun isInsideCanvas(pt: Offset, size: Size, margin: Float = 30f): Boolean {
     return pt.x in -margin..(size.width + margin) && pt.y in -margin..(size.height + margin)
 }
+

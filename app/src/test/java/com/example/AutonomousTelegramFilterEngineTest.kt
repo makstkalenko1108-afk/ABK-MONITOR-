@@ -169,4 +169,77 @@ class AutonomousTelegramFilterEngineTest {
         assertEquals(3, seg.routePoints.size)
         assertTrue(seg.routeLabels.containsAll(listOf("Біла Церква", "Васильків", "Київ")))
     }
+
+    @Test
+    fun parsesEtryvogaMultiLineAlertsAndDoesNotMisparsTimeMinutesAsQuantity() {
+        val now = 1_700_000_000_000L
+        val etryvogaChannel = com.example.data.telegram.DefaultChannelsCatalog.builtInChannels
+            .firstOrNull { it.username == "ukrainealarmsignal" }
+        assertNotNull("Expected @UkraineAlarmSignal in built-in catalog", etryvogaChannel)
+        assertTrue(etryvogaChannel!!.isEnabled)
+        assertTrue(AutonomousTelegramFilterEngine.popularChannelUsernames.contains("ukrainealarmsignal"))
+
+        val multiLineAlert = """
+            🔴 14:17 Повітряна тривога
+            📍 Сумський район
+            📍 Конотопський район
+            👉 t.me/UkraineAlarmSignal
+        """.trimIndent()
+        val alertDecision = AutonomousTelegramFilterEngine.filterAndParsePost(
+            id = "etryvoga_1",
+            channelUsername = "ukrainealarmsignal",
+            channelTitle = "єТривога",
+            regionHint = null,
+            rawText = multiLineAlert,
+            timestampMillis = now - 20_000L
+        )
+        assertTrue(alertDecision.accepted)
+        assertEquals(2, alertDecision.segments.size)
+        assertTrue(alertDecision.segments.all { it.threatType == ThreatType.AIR_ALERT })
+        assertTrue(alertDecision.segments.any { it.raionId == "r_sum_sumy" })
+        assertTrue(alertDecision.segments.any { it.raionId == "r_sum_konotop" })
+
+        val timestampedUav = AutonomousTelegramFilterEngine.filterAndParsePost(
+            id = "etryvoga_uav_1",
+            channelUsername = "ukrainealarmsignal",
+            channelTitle = "єТривога",
+            regionHint = null,
+            rawText = "14:17 БпЛА на Харків",
+            timestampMillis = now - 15_000L
+        )
+        assertTrue(timestampedUav.accepted)
+        val uavSeg = timestampedUav.segments.first()
+        assertEquals(ThreatType.UAV, uavSeg.threatType)
+        assertEquals(1, uavSeg.quantity)
+        assertEquals("kharkiv", uavSeg.cityId)
+    }
+
+    @Test
+    fun filtersAndAcceptsReactiveUavAndBallisticOriginMessages() {
+        val now = 1_700_000_000_000L
+        val reactiveDecision = AutonomousTelegramFilterEngine.filterAndParsePost(
+            id = "rbpla_1",
+            channelUsername = "abk_monitor",
+            channelTitle = "ABK_MONITOR",
+            regionHint = null,
+            rawText = "⚠️ РБпЛА на Ірпінь",
+            timestampMillis = now - 10_000L
+        )
+        assertTrue(reactiveDecision.accepted)
+        assertTrue(reactiveDecision.segments.first().isReactiveUav)
+        assertEquals("irpin", reactiveDecision.segments.first().targetCityId)
+
+        val ballisticOriginDecision = AutonomousTelegramFilterEngine.filterAndParsePost(
+            id = "bal_origin_1",
+            channelUsername = "ukrainealarmsignal",
+            channelTitle = "єТривога",
+            regionHint = null,
+            rawText = "Загроза балістики з Курська!",
+            timestampMillis = now - 5_000L
+        )
+        assertTrue(ballisticOriginDecision.accepted)
+        assertEquals(ThreatType.BALLISTIC, ballisticOriginDecision.segments.first().threatType)
+        assertNotNull(ballisticOriginDecision.segments.first().launchOriginCoord)
+    }
 }
+

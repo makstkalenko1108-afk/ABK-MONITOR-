@@ -90,6 +90,10 @@ data class ParsedTelegramMessage(
     val routePoints: List<LatLon> = emptyList(),
     val routeLabels: List<String> = emptyList(),
     val matchedKeywords: List<String> = emptyList(),
+    val launchOriginLabel: String? = null,
+    val launchOriginCoord: LatLon? = null,
+    val isReactiveUav: Boolean = false,
+    val isHighSpeed: Boolean = false,
     val isSimulated: Boolean = false
 )
 
@@ -109,6 +113,7 @@ data class RadarTarget(
     val oblastId: String?,
     val raionId: String?,
     val cityId: String?,
+    val targetCityId: String? = null,
     val locationLabel: String,
     val destinationLabel: String?,
     val headingDegrees: Float?,
@@ -120,6 +125,10 @@ data class RadarTarget(
     val corroboratingChannels: List<String>,
     val latestSummary: String,
     val matchedKeywords: List<String> = emptyList(),
+    val launchOriginLabel: String? = null,
+    val launchOriginCoord: LatLon? = null,
+    val isReactiveUav: Boolean = false,
+    val isHighSpeed: Boolean = false,
     val nextApproachingEtaMinutes: Int? = null,
     val nextApproachingTimeMillis: Long? = null,
     val nextApproachingRegionLabel: String? = null,
@@ -177,14 +186,15 @@ data class MapLayersConfig(
     val showNationalBorder: Boolean = true,
     val showOblastBorders: Boolean = true,
     val showRaionBorders: Boolean = true,
-    val showCityBoundaries: Boolean = true,
-    val showCityLabels: Boolean = true,
+    val showCityBoundaries: Boolean = false,
+    val showCityLabels: Boolean = false,
     val showRiversAndGrid: Boolean = true,
     val showTrajectoryVectors: Boolean = true,
     val showAlertFills: Boolean = true
 )
 
 enum class AlertSoundProfile(val labelRu: String) {
+    SOFT_CHIME("Спокійний тон"),
     TACTICAL_BEEP("Тактичний пінг"),
     AIR_SIREN("Сирена тривоги"),
     SYSTEM_ALARM("Системний звук"),
@@ -225,7 +235,9 @@ data class HomeRelevance(
 
 data class AlertSettings(
     val soundAlertsEnabled: Boolean = true,
-    val soundProfile: AlertSoundProfile = AlertSoundProfile.TACTICAL_BEEP,
+    val voiceAlertsEnabled: Boolean = true,
+    val backgroundMonitoringEnabled: Boolean = true,
+    val soundProfile: AlertSoundProfile = AlertSoundProfile.SOFT_CHIME,
     val alertVolumePercent: Int = 80,
     val notificationsEnabled: Boolean = true,
     val scopeMode: AlertScopeMode = AlertScopeMode.ALL_UKRAINE,
