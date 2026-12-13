@@ -604,5 +604,76 @@ class TargetGeoParserTest {
         assertEquals(RegionAlertState.WARNING, fusion.raionStatuses[buchaRaion]?.alertState)
         assertEquals(RegionAlertState.WARNING, fusion.oblastStatuses["kyiv_oblast"]?.alertState)
     }
+
+    @Test
+    fun authoritativeAlertChannelsRestrictsAlertsAndAllClearsToUkraineAlarmSignal() {
+        val now = 1_700_000_000_000L
+
+        val nonAuthSumyAlert = TargetGeoParser.parseMessage(
+            id = "other_sumy",
+            channelUsername = "air_alert_ua",
+            channelTitle = "Other Alert",
+            regionHint = null,
+            rawText = "🔴 Повітряна тривога: Сумська область",
+            timestampMillis = now - 60_000L
+        )
+        val authOdesaAlert = TargetGeoParser.parseMessage(
+            id = "uas_odesa",
+            channelUsername = "ukrainealarmsignal",
+            channelTitle = "UkraineAlarmSignal",
+            regionHint = null,
+            rawText = "🔴 Повітряна тривога: Одеська область",
+            timestampMillis = now - 50_000L
+        )
+        val nonAuthOdesaClear = TargetGeoParser.parseMessage(
+            id = "other_odesa_clear",
+            channelUsername = "air_alert_ua",
+            channelTitle = "Other Alert",
+            regionHint = null,
+            rawText = "🟢 Відбій повітряної тривоги: Одеська область",
+            timestampMillis = now - 20_000L
+        )
+        val kpszsuUav = TargetGeoParser.parseMessage(
+            id = "kpszsu_uav_poltava",
+            channelUsername = "kpszsu",
+            channelTitle = "ПС ЗСУ",
+            regionHint = null,
+            rawText = "БпЛА в районі Полтава",
+            timestampMillis = now - 15_000L
+        )
+
+        val fusion1 = TargetGeoParser.fuseTargets(
+            messages = listOf(nonAuthSumyAlert, authOdesaAlert, nonAuthOdesaClear, kpszsuUav),
+            channelWeights = mapOf("ukrainealarmsignal" to 2.5f, "air_alert_ua" to 1.3f, "kpszsu" to 1.8f),
+            nowMillis = now,
+            retentionMinutes = 35,
+            alertAuthoritativeChannels = setOf("ukrainealarmsignal")
+        )
+
+        // Non-authoritative AIR_ALERT is ignored; authoritative Odesa alert ignores non-authoritative ALL_CLEAR
+        assertEquals(RegionAlertState.CLEAR, fusion1.oblastStatuses["sumy"]?.alertState)
+        assertEquals(RegionAlertState.CRITICAL, fusion1.oblastStatuses["odesa"]?.alertState)
+        // Operational UAV targets from other channels still appear normally
+        assertTrue(fusion1.targets.any { it.oblastId == "poltava" && it.threatType == ThreatType.UAV })
+        assertEquals(RegionAlertState.WARNING, fusion1.oblastStatuses["poltava"]?.alertState)
+
+        val authOdesaClear = TargetGeoParser.parseMessage(
+            id = "uas_odesa_clear",
+            channelUsername = "ukrainealarmsignal",
+            channelTitle = "UkraineAlarmSignal",
+            regionHint = null,
+            rawText = "🟢 Відбій повітряної тривоги: Одеська область",
+            timestampMillis = now - 5_000L
+        )
+
+        val fusion2 = TargetGeoParser.fuseTargets(
+            messages = listOf(authOdesaAlert, authOdesaClear),
+            channelWeights = mapOf("ukrainealarmsignal" to 2.5f),
+            nowMillis = now,
+            retentionMinutes = 35,
+            alertAuthoritativeChannels = setOf("ukrainealarmsignal")
+        )
+        assertEquals(RegionAlertState.CLEAR, fusion2.oblastStatuses["odesa"]?.alertState)
+    }
 }
 

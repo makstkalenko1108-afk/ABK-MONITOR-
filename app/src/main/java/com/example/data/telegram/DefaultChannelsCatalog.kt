@@ -32,9 +32,9 @@ object DefaultChannelsCatalog {
     )
 
     val builtInChannels: List<TelegramChannelEntity> = listOf(
-        // === ОСНОВНИЙ БРЕНДОВАНИЙ ДЖЕРЕЛЬНИЙ КАНАЛ ===
+        // === ОСНОВНИЙ ДЖЕРЕЛЬНИЙ КАНАЛ ТРИВОГ ТА РАДАРУ ===
+        ch("ukrainealarmsignal", "UkraineAlarmSignal (@UkraineAlarmSignal)", ChannelCategory.NATIONAL, null, 2.5f, enabled = true),
         ch("abk_monitor", "ABK_MONITOR", ChannelCategory.NATIONAL, null, 2.0f),
-        ch("ukrainealarmsignal", "єТривога (@UkraineAlarmSignal)", ChannelCategory.NATIONAL, null, 1.65f),
 
         // === НАЦІОНАЛЬНІ ТА СТРАТЕГІЧНІ РАДАРИ ===
         ch("kpszsu", "Повітряні Сили ЗСУ", ChannelCategory.NATIONAL, null, 1.5f),
@@ -43,10 +43,10 @@ object DefaultChannelsCatalog {
         ch("monitorwar_ua", "MonitorWar", ChannelCategory.NATIONAL, null, 1.3f),
         ch("radar_raketaa", "Радар Ракета", ChannelCategory.UAV_MISSILE, null, 1.3f),
         ch("raketa_trevoga", "Ракета / Тривога", ChannelCategory.UAV_MISSILE, null, 1.25f),
-        ch("air_alert_ua", "Повітряна Тривога", ChannelCategory.NATIONAL, null, 1.3f),
-        ch("etryvoga", "єТривога (дзеркало)", ChannelCategory.NATIONAL, null, 1.35f, enabled = false),
+        ch("air_alert_ua", "Повітряна Тривога (вимк.)", ChannelCategory.NATIONAL, null, 1.0f, enabled = false),
+        ch("etryvoga", "Дзеркало тривог (вимк.)", ChannelCategory.NATIONAL, null, 1.0f, enabled = false),
         ch("monitoring_ua_radar", "Моніторинг Радар UA", ChannelCategory.UAV_MISSILE, null, 1.2f),
-        ch("povitryana_tryvoga_ua", "Карта Тривог", ChannelCategory.NATIONAL, null, 1.2f),
+        ch("povitryana_tryvoga_ua", "Карта Тривог (вимк.)", ChannelCategory.NATIONAL, null, 1.0f, enabled = false),
         ch("shahed_monitor", "Шахед Монітор", ChannelCategory.UAV_MISSILE, null, 1.25f),
         ch("shahed_radar", "Шахед Радар", ChannelCategory.UAV_MISSILE, null, 1.2f),
         ch("mig_alert", "МіГ-31К / Авіація", ChannelCategory.UAV_MISSILE, null, 1.2f),

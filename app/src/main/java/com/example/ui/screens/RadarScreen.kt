@@ -32,6 +32,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Home
@@ -149,6 +151,7 @@ fun RadarScreen(
     onUpdateLayers: ((MapLayersConfig) -> MapLayersConfig) -> Unit,
     onUpdateAnimateMotion: (Boolean) -> Unit,
     onEnableDemoMode: (Boolean) -> Unit,
+    onToggleQuickMute: () -> Unit,
     onShareTargetToChat: (RadarTarget) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -341,6 +344,28 @@ fun RadarScreen(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            val isAudioEnabled = uiState.settings.alerts.soundAlertsEnabled ||
+                                uiState.settings.alerts.voiceAlertsEnabled
+                            HudCircleAction(
+                                active = !isAudioEnabled,
+                                onClick = onToggleQuickMute,
+                                testTag = "quick_mute_button"
+                            ) {
+                                Icon(
+                                    imageVector = if (isAudioEnabled) {
+                                        Icons.AutoMirrored.Filled.VolumeUp
+                                    } else {
+                                        Icons.AutoMirrored.Filled.VolumeOff
+                                    },
+                                    contentDescription = if (isAudioEnabled) {
+                                        "Вимкнути звук та голос"
+                                    } else {
+                                        "Увімкнути звук та голос"
+                                    },
+                                    tint = if (isAudioEnabled) RadarGreen else ThreatUavAmber,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                             HudCircleAction(
                                 active = showLegend,
                                 onClick = { showLegend = !showLegend },
@@ -943,6 +968,21 @@ private fun HomeSectorDockCard(
     val relevantCount = remember(uiState.homeRelevantTargets) {
         uiState.homeRelevantTargets.sumOf { it.quantity }
     }
+    val alertUpdatedMs = uiState.homeRaionStatus?.lastUpdateMillis?.takeIf { it > 0L }
+        ?: uiState.homeOblastStatus?.lastUpdateMillis?.takeIf { it > 0L }
+    val elapsedAlertMinutes = remember(alertUpdatedMs, uiState.lastSyncMillis, sectorState) {
+        if (home.isConfigured &&
+            (sectorState == RegionAlertState.CRITICAL || sectorState == RegionAlertState.WARNING) &&
+            alertUpdatedMs != null
+        ) {
+            ((System.currentTimeMillis() - alertUpdatedMs).coerceAtLeast(0L) / 60_000L)
+                .toInt()
+                .coerceAtLeast(1)
+        } else {
+            null
+        }
+    }
+    val durationSuffix = if (elapsedAlertMinutes != null) " • триває $elapsedAlertMinutes хв" else ""
 
     val accent = when {
         !home.isConfigured && uiState.activeAlertRaionsCount > 0 -> ThreatBallisticRed
@@ -1031,9 +1071,9 @@ private fun HomeSectorDockCard(
                                 !home.isConfigured ->
                                     "Щоб отримувати сповіщення лише для вашого сектора"
                                 relevantCount > 0 ->
-                                    "Загроз у вашому напрямку: $relevantCount • Всього: ${uiState.totalTargetUnits}"
+                                    "Загроз у вашому напрямку: $relevantCount • Всього: ${uiState.totalTargetUnits}$durationSuffix"
                                 else ->
-                                    "По Україні: цілей ${uiState.totalTargetUnits}, тривог у ${uiState.activeAlertRaionsCount} р-нах"
+                                    "По Україні: цілей ${uiState.totalTargetUnits}, тривог у ${uiState.activeAlertRaionsCount} р-нах$durationSuffix"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary,

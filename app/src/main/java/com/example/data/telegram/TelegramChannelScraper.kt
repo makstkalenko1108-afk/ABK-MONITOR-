@@ -107,6 +107,7 @@ class TelegramChannelScraper {
 
                     // Isolate each Telegram message wrapper block so missing text/nested tags never bleed across posts
                     val chunks = html.split("""<div class="tgme_widget_message_wrap""")
+                    val maxPosts = if (cleanUser == "ukrainealarmsignal") 45 else 20
                     val posts = chunks.drop(1).mapNotNull { chunk ->
                         val postId = postAttrRegex.find(chunk)?.groupValues?.getOrNull(1) ?: return@mapNotNull null
                         val rawHtml = extractMessageTextHtml(chunk) ?: return@mapNotNull null
@@ -121,7 +122,7 @@ class TelegramChannelScraper {
                             text = text,
                             timestampMillis = ts
                         )
-                    }.takeLast(20)
+                    }.takeLast(maxPosts)
 
                     ChannelScrapeResult(
                         username = cleanUser,

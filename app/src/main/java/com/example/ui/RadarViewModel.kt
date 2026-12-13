@@ -159,7 +159,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             channelWeights = weights,
             nowMillis = now,
             retentionMinutes = settings.targetRetentionMinutes,
-            liveAlerts = liveAlerts
+            liveAlerts = emptyList(),
+            alertAuthoritativeChannels = setOf("ukrainealarmsignal")
         )
 
         val home = settings.homeLocation
@@ -639,6 +640,24 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateAlertSettings(transform: (AlertSettings) -> AlertSettings) {
         viewModelScope.launch { repository.updateAlertSettings(transform) }
+    }
+
+    fun toggleQuickAudioMute() {
+        val alerts = uiState.value.settings.alerts
+        val currentlyActive = alerts.soundAlertsEnabled || alerts.voiceAlertsEnabled
+        val nextEnabled = !currentlyActive
+        viewModelScope.launch {
+            repository.updateAlertSettings {
+                it.copy(
+                    soundAlertsEnabled = nextEnabled,
+                    voiceAlertsEnabled = nextEnabled
+                )
+            }
+            showBanner(
+                if (nextEnabled) "Звук і голосові сповіщення увімкнено"
+                else "Звук і голосові сповіщення вимкнено"
+            )
+        }
     }
 
     fun testAudioAlert() {

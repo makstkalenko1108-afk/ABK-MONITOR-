@@ -28,6 +28,7 @@ sealed interface ChatStreamState {
 data class ChatUiState(
     val selectedRoom: ChatRoom = ChatRoom.GENERAL,
     val currentUserName: String = "Спостерігач",
+    val isRestFallback: Boolean = false,
     val streamState: ChatStreamState = ChatStreamState.Loading,
     val isSending: Boolean = false,
     val transientError: String? = null
@@ -62,6 +63,7 @@ class ChatViewModel(
                         FirebaseFirestoreException.Code.UNAVAILABLE ->
                             "Сервер тимчасово недоступний. Перевірте інтернет."
                         else -> rootFirestore?.localizedMessage
+                            ?: cause.localizedMessage
                             ?: "Не вдалося завантажити повідомлення чату."
                     }
                     emit(ChatStreamState.Error(readable))
@@ -78,6 +80,7 @@ class ChatViewModel(
         ChatUiState(
             selectedRoom = room,
             currentUserName = senderName,
+            isRestFallback = repository.isUsingRestFallback,
             streamState = stream,
             isSending = sending,
             transientError = err
@@ -85,7 +88,10 @@ class ChatViewModel(
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
-        initialValue = ChatUiState(currentUserName = initialUserName)
+        initialValue = ChatUiState(
+            currentUserName = initialUserName,
+            isRestFallback = repository.isUsingRestFallback
+        )
     )
 
     fun updateSenderName(name: String) {

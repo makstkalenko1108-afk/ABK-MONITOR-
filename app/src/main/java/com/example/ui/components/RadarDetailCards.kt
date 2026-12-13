@@ -3,6 +3,7 @@ package com.example.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -27,6 +29,7 @@ import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -49,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.geo.CityBoundary
 import com.example.data.geo.CityTier
+import com.example.data.geo.GeoMath
 import com.example.data.geo.OblastBoundary
 import com.example.data.geo.OblastPolygonsData
 import com.example.data.geo.RaionBoundariesData
@@ -71,6 +75,7 @@ import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.ThreatBallisticRed
 import com.example.ui.theme.ThreatUavAmber
 import com.example.ui.util.formatTimeHm
+import kotlin.math.roundToInt
 
 @Composable
 fun TargetDetailCard(
@@ -86,6 +91,11 @@ fun TargetDetailCard(
     }
     val relevance = remember(target, homeLocation) {
         if (homeLocation.isConfigured) TargetGeoParser.evaluateHomeRelevance(target, homeLocation) else null
+    }
+    val distanceKm = remember(target.coordinate, homeLocation) {
+        TargetGeoParser.resolveHomeCoordinate(homeLocation)?.let { homeCoord ->
+            GeoMath.distanceKm(homeCoord, target.coordinate).roundToInt()
+        }
     }
     val accent = target.threatType.color
 
@@ -244,10 +254,20 @@ fun TargetDetailCard(
 
                 // Telemetry Metrics Pills Row
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (distanceKm != null) {
+                        TelemetryChip(
+                            icon = Icons.Default.Straighten,
+                            text = "До нас: $distanceKm км",
+                            accent = RadarCyan,
+                            mono = true
+                        )
+                    }
                     if (target.isReactiveUav) {
                         TelemetryChip(
                             icon = null,
@@ -579,8 +599,19 @@ fun RaionDetailCard(
                         .background(statusColor)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
+                val durationSuffix = remember(status?.lastUpdateMillis, alertState) {
+                    val ts = status?.lastUpdateMillis ?: 0L
+                    if ((alertState == RegionAlertState.CRITICAL || alertState == RegionAlertState.WARNING) && ts > 0L) {
+                        val mins = ((System.currentTimeMillis() - ts).coerceAtLeast(0L) / 60_000L)
+                            .toInt()
+                            .coerceAtLeast(1)
+                        " • триває $mins хв"
+                    } else {
+                        ""
+                    }
+                }
                 Text(
-                    text = "Тривога району: ${alertState.labelRu} • Цілей: $targetsCount",
+                    text = "Тривога району: ${alertState.labelRu} • Цілей: $targetsCount$durationSuffix",
                     style = MaterialTheme.typography.labelMedium,
                     color = statusColor,
                     fontWeight = FontWeight.SemiBold
@@ -676,8 +707,19 @@ fun OblastDetailCard(
                         .background(statusColor)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
+                val durationSuffix = remember(status?.lastUpdateMillis, alertState) {
+                    val ts = status?.lastUpdateMillis ?: 0L
+                    if ((alertState == RegionAlertState.CRITICAL || alertState == RegionAlertState.WARNING) && ts > 0L) {
+                        val mins = ((System.currentTimeMillis() - ts).coerceAtLeast(0L) / 60_000L)
+                            .toInt()
+                            .coerceAtLeast(1)
+                        " • триває $mins хв"
+                    } else {
+                        ""
+                    }
+                }
                 Text(
-                    text = "${alertState.labelRu} • Цілей: $targetsCount",
+                    text = "${alertState.labelRu} • Цілей: $targetsCount$durationSuffix",
                     style = MaterialTheme.typography.labelMedium,
                     color = statusColor,
                     fontWeight = FontWeight.SemiBold

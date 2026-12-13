@@ -707,7 +707,8 @@ object TargetGeoParser {
         channelWeights: Map<String, Float>,
         nowMillis: Long,
         retentionMinutes: Int,
-        liveAlerts: List<LiveRegionAlert> = emptyList()
+        liveAlerts: List<LiveRegionAlert> = emptyList(),
+        alertAuthoritativeChannels: Set<String> = emptySet()
     ): FusionResult {
         val targetCutoff = nowMillis - retentionMinutes * 60_000L
         val alertWindowCutoff = nowMillis - maxOf(retentionMinutes, 360) * 60_000L
@@ -718,10 +719,21 @@ object TargetGeoParser {
 
         val recentTargets = recentForAlerts.filter { it.timestampMillis >= targetCutoff }
 
+        val normalizedAuthChannels = if (alertAuthoritativeChannels.isEmpty()) {
+            emptySet()
+        } else {
+            alertAuthoritativeChannels.mapTo(HashSet()) { it.lowercase().removePrefix("@").trim() }
+        }
+        fun isAuthoritativeAlertSource(msg: ParsedTelegramMessage): Boolean {
+            return normalizedAuthChannels.isEmpty() ||
+                msg.isSimulated ||
+                msg.channelUsername.lowercase().removePrefix("@").trim() in normalizedAuthChannels
+        }
+
         val latestClearByOblast = mutableMapOf<String, Long>()
         val latestClearByRaion = mutableMapOf<String, Long>()
         for (msg in recentForAlerts) {
-            if (msg.threatType == ThreatType.ALL_CLEAR) {
+            if (msg.threatType == ThreatType.ALL_CLEAR && isAuthoritativeAlertSource(msg)) {
                 if (msg.mentionedRaionIds.isNotEmpty()) {
                     msg.mentionedRaionIds.forEach { rid ->
                         val prev = latestClearByRaion[rid] ?: 0L
@@ -739,7 +751,7 @@ object TargetGeoParser {
         // 1. Telegram air-raid alert declarations (city-wide Kyiv applies to all 10 Kyiv districts)
         val telegramActiveAlertRaions = mutableMapOf<String, Pair<ThreatType, Long>>()
         for (msg in recentForAlerts) {
-            if (msg.threatType != ThreatType.AIR_ALERT) continue
+            if (msg.threatType != ThreatType.AIR_ALERT || !isAuthoritativeAlertSource(msg)) continue
             val affectedRaions = if (msg.mentionedRaionIds.isNotEmpty()) {
                 msg.mentionedRaionIds
             } else {

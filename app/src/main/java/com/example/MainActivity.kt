@@ -335,6 +335,7 @@ fun SkyRadarApp(viewModel: RadarViewModel = viewModel()) {
                                 onUpdateLayers = { viewModel.updateLayers(it) },
                                 onUpdateAnimateMotion = { viewModel.updateAnimateTargetMotion(it) },
                                 onEnableDemoMode = { viewModel.updateDemoMode(it) },
+                                onToggleQuickMute = { viewModel.toggleQuickAudioMute() },
                                 onShareTargetToChat = { target ->
                                     pendingSharedTarget = PendingSharedTarget(
                                         label = target.locationLabel,
@@ -362,6 +363,8 @@ fun SkyRadarApp(viewModel: RadarViewModel = viewModel()) {
                                 onUpdateChatNickname = { viewModel.updateChatNickname(it) },
                                 onOpenSettings = { navigateToTab(RouteSettings) },
                                 activeTargets = uiState.allTargets,
+                                totalTargetUnits = uiState.totalTargetUnits,
+                                activeAlertRaionsCount = uiState.activeAlertRaionsCount,
                                 pendingSharedTarget = pendingSharedTarget,
                                 onSelectPendingTarget = { pendingSharedTarget = it },
                                 onClearSharedTarget = { pendingSharedTarget = null },

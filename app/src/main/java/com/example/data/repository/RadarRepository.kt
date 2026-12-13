@@ -18,9 +18,7 @@ import com.example.data.model.TelegramChannelInfo
 import com.example.data.telegram.AutonomousFilterBatchResult
 import com.example.data.telegram.AutonomousTelegramFilterEngine
 import com.example.data.telegram.DefaultChannelsCatalog
-import com.example.data.telegram.LiveAlertsFetcher
 import com.example.data.telegram.TelegramChannelScraper
-import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,8 +34,8 @@ class RadarRepository(context: Context) {
     private val channelDao = db.channelDao()
     private val watchlistDao = db.watchlistDao()
     private val postDao = db.cachedPostDao()
+    private val sourcePrefs = context.applicationContext.getSharedPreferences("abk_source_prefs", Context.MODE_PRIVATE)
     private val scraper = TelegramChannelScraper()
-    private val liveAlertsFetcher = LiveAlertsFetcher()
     private val settingsStore = RadarSettingsStore(context)
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
 
@@ -56,21 +54,23 @@ class RadarRepository(context: Context) {
 
     suspend fun ensureInitialized() {
         channelDao.insertAllIgnore(DefaultChannelsCatalog.builtInChannels)
+        if (!sourcePrefs.getBoolean("ukraine_alarm_signal_only_v1", false)) {
+            channelDao.setEnabled("ukrainealarmsignal", true)
+            channelDao.setEnabled("air_alert_ua", false)
+            channelDao.setEnabled("povitryana_tryvoga_ua", false)
+            channelDao.setEnabled("etryvoga", false)
+            DefaultChannelsCatalog.builtInChannels
+                .firstOrNull { it.username == "ukrainealarmsignal" }
+                ?.let { channelDao.upsert(it) }
+            sourcePrefs.edit().putBoolean("ukraine_alarm_signal_only_v1", true).apply()
+        }
     }
 
     suspend fun syncEnabledChannels(): SyncSummary = coroutineScope {
         ensureInitialized()
         val enabled = channelDao.getEnabledChannels().map { it.toDomain() }
-        val liveAlertsDeferred = async { liveAlertsFetcher.fetchLiveAlerts() }
-        val scrapeDeferred = async {
-            if (enabled.isEmpty()) emptyList() else scraper.scrapeChannels(enabled)
-        }
-
-        val liveAlerts = liveAlertsDeferred.await()
-        if (liveAlerts != null) {
-            _liveAlertsFlow.value = liveAlerts
-        }
-        val results = scrapeDeferred.await()
+        _liveAlertsFlow.value = emptyList()
+        val results = if (enabled.isEmpty()) emptyList() else scraper.scrapeChannels(enabled)
 
         val now = System.currentTimeMillis()
         val allNewPosts = mutableListOf<CachedPostEntity>()
@@ -118,7 +118,7 @@ class RadarRepository(context: Context) {
             totalChannels = enabled.size,
             onlineChannels = onlineCount,
             fetchedPosts = allNewPosts.size,
-            liveAlertsCount = liveAlerts?.size ?: _liveAlertsFlow.value.size
+            liveAlertsCount = 0
         )
     }
 

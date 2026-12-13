@@ -14,4 +14,5 @@
     <string name="action_add_channel">Додати Telegram-канал</string>
     <string name="action_close">Закрити</string>
     <string name="action_locate_on_map">Показати на радарі</string>
+    <string name="abk_chat_project_id" translatable="false">gen-lang-client-0059933029</string>
 </resources>

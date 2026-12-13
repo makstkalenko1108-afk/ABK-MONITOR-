@@ -371,7 +371,7 @@ class RadarAlertEngine(private val context: Context) {
         } else {
             "ЗАГРОЗА У СЕКТОРІ ($regionName)"
         }
-        val body = "${alertState.labelRu} • Пройдіть в укриття • t.me/ABK_MONITOR"
+        val body = "${alertState.labelRu} • Пройдіть в укриття • t.me/UkraineAlarmSignal"
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }

@@ -91,7 +91,6 @@ import com.example.data.repository.ChatRepository
 import com.example.ui.ChatStreamState
 import com.example.ui.ChatViewModel
 import com.example.ui.auth.getOrCreateChatSenderId
-import com.example.ui.auth.isFirebaseConfigured
 import com.example.ui.auth.resolveChatDisplayName
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.RadarAmber
@@ -117,15 +116,14 @@ fun ChatScreen(
     onUpdateChatNickname: (String) -> Unit,
     onOpenSettings: () -> Unit,
     activeTargets: List<RadarTarget>,
+    totalTargetUnits: Int = activeTargets.sumOf { it.quantity },
+    activeAlertRaionsCount: Int = 0,
     pendingSharedTarget: PendingSharedTarget?,
     onSelectPendingTarget: (PendingSharedTarget) -> Unit,
     onClearSharedTarget: () -> Unit,
     onJumpToTargetOnRadar: (LatLon) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
-    val firebaseReady = remember(context) { isFirebaseConfigured(context) }
-
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -140,82 +138,18 @@ fun ChatScreen(
             }
             .windowInsetsPadding(WindowInsets.statusBars)
     ) {
-        if (!firebaseReady) {
-            ChatUnavailableCard(pendingSharedTarget = pendingSharedTarget)
-        } else {
-            PublicChatContent(
-                chatNickname = chatNickname,
-                onUpdateChatNickname = onUpdateChatNickname,
-                onOpenSettings = onOpenSettings,
-                activeTargets = activeTargets,
-                pendingSharedTarget = pendingSharedTarget,
-                onSelectPendingTarget = onSelectPendingTarget,
-                onClearSharedTarget = onClearSharedTarget,
-                onJumpToTargetOnRadar = onJumpToTargetOnRadar
-            )
-        }
-    }
-}
-
-@Composable
-private fun ChatUnavailableCard(pendingSharedTarget: PendingSharedTarget?) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(20.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Surface(
-            color = TacticalPanelBg,
-            shape = RoundedCornerShape(24.dp),
-            border = BorderStroke(1.dp, RadarBorderBright),
-            tonalElevation = 8.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 460.dp)
-        ) {
-            Column(
-                modifier = Modifier.padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.ic_abk_foreground_1796934475854),
-                    contentDescription = "ABK_MONITOR",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(64.dp)
-                        .clip(CircleShape)
-                        .border(2.dp, RadarCyan.copy(alpha = 0.75f), CircleShape)
-                )
-                Text(
-                    text = "Чат спостерігачів ABK_MONITOR",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = TextPrimary,
-                    textAlign = TextAlign.Center
-                )
-                if (pendingSharedTarget != null) {
-                    Text(
-                        text = "Ціль: ${pendingSharedTarget.label}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = pendingSharedTarget.threatType.color
-                    )
-                }
-                Surface(
-                    color = ThreatBallisticRed.copy(alpha = 0.14f),
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, ThreatBallisticRed.copy(alpha = 0.5f))
-                ) {
-                    Text(
-                        text = "Чат недоступний у цій збірці APK: не підключено конфігурацію Firebase (google-services.json).",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = ThreatBallisticRed,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-                    )
-                }
-            }
-        }
+        PublicChatContent(
+            chatNickname = chatNickname,
+            onUpdateChatNickname = onUpdateChatNickname,
+            onOpenSettings = onOpenSettings,
+            activeTargets = activeTargets,
+            totalTargetUnits = totalTargetUnits,
+            activeAlertRaionsCount = activeAlertRaionsCount,
+            pendingSharedTarget = pendingSharedTarget,
+            onSelectPendingTarget = onSelectPendingTarget,
+            onClearSharedTarget = onClearSharedTarget,
+            onJumpToTargetOnRadar = onJumpToTargetOnRadar
+        )
     }
 }
 
@@ -226,6 +160,8 @@ private fun PublicChatContent(
     onUpdateChatNickname: (String) -> Unit,
     onOpenSettings: () -> Unit,
     activeTargets: List<RadarTarget>,
+    totalTargetUnits: Int,
+    activeAlertRaionsCount: Int,
     pendingSharedTarget: PendingSharedTarget?,
     onSelectPendingTarget: (PendingSharedTarget) -> Unit,
     onClearSharedTarget: () -> Unit,
@@ -308,8 +244,9 @@ private fun PublicChatContent(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    val modeTag = if (uiState.isRestFallback) "Cloud" else "Live"
                     Text(
-                        text = "${uiState.selectedRoom.subtitleUk} • Нік: ${uiState.currentUserName}",
+                        text = "${uiState.selectedRoom.subtitleUk} • $modeTag • ${uiState.currentUserName}",
                         style = MaterialTheme.typography.labelSmall,
                         color = RadarGreen,
                         maxLines = 1,
@@ -344,6 +281,58 @@ private fun PublicChatContent(
                         style = MaterialTheme.typography.labelMedium,
                         color = RadarCyan,
                         fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+
+        // Live Radar Situation Mini-Ticker inside Chat
+        Surface(
+            color = if (totalTargetUnits > 0 || activeAlertRaionsCount > 0) {
+                ThreatBallisticRed.copy(alpha = 0.12f)
+            } else {
+                RadarGreen.copy(alpha = 0.10f)
+            },
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(
+                1.dp,
+                if (totalTargetUnits > 0 || activeAlertRaionsCount > 0) {
+                    ThreatBallisticRed.copy(alpha = 0.38f)
+                } else {
+                    RadarGreen.copy(alpha = 0.35f)
+                }
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 6.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                val statusColor = if (totalTargetUnits > 0 || activeAlertRaionsCount > 0) ThreatUavAmber else RadarGreen
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(statusColor)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (totalTargetUnits > 0 || activeAlertRaionsCount > 0) {
+                            "Зараз у небі: $totalTargetUnits ціл. • Тривоги (@UkraineAlarmSignal): $activeAlertRaionsCount р-нів"
+                        } else {
+                            "Повітряний простір чистий • Джерело: @UkraineAlarmSignal"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = statusColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -555,10 +544,11 @@ private fun PublicChatContent(
 
                 val quickChips = remember {
                     listOf(
-                        "Чисто" to "Локаційно чисто, без звуків.",
-                        "Чую БпЛА" to "Чую проліт БпЛА поруч.",
-                        "Вибухи" to "Чути вибухи / роботу ППО.",
-                        "Ціль пішла далі" to "Ціль пройшла транзитом далі за курсом."
+                        "Чисто ✅" to "Локаційно чисто, без звуків.",
+                        "В укритті 🛡️" to "Пройшов в укриття, тримаємось!",
+                        "Чую БпЛА 🛸" to "Чую проліт БпЛА поруч.",
+                        "Робота ППО 💥" to "Чути вибухи / роботу ППО.",
+                        "Пройшло далі ✈️" to "Ціль пройшла транзитом далі за курсом."
                     )
                 }
                 Row(

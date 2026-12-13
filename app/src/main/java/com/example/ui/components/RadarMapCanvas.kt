@@ -95,6 +95,7 @@ import com.example.ui.theme.ThreatUavAmber
 import kotlinx.coroutines.launch
 import kotlin.math.hypot
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 private data class PreparedOblast(
     val oblast: OblastBoundary,
@@ -475,6 +476,43 @@ fun RadarMapCanvas(
             )
         } else null
     }
+    val ring15Label = remember(textMeasurer) {
+        textMeasurer.measure(
+            text = "15 км",
+            style = TextStyle(
+                fontFamily = JetBrainsMonoFontFamily,
+                fontWeight = FontWeight.Medium,
+                fontSize = 8.sp,
+                color = RadarGreen.copy(alpha = 0.78f)
+            )
+        )
+    }
+    val ring35Label = remember(textMeasurer) {
+        textMeasurer.measure(
+            text = "35 км",
+            style = TextStyle(
+                fontFamily = JetBrainsMonoFontFamily,
+                fontWeight = FontWeight.Medium,
+                fontSize = 8.sp,
+                color = RadarAmber.copy(alpha = 0.72f)
+            )
+        )
+    }
+    val selectedHomeDistLayout = remember(selectedTargetId, preparedTargets, homeCoord, homeLocation, textMeasurer) {
+        val sel = selectedTargetId?.let { id -> preparedTargets.firstOrNull { it.target.id == id } }
+        if (sel != null && homeCoord != null && homeLocation.isConfigured) {
+            val km = GeoMath.distanceKm(homeCoord, sel.target.coordinate).roundToInt()
+            textMeasurer.measure(
+                text = "$km км",
+                style = TextStyle(
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 9.sp,
+                    color = TextPrimary
+                )
+            )
+        } else null
+    }
 
     LaunchedEffect(focusRequest, canvasSize) {
         if (focusRequest != null && canvasSize.width > 0 && canvasSize.height > 0) {
@@ -536,6 +574,7 @@ fun RadarMapCanvas(
     val dashSelection = remember { PathEffect.dashPathEffect(floatArrayOf(6f, 4f)) }
     val dashHomeRing1 = remember { PathEffect.dashPathEffect(floatArrayOf(7f, 6f)) }
     val dashHomeRing2 = remember { PathEffect.dashPathEffect(floatArrayOf(9f, 8f)) }
+    val dashTether = remember { PathEffect.dashPathEffect(floatArrayOf(8f, 6f)) }
 
     Box(
         modifier = modifier
@@ -926,6 +965,12 @@ fun RadarMapCanvas(
                             center = homePos,
                             style = Stroke(width = 1.2f, pathEffect = dashHomeRing1)
                         )
+                        if (r15 >= 42f) {
+                            val lblPos = Offset(homePos.x - ring15Label.size.width / 2f, homePos.y - r15 - ring15Label.size.height - 2f)
+                            if (isInsideCanvas(lblPos, size, margin = 20f)) {
+                                drawText(ring15Label, topLeft = lblPos)
+                            }
+                        }
                     }
                     if (r35 >= 42f && r35 <= size.maxDimension * 1.6f) {
                         drawCircle(
@@ -934,6 +979,12 @@ fun RadarMapCanvas(
                             center = homePos,
                             style = Stroke(width = 1.1f, pathEffect = dashHomeRing2)
                         )
+                        if (r35 >= 62f) {
+                            val lblPos = Offset(homePos.x - ring35Label.size.width / 2f, homePos.y - r35 - ring35Label.size.height - 2f)
+                            if (isInsideCanvas(lblPos, size, margin = 20f)) {
+                                drawText(ring35Label, topLeft = lblPos)
+                            }
+                        }
                     }
                 }
             }
@@ -1117,6 +1168,7 @@ fun RadarMapCanvas(
                     }
 
                     val tagScale = 0.85f + 0.14f * scaleFactor
+                    var selectedScreenPos: Offset? = null
                     for (c in 0 until clusterCount) {
                         val idx = clusterLeadIdx[c]
                         val pt = preparedTargets[idx]
@@ -1124,6 +1176,9 @@ fun RadarMapCanvas(
                         val pos = Offset(clusterScreenX[c], clusterScreenY[c])
                         val groupedUnits = clusterUnits[c]
                         val isSelected = target.id == selectedTargetId
+                        if (isSelected) {
+                            selectedScreenPos = pos
+                        }
                         val threatColor = target.threatType.color
                         val highlightTarget = pt.relevance?.isRelevant == true
 
@@ -1199,6 +1254,34 @@ fun RadarMapCanvas(
                                     anchor = pos + Offset(0f, 22f * scaleFactor.coerceAtMost(1.35f) + 5f),
                                     accentColor = threatColor,
                                     scale = tagScale
+                                )
+                            }
+                        }
+                    }
+
+                    // Selected target-to-home dashed tactical range tether & distance pill
+                    val selPos = selectedScreenPos
+                    if (selPos != null && homeBeaconPlanar != null && homeCoord != null && homeLocation.isConfigured && selectedHomeDistLayout != null) {
+                        val homePos = proj.toScreen(homeBeaconPlanar)
+                        val distPx = hypot(selPos.x - homePos.x, selPos.y - homePos.y)
+                        if (distPx >= 28f) {
+                            drawLine(
+                                color = RadarCyan.copy(alpha = 0.72f),
+                                start = homePos,
+                                end = selPos,
+                                strokeWidth = 1.6f,
+                                pathEffect = dashTether
+                            )
+                            val mid = Offset(
+                                x = (homePos.x + selPos.x) * 0.5f,
+                                y = (homePos.y + selPos.y) * 0.5f
+                            )
+                            if (isInsideCanvas(mid, size, margin = 40f)) {
+                                drawCachedPillTag(
+                                    layout = selectedHomeDistLayout,
+                                    anchor = mid,
+                                    accentColor = RadarCyan,
+                                    scale = 0.90f
                                 )
                             }
                         }

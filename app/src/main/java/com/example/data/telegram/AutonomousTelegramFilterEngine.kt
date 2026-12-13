@@ -79,17 +79,15 @@ object AutonomousTelegramFilterEngine {
      * Високопріоритетні популярні канали українського моніторингу повітряної обстановки.
      */
     val popularChannelUsernames: Set<String> = setOf(
-        "abk_monitor",
         "ukrainealarmsignal",
+        "abk_monitor",
         "kpszsu",
         "vanek_nikolaev",
         "war_monitor",
         "monitorwar_ua",
         "radar_raketaa",
         "raketa_trevoga",
-        "air_alert_ua",
         "monitoring_ua_radar",
-        "povitryana_tryvoga_ua",
         "shahed_monitor",
         "shahed_radar",
         "mig_alert",

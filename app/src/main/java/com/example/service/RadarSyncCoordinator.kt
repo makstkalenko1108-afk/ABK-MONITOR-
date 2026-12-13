@@ -109,7 +109,8 @@ class RadarSyncCoordinator private constructor(private val appContext: Context) 
                 channelWeights = weights,
                 nowMillis = now,
                 retentionMinutes = settings.targetRetentionMinutes,
-                liveAlerts = liveAlerts
+                liveAlerts = emptyList(),
+                alertAuthoritativeChannels = setOf("ukrainealarmsignal")
             )
 
             evaluateAlertsOnFusion(
