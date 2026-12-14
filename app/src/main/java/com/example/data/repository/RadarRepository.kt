@@ -120,7 +120,8 @@ class RadarRepository(context: Context) {
                         channelUsername = post.channelUsername,
                         channelTitle = post.channelTitle,
                         rawText = post.text,
-                        timestampMillis = post.timestampMillis
+                        timestampMillis = post.timestampMillis,
+                        replyToPostId = post.replyToPostId
                     )
                 )
             }
@@ -338,7 +339,14 @@ class RadarRepository(context: Context) {
         if (result.posts.isNotEmpty()) {
             postDao.insertAll(
                 result.posts.map { p ->
-                    CachedPostEntity(p.id, p.channelUsername, p.channelTitle, p.text, p.timestampMillis)
+                    CachedPostEntity(
+                        id = p.id,
+                        channelUsername = p.channelUsername,
+                        channelTitle = p.channelTitle,
+                        rawText = p.text,
+                        timestampMillis = p.timestampMillis,
+                        replyToPostId = p.replyToPostId
+                    )
                 }
             )
         }

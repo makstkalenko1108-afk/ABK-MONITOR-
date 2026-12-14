@@ -630,7 +630,7 @@ fun SettingsScreen(
         ) {
             Text("Інтервал автооновлення", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
             Spacer(modifier = Modifier.height(6.dp))
-            val intervals = listOf(15 to "15с", 30 to "30с", 60 to "60с", 120 to "2хв", 0 to "Вручну")
+            val intervals = listOf(5 to "5с", 10 to "10с", 15 to "15с", 30 to "30с", 60 to "60с", 0 to "Вручну")
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

@@ -20,7 +20,8 @@ data class ScrapedPost(
     val channelUsername: String,
     val channelTitle: String,
     val text: String,
-    val timestampMillis: Long
+    val timestampMillis: Long,
+    val replyToPostId: String? = null
 )
 
 data class ChannelScrapeResult(
@@ -33,13 +34,15 @@ data class ChannelScrapeResult(
 class TelegramChannelScraper {
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(7, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(6, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
 
     private val postAttrRegex = Regex("""data-post="([^"]+)"""")
     private val datetimeRegex = Regex("""datetime="([^"]+)"""")
+    private val replyTagRegex = Regex("""<a\b[^>]*tgme_widget_message_reply[^>]*>""", RegexOption.IGNORE_CASE)
+    private val hrefTelegramRegex = Regex("""href="https?://t\.me/([^"?#\s]+)"""", RegexOption.IGNORE_CASE)
     private val textDivStartRegex = Regex("""<div class="tgme_widget_message_text[^"]*"[^>]*>""")
     private val titleRegex = Regex(
         """<div class="tgme_channel_info_header_title"[^>]*><span[^>]*>([\s\S]*?)</span>""",
@@ -178,6 +181,11 @@ class TelegramChannelScraper {
                 }
                 val rawHtml = extractMessageTextHtml(chunk) ?: return@mapNotNull null
                 val isoDate = datetimeRegex.find(chunk)?.groupValues?.getOrNull(1) ?: return@mapNotNull null
+                val replyToId = replyTagRegex.find(chunk)?.value
+                    ?.let { tag -> hrefTelegramRegex.find(tag)?.groupValues?.getOrNull(1) }
+                    ?.removePrefix("s/")
+                    ?.trim()
+                    ?.takeIf { it.contains('/') }
                 val text = cleanHtml(rawHtml)
                 val ts = parseIsoTimestamp(isoDate)
                 if (text.isBlank() || ts <= 0L) null
@@ -186,7 +194,8 @@ class TelegramChannelScraper {
                     channelUsername = cleanUser,
                     channelTitle = parsedTitle,
                     text = text,
-                    timestampMillis = ts
+                    timestampMillis = ts,
+                    replyToPostId = replyToId
                 )
             }
             return ParsedHtmlPage(

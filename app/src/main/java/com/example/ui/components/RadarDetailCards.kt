@@ -117,9 +117,11 @@ fun TargetDetailCard(
     val relevance = remember(target, homeLocation) {
         if (homeLocation.isConfigured) TargetGeoParser.evaluateHomeRelevance(target, homeLocation) else null
     }
-    val distanceKm = remember(target.coordinate, homeLocation) {
+    val distanceAndBearing = remember(target.coordinate, homeLocation) {
         TargetGeoParser.resolveHomeCoordinate(homeLocation)?.let { homeCoord ->
-            GeoMath.distanceKm(homeCoord, target.coordinate).roundToInt()
+            val km = GeoMath.distanceKm(homeCoord, target.coordinate).roundToInt()
+            val az = ((GeoMath.bearingDegrees(homeCoord, target.coordinate).roundToInt() % 360) + 360) % 360
+            km to az
         }
     }
     val nearestSettlement = remember(target.coordinate) {
@@ -246,6 +248,26 @@ fun TargetDetailCard(
                     }
                 }
 
+                // Downed / Takedown Warning Banner
+                if (target.isDowned) {
+                    Surface(
+                        color = ThreatBallisticRed.copy(alpha = 0.18f),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, ThreatBallisticRed.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("target_downed_banner")
+                    ) {
+                        Text(
+                            text = "Ціль уражено (миготить) — очікує підтвердження у відповідь",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = ThreatBallisticRed,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+
                 // Home Sector Relevance Banner
                 if (relevance != null && homeLocation.isConfigured) {
                     val relColor = if (relevance.isRelevant) ThreatBallisticRed else RadarGreen
@@ -302,15 +324,16 @@ fun TargetDetailCard(
                         accent = RadarAmber,
                         mono = true
                     )
-                    if (distanceKm != null) {
-                        val speed = target.threatType.estimatedSpeedKmh
+                    if (distanceAndBearing != null) {
+                        val (distanceKm, bearingFromHome) = distanceAndBearing
+                        val speed = target.calculatedSpeedKmh
                         val directEtaSuffix = if (relevance?.isRelevant == true && speed > 0) {
                             val min = ((distanceKm.toDouble() / speed) * 60.0).roundToInt().coerceAtLeast(1)
                             " (~$min хв)"
                         } else ""
                         TelemetryChip(
                             icon = Icons.Default.Straighten,
-                            text = "До нас: $distanceKm км$directEtaSuffix",
+                            text = "До нас: $distanceKm км • П${bearingFromHome}°$directEtaSuffix",
                             accent = RadarCyan,
                             mono = true
                         )
@@ -345,10 +368,10 @@ fun TargetDetailCard(
                             mono = true
                         )
                     }
-                    if (target.threatType.estimatedSpeedKmh > 0) {
+                    if (target.calculatedSpeedKmh > 0) {
                         TelemetryChip(
                             icon = Icons.Default.Speed,
-                            text = "~${target.threatType.estimatedSpeedKmh} км/год",
+                            text = "~${target.calculatedSpeedKmh} км/год",
                             accent = TextPrimary,
                             mono = true
                         )

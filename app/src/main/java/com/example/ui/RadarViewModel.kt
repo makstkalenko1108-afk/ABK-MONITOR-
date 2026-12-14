@@ -339,10 +339,10 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
                 .collectLatest { intervalSec ->
                     if (intervalSec <= 0) return@collectLatest
                     while (isActive) {
-                        val backoffSec = if (syncState.value.hadSyncError) 10 else intervalSec
+                        val backoffSec = if (syncState.value.hadSyncError) 5 else intervalSec.coerceAtLeast(4)
                         delay(backoffSec * 1000L)
                         val elapsedMs = System.currentTimeMillis() - syncState.value.lastSyncMillis
-                        if (!syncState.value.isSyncing && elapsedMs >= (backoffSec * 1000L - 1500L)) {
+                        if (!syncState.value.isSyncing && elapsedMs >= (backoffSec * 1000L - 400L)) {
                             performSync(silent = true)
                         }
                     }
@@ -360,7 +360,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
                 val hasInternet = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) != false
                 if (hasInternet && uiState.value.settings.refreshIntervalSeconds > 0) {
                     val ageMs = System.currentTimeMillis() - syncState.value.lastSyncMillis
-                    if (ageMs >= 6_000L && !syncState.value.isSyncing) {
+                    if (ageMs >= 3_500L && !syncState.value.isSyncing) {
                         refreshNow(silent = true)
                     }
                 }
@@ -385,7 +385,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         val intervalSec = uiState.value.settings.refreshIntervalSeconds
         if (intervalSec <= 0) return
         val ageMs = System.currentTimeMillis() - syncState.value.lastSyncMillis
-        if (ageMs >= 10_000L && !syncState.value.isSyncing) {
+        if (ageMs >= 4_000L && !syncState.value.isSyncing) {
             refreshNow(silent = true)
         }
     }
@@ -404,7 +404,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             val msg = if (isOnline) {
                 "ABK_MONITOR: оновлено (${summary.onlineChannels}/${summary.totalChannels} кан., подій: ${summary.fetchedPosts})"
             } else {
-                "Немає зв'язку з сервером — авто-повтор через 10 с"
+                "Немає зв'язку з сервером — авто-повтор через 5 с"
             }
             showBanner(msg)
         }

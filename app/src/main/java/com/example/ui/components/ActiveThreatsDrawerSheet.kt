@@ -343,9 +343,19 @@ fun ActiveThreatsDrawerSheet(
                                                     )
                                                 }
                                             }
-                                            if (target.threatType.estimatedSpeedKmh > 0) {
+                                            if (target.isDowned) {
                                                 Text(
-                                                    text = "~${target.threatType.estimatedSpeedKmh} км/г",
+                                                    text = "• ЗБИТО?",
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontFamily = JetBrainsMonoFontFamily
+                                                    ),
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = ThreatBallisticRed
+                                                )
+                                            }
+                                            if (target.calculatedSpeedKmh > 0) {
+                                                Text(
+                                                    text = "~${target.calculatedSpeedKmh} км/г",
                                                     style = MaterialTheme.typography.labelSmall.copy(
                                                         fontFamily = JetBrainsMonoFontFamily
                                                     ),

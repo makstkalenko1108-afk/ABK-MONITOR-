@@ -3,12 +3,18 @@ package com.example
 import com.example.data.geo.CityGazetteerData
 import com.example.data.geo.OblastPolygonsData
 import com.example.data.geo.RaionBoundariesData
+import com.example.data.local.CachedPostEntity
+import com.example.data.model.ChannelCategory
 import com.example.data.model.LiveRegionAlert
 import com.example.data.model.RegionAlertState
+import com.example.data.model.TelegramChannelInfo
 import com.example.data.model.ThreatType
+import com.example.data.telegram.AutonomousTelegramFilterEngine
 import com.example.data.telegram.DefaultChannelsCatalog
 import com.example.data.telegram.TargetGeoParser
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -826,5 +832,223 @@ class TargetGeoParserTest {
         assertEquals(RegionAlertState.CRITICAL, fusion.raionStatuses["r_dni_dnipro"]?.alertState)
         assertEquals(RegionAlertState.CLEAR, fusion.raionStatuses["r_kyiv_dniprovskyi"]?.alertState)
     }
+
+    @Test
+    fun replyChainMovesTargetToTroieshchynaAndKeepsStableTrackId() {
+        val now = 1_700_000_000_000L
+        val channels = listOf(
+            TelegramChannelInfo("abk_monitor", "ABK_MONITOR", ChannelCategory.UAV_MISSILE, reliabilityWeight = 2.0f)
+        )
+        val p1 = CachedPostEntity(
+            id = "abk_monitor_101",
+            channelUsername = "abk_monitor",
+            channelTitle = "ABK_MONITOR",
+            rawText = "Київ РБпЛА",
+            timestampMillis = now - 180_000L
+        )
+        val p2 = CachedPostEntity(
+            id = "abk_monitor_102",
+            channelUsername = "abk_monitor",
+            channelTitle = "ABK_MONITOR",
+            rawText = "Троєщина",
+            timestampMillis = now - 60_000L,
+            replyToPostId = "abk_monitor_101"
+        )
+
+        val step1Batch = AutonomousTelegramFilterEngine.processBatch(listOf(p1), channels)
+        val step1Fusion = TargetGeoParser.fuseTargets(
+            messages = step1Batch.parsedMessages,
+            channelWeights = mapOf("abk_monitor" to 2.0f),
+            nowMillis = now,
+            retentionMinutes = 35
+        )
+        assertEquals(1, step1Fusion.targets.size)
+        val initialTarget = step1Fusion.targets.first()
+        assertEquals("kyiv", initialTarget.cityId)
+        assertTrue(initialTarget.isReactiveUav)
+
+        val step2Batch = AutonomousTelegramFilterEngine.processBatch(listOf(p1, p2), channels)
+        val step2Fusion = TargetGeoParser.fuseTargets(
+            messages = step2Batch.parsedMessages,
+            channelWeights = mapOf("abk_monitor" to 2.0f),
+            nowMillis = now,
+            retentionMinutes = 35
+        )
+        assertEquals(1, step2Fusion.targets.size)
+        val movedTarget = step2Fusion.targets.first()
+        assertEquals("Track ID must remain stable for one-way animation", initialTarget.id, movedTarget.id)
+        assertEquals("kyiv_troieshchyna", movedTarget.cityId)
+        assertEquals("r_kyiv_desnianskyi", movedTarget.raionId)
+        assertTrue(movedTarget.isReactiveUav)
+        assertEquals(2, movedTarget.waypoints.size)
+        assertEquals(listOf("Київ", "Троєщина"), movedTarget.waypointLabels)
+        assertFalse(movedTarget.isDowned)
+    }
+
+    @Test
+    fun nonReplyLogicalFollowUpMovesTargetWithoutExplicitReplyId() {
+        val now = 1_700_000_000_000L
+        val channels = listOf(
+            TelegramChannelInfo("abk_monitor", "ABK_MONITOR", ChannelCategory.UAV_MISSILE, reliabilityWeight = 2.0f)
+        )
+        val p1 = CachedPostEntity(
+            id = "abk_monitor_201",
+            channelUsername = "abk_monitor",
+            channelTitle = "ABK_MONITOR",
+            rawText = "Київ РБпЛА",
+            timestampMillis = now - 150_000L
+        )
+        val p2 = CachedPostEntity(
+            id = "abk_monitor_202",
+            channelUsername = "abk_monitor",
+            channelTitle = "ABK_MONITOR",
+            rawText = "Троєщина",
+            timestampMillis = now - 30_000L,
+            replyToPostId = null
+        )
+
+        val batch = AutonomousTelegramFilterEngine.processBatch(listOf(p1, p2), channels)
+        val fusion = TargetGeoParser.fuseTargets(
+            messages = batch.parsedMessages,
+            channelWeights = mapOf("abk_monitor" to 2.0f),
+            nowMillis = now,
+            retentionMinutes = 35
+        )
+        assertEquals(1, fusion.targets.size)
+        val target = fusion.targets.first()
+        assertEquals("kyiv_troieshchyna", target.cityId)
+        assertEquals(2, target.waypoints.size)
+        assertTrue(target.isReactiveUav)
+    }
+
+    @Test
+    fun nonReplyTakedownBlinksWhileReplyTakedownRemovesTarget() {
+        val now = 1_700_000_000_000L
+        val channels = listOf(
+            TelegramChannelInfo("abk_monitor", "ABK_MONITOR", ChannelCategory.UAV_MISSILE, reliabilityWeight = 2.0f)
+        )
+        val p1 = CachedPostEntity(
+            id = "abk_monitor_301",
+            channelUsername = "abk_monitor",
+            channelTitle = "ABK_MONITOR",
+            rawText = "Київ РБпЛА",
+            timestampMillis = now - 240_000L
+        )
+        val p2 = CachedPostEntity(
+            id = "abk_monitor_302",
+            channelUsername = "abk_monitor",
+            channelTitle = "ABK_MONITOR",
+            rawText = "Троєщина",
+            timestampMillis = now - 120_000L,
+            replyToPostId = "abk_monitor_301"
+        )
+        val nonReplyDowned = CachedPostEntity(
+            id = "abk_monitor_303",
+            channelUsername = "abk_monitor",
+            channelTitle = "ABK_MONITOR",
+            rawText = "Збили на Троєщині",
+            timestampMillis = now - 60_000L,
+            replyToPostId = null
+        )
+
+        val blinkingBatch = AutonomousTelegramFilterEngine.processBatch(
+            listOf(p1, p2, nonReplyDowned),
+            channels
+        )
+        val blinkingFusion = TargetGeoParser.fuseTargets(
+            messages = blinkingBatch.parsedMessages,
+            channelWeights = mapOf("abk_monitor" to 2.0f),
+            nowMillis = now,
+            retentionMinutes = 35
+        )
+        assertEquals("Non-reply takedown must keep target blinking on map", 1, blinkingFusion.targets.size)
+        assertTrue(blinkingFusion.targets.first().isDowned)
+        assertEquals("kyiv_troieshchyna", blinkingFusion.targets.first().cityId)
+
+        val replyDowned = CachedPostEntity(
+            id = "abk_monitor_304",
+            channelUsername = "abk_monitor",
+            channelTitle = "ABK_MONITOR",
+            rawText = "Збили",
+            timestampMillis = now - 20_000L,
+            replyToPostId = "abk_monitor_302"
+        )
+        val removedBatch = AutonomousTelegramFilterEngine.processBatch(
+            listOf(p1, p2, replyDowned),
+            channels
+        )
+        val removedFusion = TargetGeoParser.fuseTargets(
+            messages = removedBatch.parsedMessages,
+            channelWeights = mapOf("abk_monitor" to 2.0f),
+            nowMillis = now,
+            retentionMinutes = 35
+        )
+        assertTrue("Reply takedown to Troieshchyna message must remove target", removedFusion.targets.isEmpty())
+    }
+
+    @Test
+    fun dynamicSpeedChangesLogicallyBasedOnMessageTiming() {
+        val now = 1_700_000_000_000L
+        val channels = listOf(
+            TelegramChannelInfo("abk_monitor", "ABK_MONITOR", ChannelCategory.UAV_MISSILE, reliabilityWeight = 2.0f)
+        )
+
+        // Kyiv -> Bila Tserkva is ~78 km.
+        // Fast sequence: 20 minutes apart -> ~234 km/h
+        val fast1 = CachedPostEntity(
+            id = "spd_fast_1",
+            channelUsername = "abk_monitor",
+            channelTitle = "ABK_MONITOR",
+            rawText = "БпЛА в районі Біла Церква",
+            timestampMillis = now - 21 * 60_000L
+        )
+        val fast2 = CachedPostEntity(
+            id = "spd_fast_2",
+            channelUsername = "abk_monitor",
+            channelTitle = "ABK_MONITOR",
+            rawText = "Київ",
+            timestampMillis = now - 1 * 60_000L,
+            replyToPostId = "spd_fast_1"
+        )
+        val fastBatch = AutonomousTelegramFilterEngine.processBatch(listOf(fast1, fast2), channels)
+        val fastFusion = TargetGeoParser.fuseTargets(
+            messages = fastBatch.parsedMessages,
+            channelWeights = mapOf("abk_monitor" to 2.0f),
+            nowMillis = now,
+            retentionMinutes = 35
+        )
+
+        // Slower sequence: Kyiv -> Troieshchyna (~10.1 km) in 5 minutes -> ~121 km/h
+        val slow1 = CachedPostEntity(
+            id = "spd_slow_1",
+            channelUsername = "abk_monitor",
+            channelTitle = "ABK_MONITOR",
+            rawText = "БпЛА в районі Київ",
+            timestampMillis = now - 6 * 60_000L
+        )
+        val slow2 = CachedPostEntity(
+            id = "spd_slow_2",
+            channelUsername = "abk_monitor",
+            channelTitle = "ABK_MONITOR",
+            rawText = "Троєщина",
+            timestampMillis = now - 1 * 60_000L,
+            replyToPostId = "spd_slow_1"
+        )
+        val slowBatch = AutonomousTelegramFilterEngine.processBatch(listOf(slow1, slow2), channels)
+        val slowFusion = TargetGeoParser.fuseTargets(
+            messages = slowBatch.parsedMessages,
+            channelWeights = mapOf("abk_monitor" to 2.0f),
+            nowMillis = now,
+            retentionMinutes = 35
+        )
+
+        val fastSpeed = fastFusion.targets.first().calculatedSpeedKmh
+        val slowSpeed = slowFusion.targets.first().calculatedSpeedKmh
+        assertTrue("Expected fast dynamic speed > 210 km/h, got $fastSpeed", fastSpeed > 210)
+        assertTrue("Expected slow dynamic speed < 155 km/h, got $slowSpeed", slowSpeed < 155)
+        assertNotEquals(185, fastSpeed)
+        assertNotEquals(185, slowSpeed)
+    }
 }
+
 

@@ -125,11 +125,40 @@ class OsmBoundaryCache private constructor(context: Context) {
 
     private fun parseAndEmit(adm1Raw: String?, adm2Raw: String?) {
         val oblastMap = if (adm1Raw != null) parseAdm1Oblasts(adm1Raw) else emptyMap()
-        val raionMap = if (adm2Raw != null) {
-            parseAdm2Raions(adm2Raw, oblastMap).toMutableMap()
+        val parsedAdm2 = if (adm2Raw != null) {
+            parseAdm2Raions(adm2Raw, oblastMap)
         } else {
-            mutableMapOf()
+            ParsedAdm2Result(emptyMap(), null)
         }
+        val raionMap = parsedAdm2.raions.toMutableMap()
+
+        // Tessellate Kyiv's 10 districts inside the real OSM Kyiv enclave polygon (split along Dnipro bank)
+        val osmKyivRings = parsedAdm2.kyivCityRings ?: oblastMap["kyiv_city"]
+        val hasIndividualKyivAdm2 = RaionBoundariesData.raions
+            .filter { it.oblastId == "kyiv_city" }
+            .count { raionMap.containsKey(it.id) } >= 6
+        if (!osmKyivRings.isNullOrEmpty() && !hasIndividualKyivAdm2) {
+            val kyivOuter = osmKyivRings.maxByOrNull { it.size }
+            if (kyivOuter != null && kyivOuter.size >= 3) {
+                val kyivGroup = RaionBoundariesData.raions.filter { it.oblastId == "kyiv_city" }
+                val leftBankIds = setOf("r_kyiv_desnianskyi", "r_kyiv_dniprovskyi", "r_kyiv_darnytskyi")
+                val leftSeeds = kyivGroup.filter { it.id in leftBankIds }
+                val rightSeeds = kyivGroup.filter { it.id !in leftBankIds }
+                for (r in kyivGroup) {
+                    val isLeft = r.id in leftBankIds
+                    val bankPoly = clipPolygonByKyivDniproBank(kyivOuter, isLeftBank = isLeft)
+                    val basePoly = if (bankPoly.size >= 3) bankPoly else kyivOuter
+                    val peers = (if (isLeft) leftSeeds else rightSeeds)
+                        .filter { it.id != r.id }
+                        .map { it.center }
+                    val clipped = if (peers.isEmpty()) basePoly else GeoMath.clipVoronoiToPolygon(basePoly, r.center, peers)
+                    if (clipped.size >= 3) {
+                        raionMap[r.id] = listOf(clipped)
+                    }
+                }
+            }
+        }
+
         // Clip any unmatched non-Kyiv-district raions against fresh ADM1 oblast borders so there are zero missing districts
         if (oblastMap.isNotEmpty()) {
             val missingByOblast = RaionBoundariesData.raions
@@ -156,6 +185,38 @@ class OsmBoundaryCache private constructor(context: Context) {
         }
     }
 
+    private fun clipPolygonByKyivDniproBank(poly: List<LatLon>, isLeftBank: Boolean): List<LatLon> {
+        // Dnipro axis through Kyiv (~30.545 lon north -> ~30.585 lon south) via Sutherland-Hodgman half-plane clip
+        if (poly.size < 3) return poly
+        fun bankSide(p: LatLon): Double {
+            val riverLon = 30.562 - (p.lat - 50.45) * 0.14
+            return if (isLeftBank) (p.lon - riverLon) else (riverLon - p.lon)
+        }
+        val out = ArrayList<LatLon>(poly.size + 4)
+        for (i in poly.indices) {
+            val curr = poly[i]
+            val prev = poly[(i - 1 + poly.size) % poly.size]
+            val dCurr = bankSide(curr)
+            val dPrev = bankSide(prev)
+            if (dCurr >= 0.0) {
+                if (dPrev < 0.0) {
+                    val t = (dPrev / (dPrev - dCurr)).coerceIn(0.0, 1.0)
+                    out.add(LatLon(prev.lat + (curr.lat - prev.lat) * t, prev.lon + (curr.lon - prev.lon) * t))
+                }
+                out.add(curr)
+            } else if (dPrev >= 0.0) {
+                val t = (dPrev / (dPrev - dCurr)).coerceIn(0.0, 1.0)
+                out.add(LatLon(prev.lat + (curr.lat - prev.lat) * t, prev.lon + (curr.lon - prev.lon) * t))
+            }
+        }
+        return if (out.size >= 3) out else poly
+    }
+
+    private data class ParsedAdm2Result(
+        val raions: Map<String, List<List<LatLon>>>,
+        val kyivCityRings: List<List<LatLon>>?
+    )
+
     private fun parseAdm1Oblasts(raw: String): Map<String, List<List<LatLon>>> {
         val features = runCatching { JSONObject(raw).getJSONArray("features") }.getOrNull() ?: return emptyMap()
         val result = mutableMapOf<String, MutableList<List<LatLon>>>()
@@ -164,7 +225,7 @@ class OsmBoundaryCache private constructor(context: Context) {
             val props = feat.optJSONObject("properties") ?: continue
             val geom = feat.optJSONObject("geometry") ?: continue
             val shapeName = props.optString("shapeName", "")
-            val rings = extractOuterRings(geom, minSpacingDeg = 0.0012)
+            val rings = extractOuterRings(geom, minSpacingDeg = 0.0008)
             if (rings.isEmpty()) continue
             val center = largestRingCentroid(rings) ?: continue
 
@@ -178,19 +239,30 @@ class OsmBoundaryCache private constructor(context: Context) {
     private fun parseAdm2Raions(
         raw: String,
         oblastMap: Map<String, List<List<LatLon>>>
-    ): Map<String, List<List<LatLon>>> {
-        val features = runCatching { JSONObject(raw).getJSONArray("features") }.getOrNull() ?: return emptyMap()
+    ): ParsedAdm2Result {
+        val features = runCatching { JSONObject(raw).getJSONArray("features") }.getOrNull()
+            ?: return ParsedAdm2Result(emptyMap(), null)
         val result = mutableMapOf<String, MutableList<List<LatLon>>>()
         val remainingRaions = RaionBoundariesData.raions.associateBy { it.id }.toMutableMap()
+        var wholeKyivRings: List<List<LatLon>>? = null
 
         for (i in 0 until features.length()) {
             val feat = features.optJSONObject(i) ?: continue
             val props = feat.optJSONObject("properties") ?: continue
             val geom = feat.optJSONObject("geometry") ?: continue
             val shapeName = props.optString("shapeName", "")
-            val rings = extractOuterRings(geom, minSpacingDeg = 0.0010)
+            val rings = extractOuterRings(geom, minSpacingDeg = 0.0007)
             if (rings.isEmpty()) continue
             val center = largestRingCentroid(rings) ?: continue
+            val norm = normalizeToken(shapeName)
+
+            // Detect whole Kyiv City ADM2 feature so it does NOT overwrite just Shevchenkivskyi district
+            val isWholeKyivFeature = (norm in setOf("kyiv", "kiev", "mkyiv", "mistokyiv", "kyivcity", "київ", "мкиїв")) &&
+                GeoMath.distanceKm(center, LatLon(50.4501, 30.5234)) < 25.0
+            if (isWholeKyivFeature) {
+                wholeKyivRings = rings
+                continue
+            }
 
             val matchedId = matchRaionId(shapeName, center, oblastMap)
             if (matchedId != null) {
@@ -208,7 +280,7 @@ class OsmBoundaryCache private constructor(context: Context) {
                 }
             }
         }
-        return result
+        return ParsedAdm2Result(result, wholeKyivRings)
     }
 
     private fun matchOblastId(shapeName: String, center: LatLon): String? {
@@ -236,12 +308,16 @@ class OsmBoundaryCache private constructor(context: Context) {
         oblastMap: Map<String, List<List<LatLon>>>
     ): String? {
         val norm = normalizeToken(shapeName)
-        raionSpecialAliases[norm]?.let { return it }
+        raionSpecialAliases[norm]?.let { aliasId ->
+            val cand = RaionBoundariesData.findRaionById(aliasId)
+            if (cand != null && GeoMath.distanceKm(cand.center, center) < 110.0) {
+                return aliasId
+            }
+        }
 
-        // Direct match against our raion aliases + English transliteration table
+        // 1. Exact key match (disambiguated by proximity < 110 km)
         for ((raionId, keys) in raionEnglishLookup) {
-            if (keys.any { k -> norm == k || (k.length >= 6 && norm.contains(k)) }) {
-                // Disambiguate duplicate district names (e.g. Podilskyi Kyiv vs Odesa; Dniprovskyi Kyiv vs Dnipro)
+            if (keys.any { k -> norm == k }) {
                 val candidate = RaionBoundariesData.findRaionById(raionId)
                 if (candidate != null && GeoMath.distanceKm(candidate.center, center) < 110.0) {
                     return raionId
@@ -249,7 +325,22 @@ class OsmBoundaryCache private constructor(context: Context) {
             }
         }
 
-        // Spatial fallback: find containing oblast (preferring ADM1 polygons if loaded), then closest raion inside that oblast
+        // 2. Longest substring/stem match (supports short stems like odesa, lviv, sumy, bucha + -skyi/-kyi suffixes)
+        var bestId: String? = null
+        var bestLen = 0
+        for ((raionId, keys) in raionEnglishLookup) {
+            val candidate = RaionBoundariesData.findRaionById(raionId) ?: continue
+            if (GeoMath.distanceKm(candidate.center, center) >= 110.0) continue
+            for (k in keys) {
+                if (k.length >= 4 && norm.contains(k) && k.length > bestLen) {
+                    bestLen = k.length
+                    bestId = raionId
+                }
+            }
+        }
+        if (bestId != null) return bestId
+
+        // 3. Spatial fallback: find containing oblast (preferring ADM1 polygons if loaded), then closest raion inside that oblast
         val parentOblastId = oblastMap.entries.firstOrNull { (_, polyList) ->
             polyList.any { ring -> GeoMath.containsPoint(ring, center) }
         }?.key ?: OblastPolygonsData.oblasts.firstOrNull {
@@ -533,8 +624,18 @@ class OsmBoundaryCache private constructor(context: Context) {
             "r_luh_sievier" to listOf("sievierodonetsk", "siverskodonetsk"),
             "r_luh_starobilsk" to listOf("starobilsk"),
             "r_luh_shchastia" to listOf("shchastia"),
+            "r_kyiv_shevchenkivskyi" to listOf("shevchenkivskyi"),
+            "r_kyiv_pecherskyi" to listOf("pecherskyi"),
+            "r_kyiv_podilskyi" to listOf("podilskyi"),
+            "r_kyiv_obolonskyi" to listOf("obolonskyi"),
+            "r_kyiv_sviatoshynskyi" to listOf("sviatoshynskyi"),
+            "r_kyiv_solomianskyi" to listOf("solomianskyi"),
+            "r_kyiv_holosiivskyi" to listOf("holosiivskyi"),
+            "r_kyiv_darnytskyi" to listOf("darnytskyi"),
+            "r_kyiv_dniprovskyi" to listOf("dniprovskyi"),
+            "r_kyiv_desnianskyi" to listOf("desnianskyi"),
             "r_crm_simferopol" to listOf("simferopol"),
-            "r_crm_bakhchysarai" to listOf("bakhchysarai"),
+            "r_crm_bakhchysarai" to listOf("bakhchysarai", "sevastopol"),
             "r_crm_bilohirsk" to listOf("bilohirsk"),
             "r_crm_dzhankoi" to listOf("dzhankoi"),
             "r_crm_yevpatoria" to listOf("yevpatoriia", "yevpatoria", "saky"),

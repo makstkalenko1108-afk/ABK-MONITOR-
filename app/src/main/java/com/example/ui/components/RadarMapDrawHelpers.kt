@@ -27,10 +27,13 @@ import com.example.data.model.ThreatType
 import com.example.ui.theme.InterFontFamily
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.RadarAmber
+import com.example.ui.theme.RadarCyan
 import com.example.ui.theme.RadarDeepBg
 import com.example.ui.theme.RadarGreen
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.VirazhFormulaBg
+import com.example.ui.theme.VirazhRingStroke
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -176,100 +179,10 @@ private fun easeInOutCubic(t: Float): Float {
 
 internal fun computeTargetMotionState(
     target: RadarTarget,
-    globalMotionPhase: Float,
-    animate: Boolean
+    @Suppress("UNUSED_PARAMETER") globalMotionPhase: Float,
+    @Suppress("UNUSED_PARAMETER") animate: Boolean
 ): TargetMotionState {
-    if (!animate) {
-        return TargetMotionState(target.coordinate, target.headingDegrees, 1f)
-    }
-    val offset = ((target.id.hashCode() and 0xFFFF) / 65536f)
-    val cycle = (globalMotionPhase + offset) % 1f
-
-    // Smooth departure -> Catmull-Rom traverse -> end dwell -> gentle fade before wrap
-    val progress: Float
-    val opacity: Float
-    when {
-        cycle < 0.08f -> {
-            val u = cycle / 0.08f
-            progress = 0.03f * easeInOutCubic(u)
-            opacity = 0.25f + 0.75f * u
-        }
-        cycle < 0.85f -> {
-            val u = (cycle - 0.08f) / (0.85f - 0.08f)
-            progress = 0.03f + 0.97f * easeInOutCubic(u)
-            opacity = 1f
-        }
-        cycle < 0.93f -> {
-            progress = 1f
-            opacity = 1f
-        }
-        else -> {
-            val u = (cycle - 0.93f) / 0.07f
-            progress = 1f
-            opacity = (1f - u * 0.75f).coerceIn(0.25f, 1f)
-        }
-    }
-
-    val pts = target.waypoints
-    if (pts.size >= 2) {
-        val segLengths = DoubleArray(pts.size - 1) { i ->
-            GeoMath.distanceKm(pts[i], pts[i + 1]).coerceAtLeast(0.5)
-        }
-        val totalLen = segLengths.sum()
-        if (totalLen <= 0.1) return TargetMotionState(target.coordinate, target.headingDegrees, opacity)
-        val targetDist = progress.toDouble().coerceIn(0.0, 1.0) * totalLen
-        var acc = 0.0
-        for (i in segLengths.indices) {
-            val seg = segLengths[i]
-            if (acc + seg >= targetDist || i == segLengths.lastIndex) {
-                val t = ((targetDist - acc) / seg).coerceIn(0.0, 1.0)
-                val p0 = pts[(i - 1).coerceAtLeast(0)]
-                val p1 = pts[i]
-                val p2 = pts[i + 1]
-                val p3 = pts[(i + 2).coerceAtMost(pts.lastIndex)]
-                val t2 = t * t
-                val t3 = t2 * t
-
-                val lat = 0.5 * ((2.0 * p1.lat) +
-                    (-p0.lat + p2.lat) * t +
-                    (2.0 * p0.lat - 5.0 * p1.lat + 4.0 * p2.lat - p3.lat) * t2 +
-                    (-p0.lat + 3.0 * p1.lat - 3.0 * p2.lat + p3.lat) * t3)
-                val lon = 0.5 * ((2.0 * p1.lon) +
-                    (-p0.lon + p2.lon) * t +
-                    (2.0 * p0.lon - 5.0 * p1.lon + 4.0 * p2.lon - p3.lon) * t2 +
-                    (-p0.lon + 3.0 * p1.lon - 3.0 * p2.lon + p3.lon) * t3)
-
-                // Analytical spline tangent derivative for fluid heading rotation around corners
-                val dLat = 0.5 * ((-p0.lat + p2.lat) +
-                    2.0 * (2.0 * p0.lat - 5.0 * p1.lat + 4.0 * p2.lat - p3.lat) * t +
-                    3.0 * (-p0.lat + 3.0 * p1.lat - 3.0 * p2.lat + p3.lat) * t2)
-                val dLon = 0.5 * ((-p0.lon + p2.lon) +
-                    2.0 * (2.0 * p0.lon - 5.0 * p1.lon + 4.0 * p2.lon - p3.lon) * t +
-                    3.0 * (-p0.lon + 3.0 * p1.lon - 3.0 * p2.lon + p3.lon) * t2)
-
-                val cosLat = cos(Math.toRadians(lat)).coerceAtLeast(0.25)
-                val tangentMag = hypot(dLat, dLon * cosLat)
-                val heading = if (tangentMag > 1e-6) {
-                    val deg = Math.toDegrees(atan2(dLon * cosLat, dLat)).toFloat()
-                    ((deg % 360f) + 360f) % 360f
-                } else {
-                    GeoMath.bearingDegrees(p1, p2)
-                }
-                return TargetMotionState(LatLon(lat, lon), heading, opacity)
-            }
-            acc += seg
-        }
-        return TargetMotionState(pts.last(), target.headingDegrees, opacity)
-    }
-
-    val heading = target.headingDegrees ?: return TargetMotionState(target.coordinate, null, 1f)
-    if (target.threatType.estimatedSpeedKmh <= 0) return TargetMotionState(target.coordinate, heading, 1f)
-    val rad = Math.toRadians(heading.toDouble())
-    val maxKm = if (target.threatType.estimatedSpeedKmh >= 700) 24.0 else 14.0
-    val travelKm = maxKm * progress
-    val dLat = (travelKm / 111.32) * cos(rad)
-    val dLon = (travelKm / (111.32 * cos(Math.toRadians(target.coordinate.lat)).coerceAtLeast(0.3))) * sin(rad)
-    return TargetMotionState(LatLon(target.coordinate.lat + dLat, target.coordinate.lon + dLon), heading, opacity)
+    return TargetMotionState(target.coordinate, target.headingDegrees, 1f)
 }
 
 internal fun computeDisplayCoordinate(
@@ -279,7 +192,7 @@ internal fun computeDisplayCoordinate(
 ): LatLon = computeTargetMotionState(target, motionPhase, animate).coord
 
 internal fun computeSegmentHeading(target: RadarTarget, motionPhase: Float): Float? =
-    computeTargetMotionState(target, motionPhase, animate = true).headingDeg
+    computeTargetMotionState(target, motionPhase, animate = false).headingDeg
 
 internal class ScaleBarLayoutCache(textMeasurer: TextMeasurer) {
     val northLayout: TextLayoutResult = textMeasurer.measure(
@@ -320,6 +233,218 @@ internal class ClusterBadgeLayoutCache(textMeasurer: TextMeasurer) {
     val plusLayout: TextLayoutResult = textMeasurer.measure(text = "25+", style = style)
 
     fun layoutFor(count: Int): TextLayoutResult = countLayouts[count] ?: plusLayout
+}
+
+internal class VirazhGridLayoutCache(textMeasurer: TextMeasurer) {
+    val ringKmValues = floatArrayOf(50f, 100f, 200f, 300f, 450f)
+    val ringLayouts: Map<Float, TextLayoutResult> = ringKmValues.associateWith { km ->
+        textMeasurer.measure(
+            text = "${km.toInt()} км",
+            style = TextStyle(
+                fontFamily = JetBrainsMonoFontFamily,
+                fontWeight = FontWeight.Medium,
+                fontSize = 8.sp,
+                color = Color(0xBB34D399)
+            )
+        )
+    }
+    val azimuthAngles = intArrayOf(0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330)
+    val azimuthLayouts: Map<Int, TextLayoutResult> = azimuthAngles.associateWith { deg ->
+        textMeasurer.measure(
+            text = String.format(java.util.Locale.US, "%03d°", deg),
+            style = TextStyle(
+                fontFamily = JetBrainsMonoFontFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 8.sp,
+                color = Color(0xCC2DD4BF)
+            )
+        )
+    }
+}
+
+internal fun DrawScope.drawVirazhRadarGrid(
+    cache: VirazhGridLayoutCache,
+    origin: Offset,
+    pxPerKm: Float,
+    isVirazhBoard: Boolean
+) {
+    if (pxPerKm <= 0.05f || size.width < 120f) return
+    val baseGreen = if (isVirazhBoard) Color(0xFF22C55E) else Color(0xFF0F766E)
+    val ringStrokeBase = if (isVirazhBoard) VirazhRingStroke else Color(0x300F766E)
+    val spokeOuterR = (300f * pxPerKm).coerceIn(90f, size.maxDimension * 0.92f)
+
+    // Concentric geodesic range rings (50, 100, 200, 300, 450 km)
+    for (km in cache.ringKmValues) {
+        val r = km * pxPerKm
+        if (r < 26f || r > size.maxDimension * 1.35f) continue
+        val isMajor = km == 100f || km == 300f
+        drawCircle(
+            color = if (isMajor) baseGreen.copy(alpha = if (isVirazhBoard) 0.34f else 0.24f) else ringStrokeBase,
+            radius = r,
+            center = origin,
+            style = Stroke(width = if (isMajor) 1.25f else 0.85f)
+        )
+        cache.ringLayouts[km]?.let { layout ->
+            val lblPos = Offset(
+                x = origin.x + 4f,
+                y = origin.y - r - layout.size.height - 1f
+            )
+            if (isInsideCanvas(lblPos, size, margin = 10f)) {
+                drawText(
+                    textLayoutResult = layout,
+                    color = if (isVirazhBoard) Color(0xCC34D399) else Color(0xCC0F766E),
+                    topLeft = lblPos
+                )
+            }
+        }
+    }
+
+    // 12 radial azimuth spokes (every 30 deg) + fine 10 deg degree ticks on spokeOuterR
+    val innerHole = 18f
+    for (deg in cache.azimuthAngles) {
+        val rad = Math.toRadians((deg - 90).toDouble())
+        val dx = cos(rad).toFloat()
+        val dy = sin(rad).toFloat()
+        val pStart = Offset(origin.x + dx * innerHole, origin.y + dy * innerHole)
+        val pEnd = Offset(origin.x + dx * spokeOuterR, origin.y + dy * spokeOuterR)
+        val isCardinal = deg % 90 == 0
+        drawLine(
+            color = baseGreen.copy(alpha = if (isCardinal) 0.28f else 0.14f),
+            start = pStart,
+            end = pEnd,
+            strokeWidth = if (isCardinal) 1.05f else 0.75f
+        )
+        if (isCardinal || spokeOuterR >= 145f) {
+            cache.azimuthLayouts[deg]?.let { layout ->
+                val lblCenter = Offset(origin.x + dx * (spokeOuterR + 13f), origin.y + dy * (spokeOuterR + 13f))
+                if (isInsideCanvas(lblCenter, size, margin = 20f)) {
+                    drawPreMeasuredCenteredLabel(
+                        layout = layout,
+                        center = lblCenter,
+                        color = if (isVirazhBoard) Color(0xCC2DD4BF) else Color(0xCC0F766E)
+                    )
+                }
+            }
+        }
+    }
+
+    if (spokeOuterR >= 110f) {
+        for (d in 0 until 360 step 10) {
+            if (d % 30 == 0) continue
+            val rad = Math.toRadians((d - 90).toDouble())
+            val dx = cos(rad).toFloat()
+            val dy = sin(rad).toFloat()
+            drawLine(
+                color = baseGreen.copy(alpha = 0.25f),
+                start = Offset(origin.x + dx * (spokeOuterR - 4f), origin.y + dy * (spokeOuterR - 4f)),
+                end = Offset(origin.x + dx * spokeOuterR, origin.y + dy * spokeOuterR),
+                strokeWidth = 0.9f
+            )
+        }
+    }
+}
+
+/**
+ * Draws a crisp Virazh-Planshet tactical callout box ("формуляр цілі") connected to the track symbol
+ * via a thin angled leader line ("виноска"). Zero TextMeasurer calls during draw.
+ */
+internal fun DrawScope.drawVirazhTargetFormula(
+    pos: Offset,
+    layout: TextLayoutResult,
+    accentColor: Color,
+    slotIndex: Int,
+    alpha: Float = 1f,
+    isLightMap: Boolean = false
+) {
+    val a = alpha.coerceIn(0.25f, 1f)
+    val padX = 5.5f
+    val padY = 3.0f
+    val boxW = layout.size.width + padX * 2f + 3f
+    val boxH = layout.size.height + padY * 2f
+
+    val dirX = if (slotIndex % 2 == 0) 1f else -1f
+    val dirY = if ((slotIndex / 2) % 2 == 0) -1f else 1f
+    val elbow = Offset(pos.x + dirX * 15f, pos.y + dirY * 14f)
+    val boxLeft = if (dirX > 0) elbow.x + 4f else elbow.x - 4f - boxW
+    val boxTop = elbow.y - boxH * 0.5f
+
+    if (boxLeft < 4f || boxLeft + boxW > size.width - 4f || boxTop < 4f || boxTop + boxH > size.height - 4f) {
+        return
+    }
+
+    val lineEnd = Offset(if (dirX > 0) boxLeft else boxLeft + boxW, elbow.y)
+    val leaderColor = accentColor.copy(alpha = 0.78f * a)
+    drawLine(color = leaderColor, start = pos, end = elbow, strokeWidth = 1.1f)
+    drawLine(color = leaderColor, start = elbow, end = lineEnd, strokeWidth = 1.1f)
+
+    val bgColor = if (isLightMap) Color(0xEB0F172A) else VirazhFormulaBg
+    drawRoundRect(
+        color = bgColor.copy(alpha = 0.90f * a),
+        topLeft = Offset(boxLeft, boxTop),
+        size = Size(boxW, boxH),
+        cornerRadius = CornerRadius(4f, 4f)
+    )
+    drawRoundRect(
+        color = accentColor.copy(alpha = 0.72f * a),
+        topLeft = Offset(boxLeft, boxTop),
+        size = Size(boxW, boxH),
+        cornerRadius = CornerRadius(4f, 4f),
+        style = Stroke(width = 1.0f)
+    )
+    // Left vertical color bar
+    drawRect(
+        color = accentColor.copy(alpha = 0.95f * a),
+        topLeft = Offset(boxLeft, boxTop),
+        size = Size(2.5f, boxH)
+    )
+    drawText(
+        textLayoutResult = layout,
+        color = TextPrimary.copy(alpha = 0.95f * a),
+        topLeft = Offset(boxLeft + padX + 2.5f, boxTop + padY)
+    )
+}
+
+internal fun DrawScope.drawVirazhTacticalRuler(
+    pointA: Offset,
+    pointB: Offset?,
+    labelLayout: TextLayoutResult?
+) {
+    // Point A crosshair
+    drawCircle(color = RadarCyan.copy(alpha = 0.25f), radius = 11f, center = pointA)
+    drawCircle(color = RadarCyan, radius = 5f, center = pointA, style = Stroke(width = 1.8f))
+    drawCircle(color = Color(0xFFFFFFFF), radius = 2.2f, center = pointA)
+
+    if (pointB == null) return
+
+    drawLine(
+        color = RadarCyan.copy(alpha = 0.35f),
+        start = pointA,
+        end = pointB,
+        strokeWidth = 5f,
+        cap = StrokeCap.Round
+    )
+    drawLine(
+        color = RadarCyan,
+        start = pointA,
+        end = pointB,
+        strokeWidth = 1.9f,
+        pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 6f))
+    )
+
+    // Point B crosshair
+    drawCircle(color = RadarAmber.copy(alpha = 0.25f), radius = 11f, center = pointB)
+    drawCircle(color = RadarAmber, radius = 5f, center = pointB, style = Stroke(width = 1.8f))
+    drawCircle(color = Color(0xFFFFFFFF), radius = 2.2f, center = pointB)
+
+    if (labelLayout != null) {
+        val mid = Offset((pointA.x + pointB.x) * 0.5f, (pointA.y + pointB.y) * 0.5f)
+        drawCachedPillTag(
+            layout = labelLayout,
+            anchor = mid + Offset(0f, -18f),
+            accentColor = RadarCyan,
+            scale = 0.95f
+        )
+    }
 }
 
 internal fun DrawScope.drawGeodesicScaleBarAndCompassCached(

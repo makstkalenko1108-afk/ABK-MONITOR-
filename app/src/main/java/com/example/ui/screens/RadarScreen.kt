@@ -36,12 +36,10 @@ import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Radar
@@ -49,6 +47,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -84,6 +83,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.geo.CityBoundary
+import com.example.data.geo.GeoMath
+import com.example.data.geo.LatLon
 import com.example.data.geo.OblastBoundary
 import com.example.data.geo.RaionBoundary
 import com.example.data.model.AutoSyncHealth
@@ -92,6 +93,7 @@ import com.example.data.model.MapLayersConfig
 import com.example.data.model.RadarTarget
 import com.example.data.model.RegionAlertState
 import com.example.data.model.ThreatType
+import com.example.data.telegram.TargetGeoParser
 import com.example.ui.RadarUiState
 import com.example.ui.components.ActiveThreatsDrawerSheet
 import com.example.ui.components.CityDetailCard
@@ -118,6 +120,7 @@ import com.example.ui.theme.ThreatBallisticRed
 import com.example.ui.theme.ThreatCabBlue
 import com.example.ui.theme.ThreatMissileOrange
 import com.example.ui.theme.ThreatUavAmber
+import com.example.ui.util.compassDirectionShort
 import com.example.ui.util.formatDurationClock
 import com.example.ui.util.formatTimeHms
 import kotlinx.coroutines.delay
@@ -173,6 +176,9 @@ fun RadarScreen(
     var showLegend by remember { mutableStateOf(false) }
     var showThreatsSheet by remember { mutableStateOf(false) }
     var dismissedUrgentKey by remember { mutableStateOf<String?>(null) }
+    var isRulerActive by remember { mutableStateOf(false) }
+    var rulerPointA by remember { mutableStateOf<LatLon?>(null) }
+    var rulerPointB by remember { mutableStateOf<LatLon?>(null) }
 
     val urgentBallisticTarget = remember(uiState.allTargets) {
         uiState.allTargets.firstOrNull { it.threatType == ThreatType.BALLISTIC }
@@ -181,6 +187,7 @@ fun RadarScreen(
     val showUrgentBanner = urgentBallisticTarget != null && urgentKey != dismissedUrgentKey
 
     val home = uiState.homeLocation
+    val homeCoord = remember(home) { TargetGeoParser.resolveHomeCoordinate(home) }
     val homeColor = when (uiState.homeSectorAlertState) {
         RegionAlertState.CRITICAL -> ThreatBallisticRed
         RegionAlertState.WARNING -> ThreatUavAmber
@@ -189,7 +196,7 @@ fun RadarScreen(
     }
 
     Box(modifier = modifier.fillMaxSize()) {
-        // 1. Lag-Free Two-Layer Cartographic Radar Map
+        // 1. Lag-Free Two-Layer Cartographic / Virazh-Planshet Radar Map
         RadarMapCanvas(
             targets = uiState.filteredTargets,
             regionStatuses = uiState.regionStatuses,
@@ -218,7 +225,20 @@ fun RadarScreen(
             onCityTap = onSelectCity,
             onRaionTap = onSelectRaion,
             onOblastTap = onSelectOblast,
-            onEmptyTap = onClearSelection
+            onEmptyTap = onClearSelection,
+            isRulerActive = isRulerActive,
+            rulerPointA = rulerPointA,
+            rulerPointB = rulerPointB,
+            onRulerTap = { tappedCoord ->
+                when {
+                    rulerPointA == null -> rulerPointA = tappedCoord
+                    rulerPointB == null -> rulerPointB = tappedCoord
+                    else -> {
+                        rulerPointA = tappedCoord
+                        rulerPointB = null
+                    }
+                }
+            }
         )
 
         // Atmospheric top gradient for crisp HUD contrast
@@ -229,9 +249,7 @@ fun RadarScreen(
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            RadarDeepBg.copy(
-                                alpha = if (uiState.settings.layers.isLightMapTheme) 0.56f else 0.86f
-                            ),
+                            RadarDeepBg.copy(alpha = 0.86f),
                             Color.Transparent
                         )
                     )
@@ -352,7 +370,11 @@ fun RadarScreen(
                                     isAutoActive = uiState.autoSyncHealth == AutoSyncHealth.ACTIVE
                                 )
                                 Text(
-                                    text = "Цілі: ${uiState.totalTargetUnits} • Тривог: ${uiState.activeAlertRaionsCount}",
+                                    text = if (uiState.settings.layers.showAlertFills) {
+                                        "Цілі: ${uiState.totalTargetUnits} • Тривог: ${uiState.activeAlertRaionsCount}"
+                                    } else {
+                                        "Цілей у повітрі: ${uiState.totalTargetUnits}"
+                                    },
                                     style = MaterialTheme.typography.labelMedium,
                                     color = TextSecondary,
                                     maxLines = 1,
@@ -552,7 +574,7 @@ fun RadarScreen(
 
             // Небосхил-style Urgent Ballistic Launch Banner
             AnimatedVisibility(
-                visible = showUrgentBanner && urgentBallisticTarget != null,
+                visible = showUrgentBanner,
                 enter = slideInVertically(animationSpec = spring()) { -it } + fadeIn(),
                 exit = fadeOut()
             ) {
@@ -768,25 +790,29 @@ fun RadarScreen(
                         }
                     }
 
-                    val isLightTheme = uiState.settings.layers.isLightMapTheme
                     Surface(
-                        color = TacticalPanelBg,
+                        color = if (isRulerActive) RadarCyan.copy(alpha = 0.22f) else TacticalPanelBg,
                         shape = CircleShape,
-                        border = BorderStroke(
-                            1.dp,
-                            if (isLightTheme) RadarAmber.copy(alpha = 0.72f) else RadarBorderSubtle
-                        )
+                        border = BorderStroke(1.dp, if (isRulerActive) RadarCyan else RadarBorderSubtle)
                     ) {
                         IconButton(
-                            onClick = { onUpdateLayers { it.copy(isLightMapTheme = !it.isLightMapTheme) } },
+                            onClick = {
+                                if (isRulerActive) {
+                                    isRulerActive = false
+                                    rulerPointA = null
+                                    rulerPointB = null
+                                } else {
+                                    isRulerActive = true
+                                }
+                            },
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
-                                .testTag("map_theme_toggle_button")
+                                .testTag("pvo_ruler_toggle_button")
                         ) {
                             Icon(
-                                imageVector = if (isLightTheme) Icons.Default.DarkMode else Icons.Default.LightMode,
-                                contentDescription = if (isLightTheme) "Темна мапа" else "Світла мапа",
-                                tint = if (isLightTheme) RadarAmber else TextPrimary
+                                imageVector = Icons.Default.Straighten,
+                                contentDescription = "Тактична лінійка ППО (відстань та азимут)",
+                                tint = if (isRulerActive) RadarCyan else TextPrimary
                             )
                         }
                     }
@@ -828,6 +854,34 @@ fun RadarScreen(
                         }
                     }
                 }
+            }
+
+            // Interactive PVO Tactical Ruler Telemetry Bar (Distance + Azimuth + Flight Times)
+            AnimatedVisibility(
+                visible = isRulerActive,
+                enter = slideInVertically(animationSpec = spring()) { it } + fadeIn(),
+                exit = fadeOut()
+            ) {
+                VirazhRulerBar(
+                    pointA = rulerPointA,
+                    pointB = rulerPointB,
+                    homeCoord = homeCoord,
+                    onUseHomeAsA = {
+                        if (homeCoord != null) {
+                            rulerPointA = homeCoord
+                            rulerPointB = null
+                        }
+                    },
+                    onReset = {
+                        rulerPointA = null
+                        rulerPointB = null
+                    },
+                    onClose = {
+                        isRulerActive = false
+                        rulerPointA = null
+                        rulerPointB = null
+                    }
+                )
             }
 
             // 4. Bottom Dock: Inspector Cards OR Home Sector Live Summary
@@ -948,13 +1002,10 @@ fun RadarScreen(
             ) {
                 Text("Шари мапи ABK_MONITOR", style = MaterialTheme.typography.headlineSmall)
                 val layers = uiState.settings.layers
-                LayerSwitchRow("Мапа OpenStreetMap (темна / світла)", layers.showOsmBaseMap) { checked ->
-                    onUpdateLayers { it.copy(showOsmBaseMap = checked) }
+                LayerSwitchRow("Формуляри цілей (Ц-01..)", layers.showVirazhFormulas) { checked ->
+                    onUpdateLayers { it.copy(showVirazhFormulas = checked) }
                 }
-                LayerSwitchRow("Світла мапа (Денний режим)", layers.isLightMapTheme) { checked ->
-                    onUpdateLayers { it.copy(isLightMapTheme = checked) }
-                }
-                LayerSwitchRow("Живий рух цілей та промінь радара", uiState.settings.animateTargetMotion) { checked ->
+                LayerSwitchRow("Живий рух цілей на мапі", uiState.settings.animateTargetMotion) { checked ->
                     onUpdateAnimateMotion(checked)
                 }
                 HorizontalDivider(color = RadarBorderSubtle.copy(alpha = 0.5f))
@@ -970,7 +1021,7 @@ fun RadarScreen(
                 LayerSwitchRow("Координатна сітка та річки", layers.showRiversAndGrid) { checked ->
                     onUpdateLayers { it.copy(showRiversAndGrid = checked) }
                 }
-                LayerSwitchRow("Заливка зон тривоги", layers.showAlertFills) { checked ->
+                LayerSwitchRow("Підсвітка зон тривоги на мапі", layers.showAlertFills) { checked ->
                     onUpdateLayers { it.copy(showAlertFills = checked) }
                 }
                 LayerSwitchRow("Маршрути (при натисканні) та БР", layers.showTrajectoryVectors) { checked ->
@@ -978,6 +1029,87 @@ fun RadarScreen(
                 }
                 LayerSwitchRow("Конус та проєкція траєкторії попереду", layers.showPredictionCones) { checked ->
                     onUpdateLayers { it.copy(showPredictionCones = checked) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VirazhRulerBar(
+    pointA: LatLon?,
+    pointB: LatLon?,
+    homeCoord: LatLon?,
+    onUseHomeAsA: () -> Unit,
+    onReset: () -> Unit,
+    onClose: () -> Unit
+) {
+    val metrics = remember(pointA, pointB) {
+        if (pointA != null && pointB != null) {
+            val km = GeoMath.distanceKm(pointA, pointB)
+            val az = ((GeoMath.bearingDegrees(pointA, pointB).roundToInt() % 360) + 360) % 360
+            val dir = compassDirectionShort(az.toFloat())
+            val uavMin = ((km / 185.0) * 60.0).roundToInt().coerceAtLeast(1)
+            val krMin = ((km / 850.0) * 60.0).roundToInt().coerceAtLeast(1)
+            val blsSec = ((km / 3200.0) * 3600.0).roundToInt().coerceAtLeast(1)
+            val blsStr = if (blsSec >= 60) "${blsSec / 60}хв ${blsSec % 60}с" else "${blsSec}с"
+            Triple(
+                "${km.roundToInt()} км • Азимут ${String.format(Locale.US, "%03d°", az)} ($dir)",
+                "Підліт: БпЛА ~${uavMin}хв • КР ~${krMin}хв • БЛС ~$blsStr",
+                true
+            )
+        } else null
+    }
+
+    Surface(
+        color = TacticalPanelBg,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, RadarCyan.copy(alpha = 0.72f)),
+        tonalElevation = 8.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("virazh_ruler_bar")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = when {
+                        metrics != null -> metrics.first
+                        pointA == null -> "Лінійка ППО: торкніться точок А і Б"
+                        else -> "Точка А зафіксована • торкніться точки Б"
+                    },
+                    style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFontFamily),
+                    fontWeight = FontWeight.Bold,
+                    color = RadarCyan,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = metrics?.second ?: "Вимірювання дальності, азимута та часу підльоту",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (pointA == null && homeCoord != null) {
+                    TextButton(onClick = onUseHomeAsA) {
+                        Text("Від мене", color = RadarGreen, style = MaterialTheme.typography.labelSmall)
+                    }
+                } else if (pointA != null) {
+                    TextButton(onClick = onReset) {
+                        Text("Скинути", color = RadarAmber, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                IconButton(onClick = onClose, modifier = Modifier.minimumInteractiveComponentSize()) {
+                    Icon(Icons.Default.Close, contentDescription = "Закрити лінійку", tint = TextSecondary)
                 }
             }
         }
@@ -1035,19 +1167,21 @@ private fun TelemetryBreakdownStrip(uiState: RadarUiState) {
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Surface(
-            color = RadarSurfaceHighlight.copy(alpha = 0.68f),
-            shape = RoundedCornerShape(6.dp),
-            border = BorderStroke(1.dp, RadarBorderSubtle)
-        ) {
-            Text(
-                text = "Обл: ${uiState.activeAlertRegionsCount} • Р-н: ${uiState.activeAlertRaionsCount}",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontFamily = JetBrainsMonoFontFamily
-                ),
-                color = if (uiState.activeAlertRaionsCount > 0) ThreatUavAmber else RadarGreen,
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-            )
+        if (uiState.settings.layers.showAlertFills) {
+            Surface(
+                color = RadarSurfaceHighlight.copy(alpha = 0.68f),
+                shape = RoundedCornerShape(6.dp),
+                border = BorderStroke(1.dp, RadarBorderSubtle)
+            ) {
+                Text(
+                    text = "Обл: ${uiState.activeAlertRegionsCount} • Р-н: ${uiState.activeAlertRaionsCount}",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = JetBrainsMonoFontFamily
+                    ),
+                    color = if (uiState.activeAlertRaionsCount > 0) ThreatUavAmber else RadarGreen,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
         }
         if (breakdown.isEmpty()) {
             Text(
@@ -1241,10 +1375,11 @@ private fun HomeSectorDockCard(
     } else null
     val durationSuffix = if (elapsedClock != null) " • $elapsedClock" else ""
 
+    val showAlertsUi = uiState.settings.layers.showAlertFills
     val accent = when {
-        !home.isConfigured && uiState.activeAlertRaionsCount > 0 -> ThreatBallisticRed
+        !home.isConfigured && showAlertsUi && uiState.activeAlertRaionsCount > 0 -> ThreatBallisticRed
         !home.isConfigured -> RadarAmber
-        sectorState == RegionAlertState.CRITICAL -> ThreatBallisticRed
+        sectorState == RegionAlertState.CRITICAL && showAlertsUi -> ThreatBallisticRed
         sectorState == RegionAlertState.WARNING || etaMin != null -> ThreatUavAmber
         sectorState == RegionAlertState.WATCH -> RadarCyan
         else -> RadarGreen
@@ -1290,7 +1425,7 @@ private fun HomeSectorDockCard(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = if (sectorState == RegionAlertState.CRITICAL || sectorState == RegionAlertState.WARNING) {
+                            imageVector = if ((showAlertsUi && sectorState == RegionAlertState.CRITICAL) || sectorState == RegionAlertState.WARNING) {
                                 Icons.Default.Warning
                             } else {
                                 Icons.Default.Shield
@@ -1304,13 +1439,13 @@ private fun HomeSectorDockCard(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = when {
-                                !home.isConfigured && uiState.activeAlertRaionsCount > 0 ->
+                                !home.isConfigured && showAlertsUi && uiState.activeAlertRaionsCount > 0 ->
                                     "Тривога у ${uiState.activeAlertRaionsCount} районах України"
                                 !home.isConfigured ->
                                     "Оберіть ваше місто або район"
                                 etaMin != null ->
                                     "${home.displayLabel}: підліт загрози ~$etaMin хв"
-                                sectorState == RegionAlertState.CRITICAL ->
+                                showAlertsUi && sectorState == RegionAlertState.CRITICAL ->
                                     "${home.displayLabel}: ПОВІТРЯНА ТРИВОГА"
                                 sectorState == RegionAlertState.WARNING ->
                                     "${home.displayLabel}: загроза у секторі ($relevantCount)"
@@ -1329,8 +1464,10 @@ private fun HomeSectorDockCard(
                                     "Щоб отримувати сповіщення лише для вашого сектора"
                                 relevantCount > 0 ->
                                     "Загроз у вашому напрямку: $relevantCount • Всього: ${uiState.totalTargetUnits}$durationSuffix"
-                                else ->
+                                showAlertsUi ->
                                     "По Україні: цілей ${uiState.totalTargetUnits}, тривог у ${uiState.activeAlertRaionsCount} р-нах$durationSuffix"
+                                else ->
+                                    "По Україні: активних цілей у повітрі ${uiState.totalTargetUnits}"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary,

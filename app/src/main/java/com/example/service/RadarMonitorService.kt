@@ -59,8 +59,8 @@ class RadarMonitorService : Service() {
                         stopSelf()
                         break
                     }
-                    val intervalSec = (settings?.refreshIntervalSeconds ?: 30).let {
-                        if (it <= 0) 60 else it.coerceAtLeast(15)
+                    val intervalSec = (settings?.refreshIntervalSeconds ?: 6).let {
+                        if (it <= 0) 60 else it.coerceAtLeast(5)
                     }
                     val summary = runCatching { coordinator.performSync() }.getOrNull()
                     if (summary != null) {

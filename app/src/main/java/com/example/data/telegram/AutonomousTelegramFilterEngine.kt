@@ -43,14 +43,23 @@ object AutonomousTelegramFilterEngine {
         "реклам", "ваканс", "купити", "знижк", "кешбек", "казино", "ставк"
     )
 
-    private val retrospectiveTokens = listOf(
-        "було збито", "было сбито", "знищено", "уничтожено", "збили", "сбили",
-        "за минулу добу", "за прошлые сутки", "сьогодні вночі", "сегодня ночью",
-        "минулої ночі", "прошлой ночью", "вчора", "вчера", "підсумки", "итоги",
-        "попередньо збито", "успішно відпрацювал", "робота ппо по ворожих",
-        "відпрацювала ппо", "силами ппо збито", "силами пво сбито",
-        "подавлено реб", "локаційно втрачен", "локационно потерян",
-        "загалом знищено", "всього збито"
+    private val retrospectiveSummaryTokens = listOf(
+        "було збито", "было сбито", "за минулу добу", "за прошлые сутки",
+        "сьогодні вночі", "сегодня ночью", "минулої ночі", "прошлой ночью",
+        "вчора", "вчера", "підсумки", "итоги", "загалом знищено", "всього збито",
+        "силами ппо збито", "силами пво сбито", "повітряні сили збили",
+        "повітряні сили знищили", "звіт ппо", "отчет пво"
+    )
+
+    private val retrospectivePluralCountRegex = Regex(
+        """(?:збито|знищено|сбито|уничтожено|подавлено)\s+\d{2,}\s*(?:бпла|шахед|шахід|дрон|ракет|ціл|цел)|(?:із|из)\s+\d+\s+(?:бпла|шахед|ракет)""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val liveTakedownTokens = listOf(
+        "збили", "збито", "сбили", "сбито", "мінус", "минус",
+        "знищено", "уничтожено", "подавлено реб", "приземлили",
+        "відпрацювала ппо", "відпрацювало ппо", "робота ппо", "локаційно втрачен", "локационно потерян"
     )
 
     private val liveThreatActionTokens = listOf(
@@ -61,7 +70,7 @@ object AutonomousTelegramFilterEngine {
         "ракетна небезпека", "ракетная опасность", "артобстріл", "артобстрел",
         "в укриття", "в укрытие", "загроза", "угроза", "пуск", "в повітрі",
         "в воздухе", "напрямок", "направление", "у бік", "в сторону", "над ",
-        "в районі", "в районе", "біля ", "возле ", "->" , "→"
+        "в районі", "в районе", "біля ", "возле ", "->", "→"
     )
 
     private val bulletPrefixRegex = Regex(
@@ -100,6 +109,17 @@ object AutonomousTelegramFilterEngine {
         return clean in popularChannelUsernames
     }
 
+    fun isBatchRetrospectiveSummary(lower: String): Boolean {
+        if (retrospectiveSummaryTokens.any { lower.contains(it) }) return true
+        if (retrospectivePluralCountRegex.containsMatchIn(lower)) return true
+        return false
+    }
+
+    fun isLiveTakedownText(lower: String): Boolean {
+        if (isBatchRetrospectiveSummary(lower)) return false
+        return liveTakedownTokens.any { lower.contains(it) }
+    }
+
     fun processBatch(
         posts: List<CachedPostEntity>,
         channels: List<TelegramChannelInfo>
@@ -111,23 +131,78 @@ object AutonomousTelegramFilterEngine {
         var splitClausesCount = 0
         var scannedCount = 0
 
-        for (post in posts) {
+        // Process chronologically so reply-to links and logical non-reply follow-ups resolve parent context reliably
+        val chronologicalPosts = posts.sortedBy { it.timestampMillis }
+        val parsedByPostId = HashMap<String, ParsedTelegramMessage>(chronologicalPosts.size)
+        val latestActiveThreatByChannel = HashMap<String, ParsedTelegramMessage>()
+
+        for (post in chronologicalPosts) {
             val ch = channelMap[post.channelUsername.lowercase()]
             if (ch != null && !ch.isEnabled) continue
             scannedCount++
+
+            val chKey = post.channelUsername.lowercase().trim()
+            val replyKey = post.replyToPostId?.lowercase()?.trim()
+            val replyParent = replyKey?.let { parsedByPostId[it] }
+
+            val cleanedPreview = stripChannelFooters(post.rawText)
+            val previewLower = cleanedPreview.lowercase()
+            val isExplicitClear = previewLower.contains("відбій") || previewLower.contains("отбой")
+            val isTakedown = isLiveTakedownText(previewLower)
+            val recentSameChannel = latestActiveThreatByChannel[chKey]?.takeIf { prev ->
+                (post.timestampMillis - prev.timestampMillis) in 0L..360_000L
+            }
+
+            // Logical non-reply continuation: e.g. "Київ РБпЛА" followed shortly by "Троєщина" or "Збили"
+            val logicalFollowUp = if (
+                replyParent == null &&
+                recentSameChannel != null &&
+                !isExplicitClear &&
+                !promoTokens.any { previewLower.contains(it) } &&
+                !isBatchRetrospectiveSummary(previewLower) &&
+                cleanedPreview.length <= 72 &&
+                (isTakedown || TargetGeoParser.containsAnyGeoEntity(cleanedPreview))
+            ) {
+                recentSameChannel
+            } else {
+                null
+            }
+
+            val contextParent = replyParent ?: logicalFollowUp
 
             val decision = filterAndParsePost(
                 id = post.id,
                 channelUsername = post.channelUsername,
                 channelTitle = ch?.title ?: post.channelTitle,
-                regionHint = ch?.regionHint,
+                regionHint = ch?.regionHint ?: contextParent?.oblastId,
                 rawText = post.rawText,
                 timestampMillis = post.timestampMillis,
-                isSimulated = false
+                isSimulated = false,
+                replyToPostId = post.replyToPostId,
+                inheritedThreatType = contextParent?.threatType,
+                inheritedReactiveUav = contextParent?.isReactiveUav == true,
+                inheritedHighSpeed = contextParent?.isHighSpeed == true,
+                inheritedCoordinate = contextParent?.coordinate,
+                inheritedOblastId = contextParent?.oblastId,
+                inheritedRaionId = contextParent?.raionId,
+                inheritedCityId = contextParent?.cityId,
+                inheritedCityName = contextParent?.cityNameRu
             )
 
             if (decision.accepted && decision.segments.isNotEmpty()) {
                 parsedMessages.addAll(decision.segments)
+                val firstSeg = decision.segments.first()
+                parsedByPostId[post.id.lowercase().trim()] = firstSeg
+                val activeTargetSeg = decision.segments.lastOrNull { seg ->
+                    !seg.isTakedownNotice &&
+                        seg.threatType != ThreatType.INFO &&
+                        seg.threatType != ThreatType.ALL_CLEAR &&
+                        seg.threatType != ThreatType.AIR_ALERT &&
+                        seg.coordinate != null
+                }
+                if (activeTargetSeg != null) {
+                    latestActiveThreatByChannel[chKey] = activeTargetSeg
+                }
                 if (decision.segments.size > 1) {
                     splitClausesCount += decision.segments.size
                 }
@@ -165,7 +240,16 @@ object AutonomousTelegramFilterEngine {
         regionHint: String?,
         rawText: String,
         timestampMillis: Long,
-        isSimulated: Boolean = false
+        isSimulated: Boolean = false,
+        replyToPostId: String? = null,
+        inheritedThreatType: ThreatType? = null,
+        inheritedReactiveUav: Boolean = false,
+        inheritedHighSpeed: Boolean = false,
+        inheritedCoordinate: com.example.data.geo.LatLon? = null,
+        inheritedOblastId: String? = null,
+        inheritedRaionId: String? = null,
+        inheritedCityId: String? = null,
+        inheritedCityName: String? = null
     ): FilterPostDecision {
         val cleanedText = stripChannelFooters(rawText)
         if (cleanedText.isBlank()) {
@@ -175,7 +259,8 @@ object AutonomousTelegramFilterEngine {
         val lowerFull = cleanedText.lowercase()
 
         // 1. Відсіюємо збори, рекламу та промо без ознак активної повітряної загрози
-        val hasLiveAction = liveThreatActionTokens.any { lowerFull.contains(it) }
+        val hasLiveAction = liveThreatActionTokens.any { lowerFull.contains(it) } ||
+            isLiveTakedownText(lowerFull)
         val isPromo = promoTokens.any { lowerFull.contains(it) }
         if (isPromo && !hasLiveAction) {
             return FilterPostDecision(accepted = false, rejectionReason = FilterRejectionReason.NOISE_PROMO)
@@ -191,10 +276,11 @@ object AutonomousTelegramFilterEngine {
         candidateClauses.forEachIndexed { idx, clauseText ->
             val clauseLower = clauseText.lowercase()
             val clauseLiveAction = liveThreatActionTokens.any { clauseLower.contains(it) }
-            val isRetrospective = retrospectiveTokens.any { clauseLower.contains(it) }
+            val isSummary = isBatchRetrospectiveSummary(clauseLower)
+            val isLiveTakedown = isLiveTakedownText(clauseLower)
             val hasExplicitClear = clauseLower.contains("відбій") || clauseLower.contains("отбой")
 
-            if (isRetrospective && !clauseLiveAction && !hasExplicitClear) {
+            if (isSummary && !clauseLiveAction && !hasExplicitClear) {
                 lastRejection = FilterRejectionReason.RETROSPECTIVE_SUMMARY
                 return@forEachIndexed
             }
@@ -207,7 +293,17 @@ object AutonomousTelegramFilterEngine {
                 regionHint = regionHint,
                 rawText = clauseText,
                 timestampMillis = timestampMillis,
-                isSimulated = isSimulated
+                isSimulated = isSimulated,
+                replyToPostId = replyToPostId,
+                inheritedThreatType = inheritedThreatType,
+                inheritedReactiveUav = inheritedReactiveUav,
+                inheritedHighSpeed = inheritedHighSpeed,
+                isTakedownNotice = isLiveTakedown,
+                inheritedCoordinate = inheritedCoordinate,
+                inheritedOblastId = inheritedOblastId,
+                inheritedRaionId = inheritedRaionId,
+                inheritedCityId = inheritedCityId,
+                inheritedCityName = inheritedCityName
             )
 
             val actionable = isActionableParsedMessage(parsed, clauseLower)
@@ -237,6 +333,14 @@ object AutonomousTelegramFilterEngine {
         parsed: ParsedTelegramMessage,
         clauseLower: String
     ): FilterRejectionReason? {
+        if (parsed.isTakedownNotice) {
+            val hasContextOrGeo = parsed.replyToPostId != null ||
+                parsed.coordinate != null ||
+                parsed.oblastId != null ||
+                parsed.raionId != null
+            return if (hasContextOrGeo) null else FilterRejectionReason.NO_GEO_MATCH
+        }
+
         if (parsed.threatType == ThreatType.INFO) {
             return FilterRejectionReason.NO_THREAT_KEYWORD
         }
@@ -252,10 +356,10 @@ object AutonomousTelegramFilterEngine {
             return FilterRejectionReason.NO_GEO_MATCH
         }
 
-        // Додатковий захист від історичних згадок слова "ракета"/"дрон" без живого статусу
-        val isRetrospective = retrospectiveTokens.any { clauseLower.contains(it) }
-        val hasLive = liveThreatActionTokens.any { clauseLower.contains(it) }
-        if (isRetrospective && !hasLive && parsed.threatType != ThreatType.ALL_CLEAR) {
+        if (isBatchRetrospectiveSummary(clauseLower) &&
+            !liveThreatActionTokens.any { clauseLower.contains(it) } &&
+            parsed.threatType != ThreatType.ALL_CLEAR
+        ) {
             return FilterRejectionReason.RETROSPECTIVE_SUMMARY
         }
 

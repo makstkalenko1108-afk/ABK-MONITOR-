@@ -95,7 +95,9 @@ data class ParsedTelegramMessage(
     val isReactiveUav: Boolean = false,
     val isHighSpeed: Boolean = false,
     val isAirAlertNotice: Boolean = false,
-    val isSimulated: Boolean = false
+    val isSimulated: Boolean = false,
+    val replyToPostId: String? = null,
+    val isTakedownNotice: Boolean = false
 )
 
 data class LiveRegionAlert(
@@ -133,7 +135,11 @@ data class RadarTarget(
     val nextApproachingEtaMinutes: Int? = null,
     val nextApproachingTimeMillis: Long? = null,
     val nextApproachingRegionLabel: String? = null,
-    val isSimulated: Boolean = false
+    val isSimulated: Boolean = false,
+    val isDowned: Boolean = false,
+    val downedAtMillis: Long? = null,
+    val calculatedSpeedKmh: Int = threatType.estimatedSpeedKmh,
+    val messageIds: List<String> = emptyList()
 )
 
 enum class AutoSyncHealth(val labelUk: String) {
@@ -182,7 +188,7 @@ data class RaionStatus(
 )
 
 data class MapLayersConfig(
-    val showOsmBaseMap: Boolean = true,
+    val showOsmBaseMap: Boolean = false,
     val showNationalBorder: Boolean = true,
     val showOblastBorders: Boolean = true,
     val showRaionBorders: Boolean = true,
@@ -190,9 +196,11 @@ data class MapLayersConfig(
     val showCityLabels: Boolean = false,
     val showRiversAndGrid: Boolean = true,
     val showTrajectoryVectors: Boolean = true,
-    val showAlertFills: Boolean = true,
+    val showAlertFills: Boolean = false,
     val showPredictionCones: Boolean = true,
-    val isLightMapTheme: Boolean = true
+    val isLightMapTheme: Boolean = false,
+    val isVirazhMode: Boolean = true,
+    val showVirazhFormulas: Boolean = true
 )
 
 enum class AlertSoundProfile(val labelRu: String) {
@@ -253,7 +261,7 @@ data class AlertSettings(
 data class RadarSettings(
     val radarTitle: String = "ABK_MONITOR",
     val chatNickname: String = "",
-    val refreshIntervalSeconds: Int = 30,
+    val refreshIntervalSeconds: Int = 6,
     val targetRetentionMinutes: Int = 35,
     val vibrateOnWatchlistThreat: Boolean = true,
     val isDemoMode: Boolean = false,

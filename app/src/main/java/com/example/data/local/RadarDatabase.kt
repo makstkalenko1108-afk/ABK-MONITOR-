@@ -62,7 +62,8 @@ data class CachedPostEntity(
     val channelUsername: String,
     val channelTitle: String,
     val rawText: String,
-    val timestampMillis: Long
+    val timestampMillis: Long,
+    val replyToPostId: String? = null
 )
 
 @Entity(tableName = "persisted_region_alerts")
@@ -192,7 +193,7 @@ interface PersistedAlertDao {
         CachedPostEntity::class,
         PersistedAlertEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class RadarDatabase : RoomDatabase() {
@@ -224,6 +225,12 @@ abstract class RadarDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `cached_telegram_posts` ADD COLUMN `replyToPostId` TEXT")
+            }
+        }
+
         fun getInstance(context: Context): RadarDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -231,7 +238,7 @@ abstract class RadarDatabase : RoomDatabase() {
                     RadarDatabase::class.java,
                     "skyradar_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }
