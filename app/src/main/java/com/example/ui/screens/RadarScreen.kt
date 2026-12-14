@@ -36,12 +36,15 @@ import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
@@ -60,8 +63,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -88,6 +93,7 @@ import com.example.data.model.RadarTarget
 import com.example.data.model.RegionAlertState
 import com.example.data.model.ThreatType
 import com.example.ui.RadarUiState
+import com.example.ui.components.ActiveThreatsDrawerSheet
 import com.example.ui.components.CityDetailCard
 import com.example.ui.components.HomeLocationPickerSheet
 import com.example.ui.components.OblastDetailCard
@@ -112,7 +118,7 @@ import com.example.ui.theme.ThreatBallisticRed
 import com.example.ui.theme.ThreatCabBlue
 import com.example.ui.theme.ThreatMissileOrange
 import com.example.ui.theme.ThreatUavAmber
-import com.example.ui.util.formatTimeHms
+import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -152,6 +158,7 @@ fun RadarScreen(
     onUpdateAnimateMotion: (Boolean) -> Unit,
     onEnableDemoMode: (Boolean) -> Unit,
     onToggleQuickMute: () -> Unit,
+    onJumpToTarget: (RadarTarget) -> Unit,
     onShareTargetToChat: (RadarTarget) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -162,6 +169,7 @@ fun RadarScreen(
     var showHomePicker by remember { mutableStateOf(false) }
     var showMapSearch by remember { mutableStateOf(false) }
     var showLegend by remember { mutableStateOf(false) }
+    var showThreatsSheet by remember { mutableStateOf(false) }
     var dismissedUrgentKey by remember { mutableStateOf<String?>(null) }
 
     val urgentBallisticTarget = remember(uiState.allTargets) {
@@ -218,7 +226,12 @@ fun RadarScreen(
                 .height(172.dp)
                 .background(
                     Brush.verticalGradient(
-                        listOf(RadarDeepBg.copy(alpha = 0.86f), Color.Transparent)
+                        listOf(
+                            RadarDeepBg.copy(
+                                alpha = if (uiState.settings.layers.isLightMapTheme) 0.56f else 0.86f
+                            ),
+                            Color.Transparent
+                        )
                     )
                 )
         )
@@ -296,9 +309,6 @@ fun RadarScreen(
                                     }
                                 }
                             }
-                            val timeStr = remember(uiState.lastSyncMillis) {
-                                if (uiState.lastSyncMillis > 0L) formatTimeHms(uiState.lastSyncMillis) else "--:--"
-                            }
                             val autoModeLabel = when (uiState.autoSyncHealth) {
                                 AutoSyncHealth.SYNCING -> "СИНХР…"
                                 AutoSyncHealth.ACTIVE -> "LIVE ${uiState.settings.refreshIntervalSeconds}с"
@@ -312,7 +322,7 @@ fun RadarScreen(
                             }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Surface(
                                     color = syncBadgeColor.copy(alpha = 0.16f),
@@ -330,8 +340,9 @@ fun RadarScreen(
                                             .testTag("auto_sync_status_badge")
                                     )
                                 }
+                                SyncAgeChip(lastSyncMillis = uiState.lastSyncMillis)
                                 Text(
-                                    text = "Цілі: ${uiState.totalTargetUnits} • Тривог: ${uiState.activeAlertRaionsCount} • $timeStr",
+                                    text = "Цілі: ${uiState.totalTargetUnits} • Тривог: ${uiState.activeAlertRaionsCount}",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = TextSecondary,
                                     maxLines = 1,
@@ -697,11 +708,76 @@ fun RadarScreen(
                     }
                 }
 
-                // Bottom-Right: Search + Київ quick-focus circles
+                // Bottom-Right: Active Threats Drawer, 1-Tap Map Theme, Search + Київ focus
                 Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    val hasBallistic = uiState.allTargets.any { it.threatType == ThreatType.BALLISTIC }
+                    val drawerAccent = when {
+                        hasBallistic -> ThreatBallisticRed
+                        uiState.totalTargetUnits > 0 -> ThreatUavAmber
+                        else -> RadarCyan
+                    }
+                    Surface(
+                        color = TacticalPanelBg,
+                        shape = RoundedCornerShape(24.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (uiState.totalTargetUnits > 0) drawerAccent.copy(alpha = 0.72f) else RadarBorderSubtle
+                        ),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(24.dp))
+                            .clickable { showThreatsSheet = true }
+                            .testTag("active_targets_drawer_button")
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Radar,
+                                contentDescription = "Список активних цілей та тривог",
+                                tint = drawerAccent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "${uiState.totalTargetUnits}",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily
+                                ),
+                                fontWeight = FontWeight.Bold,
+                                color = drawerAccent
+                            )
+                        }
+                    }
+
+                    val isLightTheme = uiState.settings.layers.isLightMapTheme
+                    Surface(
+                        color = TacticalPanelBg,
+                        shape = CircleShape,
+                        border = BorderStroke(
+                            1.dp,
+                            if (isLightTheme) RadarAmber.copy(alpha = 0.72f) else RadarBorderSubtle
+                        )
+                    ) {
+                        IconButton(
+                            onClick = { onUpdateLayers { it.copy(isLightMapTheme = !it.isLightMapTheme) } },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("map_theme_toggle_button")
+                        ) {
+                            Icon(
+                                imageVector = if (isLightTheme) Icons.Default.DarkMode else Icons.Default.LightMode,
+                                contentDescription = if (isLightTheme) "Темна мапа" else "Світла мапа",
+                                tint = if (isLightTheme) RadarAmber else TextPrimary
+                            )
+                        }
+                    }
+
                     Surface(
                         color = TacticalPanelBg,
                         shape = CircleShape,
@@ -833,6 +909,17 @@ fun RadarScreen(
         )
     }
 
+    if (showThreatsSheet) {
+        ActiveThreatsDrawerSheet(
+            targets = uiState.allTargets,
+            regionStatuses = uiState.regionStatuses,
+            homeLocation = home,
+            onJumpToTarget = onJumpToTarget,
+            onJumpToOblast = onQuickLocateOblast,
+            onDismiss = { showThreatsSheet = false }
+        )
+    }
+
     if (showLayersSheet) {
         ModalBottomSheet(
             onDismissRequest = { showLayersSheet = false },
@@ -848,6 +935,12 @@ fun RadarScreen(
             ) {
                 Text("Шари мапи ABK_MONITOR", style = MaterialTheme.typography.headlineSmall)
                 val layers = uiState.settings.layers
+                LayerSwitchRow("Мапа OpenStreetMap (темна / світла)", layers.showOsmBaseMap) { checked ->
+                    onUpdateLayers { it.copy(showOsmBaseMap = checked) }
+                }
+                LayerSwitchRow("Світла мапа (Денний режим)", layers.isLightMapTheme) { checked ->
+                    onUpdateLayers { it.copy(isLightMapTheme = checked) }
+                }
                 LayerSwitchRow("Живий рух цілей та промінь радара", uiState.settings.animateTargetMotion) { checked ->
                     onUpdateAnimateMotion(checked)
                 }
@@ -870,8 +963,49 @@ fun RadarScreen(
                 LayerSwitchRow("Маршрути, вектори та пускові БР", layers.showTrajectoryVectors) { checked ->
                     onUpdateLayers { it.copy(showTrajectoryVectors = checked) }
                 }
+                LayerSwitchRow("Конус та проєкція траєкторії попереду", layers.showPredictionCones) { checked ->
+                    onUpdateLayers { it.copy(showPredictionCones = checked) }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun SyncAgeChip(lastSyncMillis: Long) {
+    var nowMillis by remember(lastSyncMillis) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(lastSyncMillis) {
+        if (lastSyncMillis <= 0L) return@LaunchedEffect
+        while (true) {
+            nowMillis = System.currentTimeMillis()
+            delay(1000L)
+        }
+    }
+    val label = if (lastSyncMillis <= 0L) {
+        "очік."
+    } else {
+        val elapsedSec = ((nowMillis - lastSyncMillis).coerceAtLeast(0L) / 1000L).toInt()
+        when {
+            elapsedSec < 5 -> "щойно"
+            elapsedSec < 60 -> "${elapsedSec}с"
+            else -> "${elapsedSec / 60}хв"
+        }
+    }
+    Surface(
+        color = RadarSurfaceHighlight.copy(alpha = 0.85f),
+        shape = RoundedCornerShape(6.dp),
+        border = BorderStroke(1.dp, RadarBorderSubtle)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = JetBrainsMonoFontFamily
+            ),
+            color = TextSecondary,
+            modifier = Modifier
+                .padding(horizontal = 5.dp, vertical = 1.dp)
+                .testTag("sync_age_chip")
+        )
     }
 }
 

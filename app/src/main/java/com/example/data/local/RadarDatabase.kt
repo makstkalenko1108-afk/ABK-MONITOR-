@@ -65,6 +65,18 @@ data class CachedPostEntity(
     val timestampMillis: Long
 )
 
+@Entity(tableName = "persisted_region_alerts")
+data class PersistedAlertEntity(
+    @PrimaryKey val key: String, // "raion:<id>" or "oblast:<id>"
+    val raionId: String?,
+    val oblastId: String?,
+    val regionName: String,
+    val threatType: String,
+    val isActive: Boolean,
+    val startedAtMillis: Long,
+    val lastEventMillis: Long
+)
+
 @Dao
 interface ChannelDao {
     @Query("SELECT * FROM telegram_channels ORDER BY isBuiltIn ASC, reliabilityWeight DESC, title ASC")
@@ -136,8 +148,11 @@ interface WatchlistDao {
 
 @Dao
 interface CachedPostDao {
-    @Query("SELECT * FROM cached_telegram_posts ORDER BY timestampMillis DESC LIMIT 350")
+    @Query("SELECT * FROM cached_telegram_posts ORDER BY timestampMillis DESC LIMIT 600")
     fun observeRecent(): Flow<List<CachedPostEntity>>
+
+    @Query("SELECT * FROM cached_telegram_posts WHERE LOWER(channelUsername) = LOWER(:username) ORDER BY timestampMillis ASC")
+    suspend fun getByChannelChronological(username: String): List<CachedPostEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(posts: List<CachedPostEntity>)
@@ -146,19 +161,65 @@ interface CachedPostDao {
     suspend fun pruneOlderThan(cutoffMillis: Long)
 }
 
+@Dao
+interface PersistedAlertDao {
+    @Query("SELECT * FROM persisted_region_alerts WHERE isActive = 1")
+    fun observeActive(): Flow<List<PersistedAlertEntity>>
+
+    @Query("SELECT * FROM persisted_region_alerts WHERE isActive = 1")
+    suspend fun getActiveOnce(): List<PersistedAlertEntity>
+
+    @Query("SELECT * FROM persisted_region_alerts")
+    suspend fun getAllOnce(): List<PersistedAlertEntity>
+
+    @Query("SELECT COUNT(*) FROM persisted_region_alerts")
+    suspend fun countAll(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(alerts: List<PersistedAlertEntity>)
+
+    @Query("DELETE FROM persisted_region_alerts WHERE lastEventMillis < :cutoffMillis")
+    suspend fun pruneOlderThan(cutoffMillis: Long)
+}
+
 @Database(
-    entities = [TelegramChannelEntity::class, WatchlistEntity::class, CachedPostEntity::class],
-    version = 1,
+    entities = [
+        TelegramChannelEntity::class,
+        WatchlistEntity::class,
+        CachedPostEntity::class,
+        PersistedAlertEntity::class
+    ],
+    version = 2,
     exportSchema = false
 )
 abstract class RadarDatabase : RoomDatabase() {
     abstract fun channelDao(): ChannelDao
     abstract fun watchlistDao(): WatchlistDao
     abstract fun cachedPostDao(): CachedPostDao
+    abstract fun persistedAlertDao(): PersistedAlertDao
 
     companion object {
         @Volatile
         private var INSTANCE: RadarDatabase? = null
+
+        private val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `persisted_region_alerts` (
+                        `key` TEXT NOT NULL PRIMARY KEY,
+                        `raionId` TEXT,
+                        `oblastId` TEXT,
+                        `regionName` TEXT NOT NULL,
+                        `threatType` TEXT NOT NULL,
+                        `isActive` INTEGER NOT NULL,
+                        `startedAtMillis` INTEGER NOT NULL,
+                        `lastEventMillis` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
 
         fun getInstance(context: Context): RadarDatabase {
             return INSTANCE ?: synchronized(this) {
@@ -166,7 +227,10 @@ abstract class RadarDatabase : RoomDatabase() {
                     context.applicationContext,
                     RadarDatabase::class.java,
                     "skyradar_local.db"
-                ).build().also { INSTANCE = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }

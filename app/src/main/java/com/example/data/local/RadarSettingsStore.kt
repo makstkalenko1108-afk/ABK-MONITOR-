@@ -38,6 +38,7 @@ class RadarSettingsStore(private val context: Context) {
         val HOME_OBLAST_ID = stringPreferencesKey("home_oblast_id")
         val HOME_DISPLAY_LABEL = stringPreferencesKey("home_display_label")
 
+        val LAYER_OSM_BASEMAP = booleanPreferencesKey("layer_osm_basemap")
         val LAYER_NATIONAL = booleanPreferencesKey("layer_national_border")
         val LAYER_OBLASTS = booleanPreferencesKey("layer_oblasts")
         val LAYER_RAIONS = booleanPreferencesKey("layer_raions")
@@ -46,6 +47,8 @@ class RadarSettingsStore(private val context: Context) {
         val LAYER_RIVERS_GRID = booleanPreferencesKey("layer_rivers_grid")
         val LAYER_VECTORS = booleanPreferencesKey("layer_vectors")
         val LAYER_ALERT_FILLS = booleanPreferencesKey("layer_alert_fills")
+        val LAYER_PREDICTION_CONES = booleanPreferencesKey("layer_prediction_cones")
+        val LAYER_LIGHT_MAP_THEME = booleanPreferencesKey("layer_light_map_theme")
 
         val ALERT_SOUND_ENABLED = booleanPreferencesKey("alert_sound_enabled")
         val ALERT_VOICE_ENABLED = booleanPreferencesKey("alert_voice_enabled")
@@ -103,6 +106,7 @@ class RadarSettingsStore(private val context: Context) {
             animateTargetMotion = prefs[Keys.ANIMATE_TARGET_MOTION] ?: true,
             homeLocation = homeLocation,
             layers = MapLayersConfig(
+                showOsmBaseMap = prefs[Keys.LAYER_OSM_BASEMAP] ?: true,
                 showNationalBorder = prefs[Keys.LAYER_NATIONAL] ?: true,
                 showOblastBorders = prefs[Keys.LAYER_OBLASTS] ?: true,
                 showRaionBorders = prefs[Keys.LAYER_RAIONS] ?: true,
@@ -110,7 +114,9 @@ class RadarSettingsStore(private val context: Context) {
                 showCityLabels = prefs[Keys.LAYER_CITY_LABELS] ?: false,
                 showRiversAndGrid = prefs[Keys.LAYER_RIVERS_GRID] ?: true,
                 showTrajectoryVectors = prefs[Keys.LAYER_VECTORS] ?: true,
-                showAlertFills = prefs[Keys.LAYER_ALERT_FILLS] ?: true
+                showAlertFills = prefs[Keys.LAYER_ALERT_FILLS] ?: true,
+                showPredictionCones = prefs[Keys.LAYER_PREDICTION_CONES] ?: true,
+                isLightMapTheme = prefs[Keys.LAYER_LIGHT_MAP_THEME] ?: false
             ),
             alerts = AlertSettings(
                 soundAlertsEnabled = prefs[Keys.ALERT_SOUND_ENABLED] ?: true,
@@ -183,6 +189,7 @@ class RadarSettingsStore(private val context: Context) {
     suspend fun updateLayers(transform: (MapLayersConfig) -> MapLayersConfig) {
         context.radarDataStore.edit { prefs ->
             val current = MapLayersConfig(
+                showOsmBaseMap = prefs[Keys.LAYER_OSM_BASEMAP] ?: true,
                 showNationalBorder = prefs[Keys.LAYER_NATIONAL] ?: true,
                 showOblastBorders = prefs[Keys.LAYER_OBLASTS] ?: true,
                 showRaionBorders = prefs[Keys.LAYER_RAIONS] ?: true,
@@ -190,9 +197,12 @@ class RadarSettingsStore(private val context: Context) {
                 showCityLabels = prefs[Keys.LAYER_CITY_LABELS] ?: false,
                 showRiversAndGrid = prefs[Keys.LAYER_RIVERS_GRID] ?: true,
                 showTrajectoryVectors = prefs[Keys.LAYER_VECTORS] ?: true,
-                showAlertFills = prefs[Keys.LAYER_ALERT_FILLS] ?: true
+                showAlertFills = prefs[Keys.LAYER_ALERT_FILLS] ?: true,
+                showPredictionCones = prefs[Keys.LAYER_PREDICTION_CONES] ?: true,
+                isLightMapTheme = prefs[Keys.LAYER_LIGHT_MAP_THEME] ?: false
             )
             val next = transform(current)
+            prefs[Keys.LAYER_OSM_BASEMAP] = next.showOsmBaseMap
             prefs[Keys.LAYER_NATIONAL] = next.showNationalBorder
             prefs[Keys.LAYER_OBLASTS] = next.showOblastBorders
             prefs[Keys.LAYER_RAIONS] = next.showRaionBorders
@@ -201,6 +211,8 @@ class RadarSettingsStore(private val context: Context) {
             prefs[Keys.LAYER_RIVERS_GRID] = next.showRiversAndGrid
             prefs[Keys.LAYER_VECTORS] = next.showTrajectoryVectors
             prefs[Keys.LAYER_ALERT_FILLS] = next.showAlertFills
+            prefs[Keys.LAYER_PREDICTION_CONES] = next.showPredictionCones
+            prefs[Keys.LAYER_LIGHT_MAP_THEME] = next.isLightMapTheme
         }
     }
 

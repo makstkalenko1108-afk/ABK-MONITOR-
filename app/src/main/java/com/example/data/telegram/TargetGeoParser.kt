@@ -774,15 +774,28 @@ object TargetGeoParser {
             }
         }
 
-        // 2. Official real-time LiveAlertsFetcher alerts (pinpoint District alerts + Kyiv/Oblast-wide fallback)
+        // 2. Persistent active region alerts (kept until explicit ALL_CLEAR even with zero active targets)
         val liveDistrictAlertRaions = mutableMapOf<String, LiveRegionAlert>()
         val oblastsWithLiveDistricts = liveAlerts.mapNotNull { if (it.raionId != null) it.oblastId else null }.toSet()
         for (alert in liveAlerts) {
             if (alert.raionId != null) {
-                liveDistrictAlertRaions[alert.raionId] = alert
+                val r = RaionBoundariesData.findRaionById(alert.raionId) ?: continue
+                val newestClear = maxOf(
+                    latestClearByRaion[r.id] ?: 0L,
+                    latestClearByOblast[r.oblastId] ?: 0L
+                )
+                if (newestClear < alert.startedAtMillis) {
+                    liveDistrictAlertRaions[alert.raionId] = alert
+                }
             } else if (alert.oblastId != null && alert.oblastId !in oblastsWithLiveDistricts) {
                 RaionBoundariesData.raions.filter { it.oblastId == alert.oblastId }.forEach { r ->
-                    liveDistrictAlertRaions.putIfAbsent(r.id, alert)
+                    val newestClear = maxOf(
+                        latestClearByRaion[r.id] ?: 0L,
+                        latestClearByOblast[r.oblastId] ?: 0L
+                    )
+                    if (newestClear < alert.startedAtMillis) {
+                        liveDistrictAlertRaions.putIfAbsent(r.id, alert)
+                    }
                 }
             }
         }

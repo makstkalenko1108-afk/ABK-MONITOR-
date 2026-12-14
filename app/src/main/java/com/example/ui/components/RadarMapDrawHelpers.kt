@@ -64,6 +64,29 @@ internal fun buildPolygonPathAndBounds(pts: List<Offset>): Pair<Path, Rect> {
     return path to Rect(minX, minY, maxX, maxY)
 }
 
+internal fun buildMultiPolygonPathAndBounds(rings: List<List<Offset>>): Pair<Path, Rect> {
+    val path = Path()
+    if (rings.isEmpty()) return path to Rect.Zero
+    var minX = Float.POSITIVE_INFINITY
+    var minY = Float.POSITIVE_INFINITY
+    var maxX = Float.NEGATIVE_INFINITY
+    var maxY = Float.NEGATIVE_INFINITY
+    var hasPoints = false
+    for (ring in rings) {
+        if (ring.size < 3) continue
+        ring.forEachIndexed { idx, p ->
+            if (idx == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y)
+            minX = min(minX, p.x)
+            minY = min(minY, p.y)
+            maxX = max(maxX, p.x)
+            maxY = max(maxY, p.y)
+            hasPoints = true
+        }
+        path.close()
+    }
+    return if (hasPoints) path to Rect(minX, minY, maxX, maxY) else path to Rect.Zero
+}
+
 internal fun buildPolylinePath(pts: List<Offset>): Path {
     val path = Path()
     pts.forEachIndexed { idx, p ->
@@ -181,10 +204,12 @@ internal class ScaleBarLayoutCache(textMeasurer: TextMeasurer) {
             color = RadarGreen
         )
     )
-    val distanceLayouts: Map<Int, TextLayoutResult> = intArrayOf(200, 100, 50, 25, 10, 5, 2, 1)
+    val candidatesKm = floatArrayOf(200f, 100f, 50f, 25f, 10f, 5f, 2f, 1f, 0.5f, 0.25f)
+    val distanceLayouts: Map<Float, TextLayoutResult> = candidatesKm
         .associateWith { km ->
+            val label = if (km >= 1f) "${km.toInt()} км" else "${(km * 1000f).toInt()} м"
             textMeasurer.measure(
-                text = "$km км",
+                text = label,
                 style = TextStyle(
                     fontFamily = JetBrainsMonoFontFamily,
                     fontWeight = FontWeight.Bold,
@@ -226,9 +251,8 @@ internal fun DrawScope.drawGeodesicScaleBarAndCompassCached(
     val pxPerKm = if (kmDelta > 0.1) hypot(p2.x - p1.x, p2.y - p1.y) / kmDelta.toFloat() else return
     if (pxPerKm <= 0.05f) return
 
-    val candidatesKm = intArrayOf(200, 100, 50, 25, 10, 5, 2, 1)
     val targetPx = 68.dp.toPx()
-    val chosenKm = candidatesKm.minByOrNull { abs(it * pxPerKm - targetPx) } ?: 50
+    val chosenKm = cache.candidatesKm.minByOrNull { abs(it * pxPerKm - targetPx) } ?: 50f
     val barPx = (chosenKm * pxPerKm).coerceIn(34f, 128.dp.toPx())
 
     val startX = 74.dp.toPx()
@@ -557,6 +581,54 @@ internal fun DrawScope.drawTrajectoryVector(
 }
 
 /**
+ * Draws a forward projected flight corridor & animated intercept pulse ahead of moving targets
+ * without allocating any Path/PathEffect objects per frame.
+ */
+internal fun DrawScope.drawForwardInterceptBeam(
+    origin: Offset,
+    headingDeg: Float,
+    color: Color,
+    beamLenPx: Float,
+    isFastThreat: Boolean,
+    pulse: Float
+) {
+    val rad = Math.toRadians((headingDeg - 90f).toDouble())
+    val dirX = cos(rad).toFloat()
+    val dirY = sin(rad).toFloat()
+    val end = Offset(origin.x + dirX * beamLenPx, origin.y + dirY * beamLenPx)
+
+    // Subtle divergent intercept cone edges
+    val spread = if (isFastThreat) 0.13 else 0.20
+    val leftConeEnd = Offset(
+        x = origin.x + (cos(rad - spread) * beamLenPx * 0.85f).toFloat(),
+        y = origin.y + (sin(rad - spread) * beamLenPx * 0.85f).toFloat()
+    )
+    val rightConeEnd = Offset(
+        x = origin.x + (cos(rad + spread) * beamLenPx * 0.85f).toFloat(),
+        y = origin.y + (sin(rad + spread) * beamLenPx * 0.85f).toFloat()
+    )
+    drawLine(color = color.copy(alpha = 0.17f), start = origin, end = leftConeEnd, strokeWidth = 1.1f)
+    drawLine(color = color.copy(alpha = 0.17f), start = origin, end = rightConeEnd, strokeWidth = 1.1f)
+
+    // Dashed projected axis
+    val segments = 8
+    for (i in 0 until segments step 2) {
+        val t0 = i / segments.toFloat()
+        val t1 = ((i + 1.15f) / segments.toFloat()).coerceAtMost(1f)
+        val p0 = Offset(origin.x + dirX * beamLenPx * t0, origin.y + dirY * beamLenPx * t0)
+        val p1 = Offset(origin.x + dirX * beamLenPx * t1, origin.y + dirY * beamLenPx * t1)
+        val alpha = ((1f - t0 * 0.62f) * 0.68f).coerceIn(0.20f, 0.74f)
+        drawLine(color = color.copy(alpha = alpha), start = p0, end = p1, strokeWidth = 1.55f, cap = StrokeCap.Round)
+    }
+
+    // Animated traveling intercept bead + terminal dot
+    val beadDist = beamLenPx * pulse.coerceIn(0.08f, 0.96f)
+    val bead = Offset(origin.x + dirX * beadDist, origin.y + dirY * beadDist)
+    drawCircle(color = color.copy(alpha = (1f - pulse) * 0.72f), radius = 2.6f, center = bead)
+    drawCircle(color = color.copy(alpha = 0.52f), radius = 2.1f, center = end)
+}
+
+/**
  * Draws crisp єТривога-style outlined target silhouettes (delta-wing Shahed drone,
  * swept-fin missile, CAB diamond) directly on the map without bulky ring backgrounds.
  */
@@ -732,6 +804,24 @@ internal fun containsPlanar(poly: List<Offset>, bounds: Rect, pt: Offset): Boole
         j = i
     }
     return inside
+}
+
+internal fun containsAnyPlanar(rings: List<List<Offset>>, bounds: Rect, pt: Offset): Boolean {
+    if (rings.isEmpty() || !bounds.contains(pt)) return false
+    return rings.any { ring ->
+        if (ring.size < 3) return@any false
+        var inside = false
+        var j = ring.lastIndex
+        for (i in ring.indices) {
+            val pi = ring[i]
+            val pj = ring[j]
+            val intersect = ((pi.y > pt.y) != (pj.y > pt.y)) &&
+                (pt.x < (pj.x - pi.x) * (pt.y - pi.y) / ((pj.y - pi.y) + 1e-6f) + pi.x)
+            if (intersect) inside = !inside
+            j = i
+        }
+        inside
+    }
 }
 
 internal fun isInsideCanvas(pt: Offset, size: Size, margin: Float = 30f): Boolean {

@@ -675,5 +675,46 @@ class TargetGeoParserTest {
         )
         assertEquals(RegionAlertState.CLEAR, fusion2.oblastStatuses["odesa"]?.alertState)
     }
+
+    @Test
+    fun persistedLiveAlertsRemainActiveWithZeroTargetsUntilAllClear() {
+        val now = 1_700_000_000_000L
+        val persistedAlert = com.example.data.model.LiveRegionAlert(
+            raionId = null,
+            oblastId = "sumy",
+            regionName = "Сумська область",
+            startedAtMillis = now - 5 * 60 * 60_000L, // 5 hours ago (long past target retention)
+            threatType = ThreatType.AIR_ALERT
+        )
+
+        val fusionWithZeroTargets = TargetGeoParser.fuseTargets(
+            messages = emptyList(),
+            channelWeights = mapOf("ukrainealarmsignal" to 2.5f),
+            nowMillis = now,
+            retentionMinutes = 35,
+            liveAlerts = listOf(persistedAlert),
+            alertAuthoritativeChannels = setOf("ukrainealarmsignal")
+        )
+        assertTrue(fusionWithZeroTargets.targets.isEmpty())
+        assertEquals(RegionAlertState.CRITICAL, fusionWithZeroTargets.oblastStatuses["sumy"]?.alertState)
+
+        val newerClear = TargetGeoParser.parseMessage(
+            id = "uas_sumy_clear",
+            channelUsername = "ukrainealarmsignal",
+            channelTitle = "UkraineAlarmSignal",
+            regionHint = null,
+            rawText = "🟢 Відбій повітряної тривоги: Сумська область",
+            timestampMillis = now - 10_000L
+        )
+        val fusionCleared = TargetGeoParser.fuseTargets(
+            messages = listOf(newerClear),
+            channelWeights = mapOf("ukrainealarmsignal" to 2.5f),
+            nowMillis = now,
+            retentionMinutes = 35,
+            liveAlerts = listOf(persistedAlert),
+            alertAuthoritativeChannels = setOf("ukrainealarmsignal")
+        )
+        assertEquals(RegionAlertState.CLEAR, fusionCleared.oblastStatuses["sumy"]?.alertState)
+    }
 }
 

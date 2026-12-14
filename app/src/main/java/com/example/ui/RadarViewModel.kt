@@ -159,7 +159,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             channelWeights = weights,
             nowMillis = now,
             retentionMinutes = settings.targetRetentionMinutes,
-            liveAlerts = emptyList(),
+            liveAlerts = liveAlerts,
             alertAuthoritativeChannels = setOf("ukrainealarmsignal")
         )
 

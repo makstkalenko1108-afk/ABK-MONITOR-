@@ -1,8 +1,11 @@
 package com.example.data.repository
 
 import android.content.Context
+import com.example.data.geo.OblastPolygonsData
+import com.example.data.geo.RaionBoundariesData
 import com.example.data.local.CachedPostEntity
 import com.example.data.local.ChannelSyncStatUpdate
+import com.example.data.local.PersistedAlertEntity
 import com.example.data.local.RadarDatabase
 import com.example.data.local.RadarSettingsStore
 import com.example.data.local.TelegramChannelEntity
@@ -15,15 +18,14 @@ import com.example.data.model.MapLayersConfig
 import com.example.data.model.ParsedTelegramMessage
 import com.example.data.model.RadarSettings
 import com.example.data.model.TelegramChannelInfo
+import com.example.data.model.ThreatType
 import com.example.data.telegram.AutonomousFilterBatchResult
 import com.example.data.telegram.AutonomousTelegramFilterEngine
 import com.example.data.telegram.DefaultChannelsCatalog
+import com.example.data.telegram.TargetGeoParser
 import com.example.data.telegram.TelegramChannelScraper
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -34,13 +36,19 @@ class RadarRepository(context: Context) {
     private val channelDao = db.channelDao()
     private val watchlistDao = db.watchlistDao()
     private val postDao = db.cachedPostDao()
+    private val persistedAlertDao = db.persistedAlertDao()
     private val sourcePrefs = context.applicationContext.getSharedPreferences("abk_source_prefs", Context.MODE_PRIVATE)
     private val scraper = TelegramChannelScraper()
     private val settingsStore = RadarSettingsStore(context)
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
 
-    private val _liveAlertsFlow = MutableStateFlow<List<LiveRegionAlert>>(emptyList())
-    val liveAlertsFlow: StateFlow<List<LiveRegionAlert>> = _liveAlertsFlow.asStateFlow()
+    val liveAlertsFlow: Flow<List<LiveRegionAlert>> = persistedAlertDao.observeActive().map { rows ->
+        rows.map { it.toLiveRegionAlert() }
+    }
+
+    suspend fun getActiveLiveAlertsOnce(): List<LiveRegionAlert> {
+        return persistedAlertDao.getActiveOnce().map { it.toLiveRegionAlert() }
+    }
 
     val settingsFlow: Flow<RadarSettings> = settingsStore.settingsFlow
 
@@ -64,12 +72,17 @@ class RadarRepository(context: Context) {
                 ?.let { channelDao.upsert(it) }
             sourcePrefs.edit().putBoolean("ukraine_alarm_signal_only_v1", true).apply()
         }
+        if (persistedAlertDao.countAll() == 0) {
+            val cachedAuth = postDao.getByChannelChronological("ukrainealarmsignal")
+            if (cachedAuth.isNotEmpty()) {
+                foldPersistedRegionAlerts(cachedAuth, System.currentTimeMillis())
+            }
+        }
     }
 
     suspend fun syncEnabledChannels(): SyncSummary = coroutineScope {
         ensureInitialized()
         val enabled = channelDao.getEnabledChannels().map { it.toDomain() }
-        _liveAlertsFlow.value = emptyList()
         val results = if (enabled.isEmpty()) emptyList() else scraper.scrapeChannels(enabled)
 
         val now = System.currentTimeMillis()
@@ -111,14 +124,162 @@ class RadarRepository(context: Context) {
         if (allNewPosts.isNotEmpty()) {
             postDao.insertAll(allNewPosts)
         }
-        // Keep last 24h of cached posts
+        val authPosts = allNewPosts.filter { it.channelUsername.equals("ukrainealarmsignal", ignoreCase = true) }
+        if (authPosts.isNotEmpty()) {
+            foldPersistedRegionAlerts(authPosts, now)
+        }
+        // Keep last 24h of cached posts while active region alerts persist until explicit all-clear
         postDao.pruneOlderThan(now - 24 * 60 * 60_000L)
+        val activeAlertsCount = persistedAlertDao.getActiveOnce().size
 
         SyncSummary(
             totalChannels = enabled.size,
             onlineChannels = onlineCount,
             fetchedPosts = allNewPosts.size,
-            liveAlertsCount = 0
+            liveAlertsCount = activeAlertsCount
+        )
+    }
+
+    private suspend fun foldPersistedRegionAlerts(posts: List<CachedPostEntity>, nowMillis: Long) {
+        val stateMap = persistedAlertDao.getAllOnce().associateBy { it.key }.toMutableMap()
+        val sorted = posts.sortedBy { it.timestampMillis }
+        val channelMeta = DefaultChannelsCatalog.builtInChannels.firstOrNull {
+            it.username.equals("ukrainealarmsignal", ignoreCase = true)
+        }
+
+        for (post in sorted) {
+            val parsed = TargetGeoParser.parseMessage(
+                id = post.id,
+                channelUsername = post.channelUsername,
+                channelTitle = post.channelTitle.ifBlank { channelMeta?.title ?: "@UkraineAlarmSignal" },
+                regionHint = channelMeta?.regionHint,
+                rawText = post.rawText,
+                timestampMillis = post.timestampMillis
+            )
+            val ts = parsed.timestampMillis
+            if (parsed.threatType == ThreatType.AIR_ALERT) {
+                if (parsed.mentionedRaionIds.isNotEmpty()) {
+                    for (rid in parsed.mentionedRaionIds) {
+                        val raion = RaionBoundariesData.findRaionById(rid) ?: continue
+                        val key = "raion:$rid"
+                        val existing = stateMap[key]
+                        if (existing == null || ts > existing.lastEventMillis) {
+                            stateMap[key] = PersistedAlertEntity(
+                                key = key,
+                                raionId = rid,
+                                oblastId = raion.oblastId,
+                                regionName = raion.nameUk,
+                                threatType = ThreatType.AIR_ALERT.name,
+                                isActive = true,
+                                startedAtMillis = if (existing?.isActive == true) existing.startedAtMillis else ts,
+                                lastEventMillis = ts
+                            )
+                        }
+                    }
+                } else {
+                    for (oid in parsed.mentionedOblastIds) {
+                        val oblast = OblastPolygonsData.findOblastById(oid) ?: continue
+                        val key = "oblast:$oid"
+                        val existing = stateMap[key]
+                        if (existing == null || ts > existing.lastEventMillis) {
+                            stateMap[key] = PersistedAlertEntity(
+                                key = key,
+                                raionId = null,
+                                oblastId = oid,
+                                regionName = oblast.nameUk,
+                                threatType = ThreatType.AIR_ALERT.name,
+                                isActive = true,
+                                startedAtMillis = if (existing?.isActive == true) existing.startedAtMillis else ts,
+                                lastEventMillis = ts
+                            )
+                        }
+                    }
+                }
+            } else if (parsed.threatType == ThreatType.ALL_CLEAR) {
+                if (parsed.mentionedRaionIds.isNotEmpty()) {
+                    for (rid in parsed.mentionedRaionIds) {
+                        val raion = RaionBoundariesData.findRaionById(rid) ?: continue
+                        val key = "raion:$rid"
+                        val existing = stateMap[key]
+                        if (existing == null || ts >= existing.lastEventMillis) {
+                            stateMap[key] = PersistedAlertEntity(
+                                key = key,
+                                raionId = rid,
+                                oblastId = raion.oblastId,
+                                regionName = raion.nameUk,
+                                threatType = ThreatType.AIR_ALERT.name,
+                                isActive = false,
+                                startedAtMillis = existing?.startedAtMillis ?: ts,
+                                lastEventMillis = ts
+                            )
+                        }
+                        // If parent oblast was broadly alerted earlier, split remaining raions before closing oblast row
+                        val obKey = "oblast:${raion.oblastId}"
+                        val obExisting = stateMap[obKey]
+                        if (obExisting != null && obExisting.isActive && obExisting.lastEventMillis < ts) {
+                            RaionBoundariesData.raions
+                                .filter { it.oblastId == raion.oblastId && it.id != rid }
+                                .forEach { sibling ->
+                                    val sibKey = "raion:${sibling.id}"
+                                    val sibPrev = stateMap[sibKey]
+                                    if (sibPrev == null || sibPrev.lastEventMillis < obExisting.startedAtMillis) {
+                                        stateMap[sibKey] = PersistedAlertEntity(
+                                            key = sibKey,
+                                            raionId = sibling.id,
+                                            oblastId = sibling.oblastId,
+                                            regionName = sibling.nameUk,
+                                            threatType = ThreatType.AIR_ALERT.name,
+                                            isActive = true,
+                                            startedAtMillis = obExisting.startedAtMillis,
+                                            lastEventMillis = obExisting.lastEventMillis
+                                        )
+                                    }
+                                }
+                            stateMap[obKey] = obExisting.copy(isActive = false, lastEventMillis = ts)
+                        }
+                    }
+                } else {
+                    for (oid in parsed.mentionedOblastIds) {
+                        val oblast = OblastPolygonsData.findOblastById(oid) ?: continue
+                        val obKey = "oblast:$oid"
+                        val obExisting = stateMap[obKey]
+                        if (obExisting == null || ts >= obExisting.lastEventMillis) {
+                            stateMap[obKey] = PersistedAlertEntity(
+                                key = obKey,
+                                raionId = null,
+                                oblastId = oid,
+                                regionName = oblast.nameUk,
+                                threatType = ThreatType.AIR_ALERT.name,
+                                isActive = false,
+                                startedAtMillis = obExisting?.startedAtMillis ?: ts,
+                                lastEventMillis = ts
+                            )
+                        }
+                        stateMap.entries.toList().forEach { (k, v) ->
+                            if (v.oblastId == oid && v.isActive && v.lastEventMillis <= ts) {
+                                stateMap[k] = v.copy(isActive = false, lastEventMillis = ts)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (stateMap.isNotEmpty()) {
+            persistedAlertDao.upsertAll(stateMap.values.toList())
+        }
+        // Safety bound: only prune events older than 72 hours
+        persistedAlertDao.pruneOlderThan(nowMillis - 72 * 60 * 60_000L)
+    }
+
+    private fun PersistedAlertEntity.toLiveRegionAlert(): LiveRegionAlert {
+        val parsedThreat = runCatching { ThreatType.valueOf(threatType) }.getOrDefault(ThreatType.AIR_ALERT)
+        return LiveRegionAlert(
+            raionId = raionId,
+            oblastId = oblastId,
+            regionName = regionName,
+            startedAtMillis = startedAtMillis,
+            threatType = parsedThreat
         )
     }
 

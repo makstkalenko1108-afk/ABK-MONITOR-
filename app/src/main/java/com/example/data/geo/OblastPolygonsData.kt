@@ -621,10 +621,11 @@ object OblastPolygonsData {
             capitalName = "Київ",
             center = p(50.450, 30.523),
             polygon = listOf(
-                p(50.568, 30.462), p(50.565, 30.548), p(50.556, 30.635), p(50.532, 30.715),
-                p(50.488, 30.768), p(50.432, 30.772), p(50.378, 30.735), p(50.332, 30.672),
-                p(50.295, 30.585), p(50.308, 30.485), p(50.345, 30.402), p(50.392, 30.322),
-                p(50.448, 30.278), p(50.502, 30.295), p(50.546, 30.355), p(50.562, 30.412)
+                p(50.590, 30.485), p(50.562, 30.548), p(50.578, 30.652), p(50.562, 30.728),
+                p(50.492, 30.822), p(50.440, 30.772), p(50.398, 30.804), p(50.355, 30.718),
+                p(50.258, 30.625), p(50.285, 30.558), p(50.342, 30.492), p(50.355, 30.415),
+                p(50.395, 30.352), p(50.438, 30.242), p(50.478, 30.282), p(50.505, 30.335),
+                p(50.558, 30.332), p(50.582, 30.415)
             ),
             aliases = listOf("м. київ", "г. киев", "киев", "київ", "киева", "києва", "киеву", "києву", "киеве", "києві", "kyiv", "kiev")
         ),
@@ -716,7 +717,7 @@ object OblastPolygonsData {
             capitalName = "Вінниця",
             center = p(48.92, 28.58),
             polygon = stitch(rev(eZhyVin), rev(eKyvVin), eVinChk, eVinKir, eVinOde, oVinMda, rev(eChvVinShort), rev(eKhmVin)),
-            aliases = listOf("винниц", "вінниц", "vinnytsia", "вінниччин", "вінніч", "вінич")
+            aliases = listOf("винниц", "вінниц", "вінниць", "vinnytsia", "вінниччин", "вінніч", "вінич")
         ),
         OblastBoundary(
             id = "cherkasy",
@@ -796,7 +797,7 @@ object OblastPolygonsData {
             capitalName = "Одеса",
             center = p(46.85, 29.95),
             polygon = stitch(rev(eVinOde), rev(eKirOde), eOdeMyk, oOdeCoastAndWest),
-            aliases = listOf("одес", "одесс", "odesa", "одещин")
+            aliases = listOf("одес", "одесс", "одеськ", "odesa", "одещин")
         ),
         OblastBoundary(
             id = "mykolaiv",

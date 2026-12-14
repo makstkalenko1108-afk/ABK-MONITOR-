@@ -58,16 +58,19 @@ class RadarAlertEngine(private val context: Context) {
     private val ttsReady = AtomicBoolean(false)
     private val pendingSpeech = ConcurrentLinkedQueue<Pair<String, Float>>()
     private var tts: TextToSpeech? = null
+    private var activeFocusRequest: Any? = null
+    private val activeUtteranceIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     init {
         ensureNotificationChannels()
-        initTextToSpeech()
+        initTextToSpeech(preferGoogleEngine = true)
     }
 
-    private fun initTextToSpeech() {
+    private fun initTextToSpeech(preferGoogleEngine: Boolean) {
         runCatching {
+            val appCtx = context.applicationContext
             var engineRef: TextToSpeech? = null
-            engineRef = TextToSpeech(context.applicationContext) { status ->
+            val listener = TextToSpeech.OnInitListener { status ->
                 if (status == TextToSpeech.SUCCESS) {
                     runCatching {
                         val instance = engineRef ?: return@runCatching
@@ -81,22 +84,83 @@ class RadarAlertEngine(private val context: Context) {
                             else -> instance.setLanguage(Locale.getDefault())
                         }
                         if (langResult != TextToSpeech.LANG_NOT_SUPPORTED) {
-                            // Calm, steady, non-intimidating voice cadence
-                            instance.setSpeechRate(0.92f)
-                            instance.setPitch(0.98f)
+                            selectBestUkrainianVoice(instance)
+                            // Natural, calm, human-like prosody
+                            instance.setSpeechRate(0.98f)
+                            instance.setPitch(1.03f)
                             instance.setAudioAttributes(
                                 AudioAttributes.Builder()
                                     .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
                                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                                     .build()
                             )
+                            instance.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+                                override fun onStart(utteranceId: String?) {}
+                                override fun onDone(utteranceId: String?) {
+                                    if (utteranceId != null) activeUtteranceIds.remove(utteranceId)
+                                    if (activeUtteranceIds.isEmpty()) abandonSpeechAudioFocus()
+                                }
+                                @Deprecated("Deprecated in Java")
+                                override fun onError(utteranceId: String?) {
+                                    if (utteranceId != null) activeUtteranceIds.remove(utteranceId)
+                                    if (activeUtteranceIds.isEmpty()) abandonSpeechAudioFocus()
+                                }
+                            })
                             ttsReady.set(true)
                             drainPendingSpeech()
+                        } else if (preferGoogleEngine) {
+                            runCatching { instance.shutdown() }
+                            initTextToSpeech(preferGoogleEngine = false)
                         }
                     }
+                } else if (preferGoogleEngine) {
+                    runCatching { engineRef?.shutdown() }
+                    initTextToSpeech(preferGoogleEngine = false)
                 }
             }
+            engineRef = if (preferGoogleEngine) {
+                TextToSpeech(appCtx, listener, "com.google.android.tts")
+            } else {
+                TextToSpeech(appCtx, listener)
+            }
             tts = engineRef
+        }.onFailure {
+            if (preferGoogleEngine) initTextToSpeech(preferGoogleEngine = false)
+        }
+    }
+
+    private fun selectBestUkrainianVoice(instance: TextToSpeech) {
+        runCatching {
+            val voices = instance.voices ?: return@runCatching
+            val ukVoices = voices.filter { v ->
+                v.locale?.language.equals("uk", ignoreCase = true)
+            }
+            if (ukVoices.isEmpty()) return@runCatching
+
+            val best = ukVoices.maxByOrNull { v ->
+                var score = 0
+                if (v.locale?.country.equals("UA", ignoreCase = true)) score += 200
+                if (!v.isNetworkConnectionRequired) score += 160
+                score += when (v.quality) {
+                    android.speech.tts.Voice.QUALITY_VERY_HIGH -> 120
+                    android.speech.tts.Voice.QUALITY_HIGH -> 90
+                    android.speech.tts.Voice.QUALITY_NORMAL -> 45
+                    else -> 10
+                }
+                val lowerName = v.name.lowercase(Locale.US)
+                if (lowerName.contains("-x-") || lowerName.contains("neural") ||
+                    lowerName.contains("wavenet") || lowerName.contains("network")
+                ) {
+                    score += 30
+                }
+                if (v.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) == true) {
+                    score -= 120
+                }
+                score
+            }
+            if (best != null) {
+                instance.voice = best
+            }
         }
     }
 
@@ -117,6 +181,8 @@ class RadarAlertEngine(private val context: Context) {
         tts = null
         ttsReady.set(false)
         pendingSpeech.clear()
+        activeUtteranceIds.clear()
+        abandonSpeechAudioFocus()
     }
 
     fun ensureNotificationChannels() {
@@ -346,16 +412,68 @@ class RadarAlertEngine(private val context: Context) {
             speakInternal(engine, phrase, gain)
         } else {
             pendingSpeech.offer(phrase to gain)
-            if (tts == null) initTextToSpeech()
+            if (tts == null) initTextToSpeech(preferGoogleEngine = true)
         }
     }
 
     private fun speakInternal(engine: TextToSpeech, phrase: String, gain: Float) {
         runCatching {
+            requestSpeechAudioFocus()
             val params = Bundle().apply {
                 putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, gain)
             }
-            engine.speak(phrase, TextToSpeech.QUEUE_ADD, params, "abk_${System.currentTimeMillis()}")
+            val segments = phrase.split(Regex("(?<=[.!?;])\\s+"))
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .ifEmpty { listOf(phrase) }
+            val baseId = "abk_${System.currentTimeMillis()}"
+            segments.forEachIndexed { idx, segment ->
+                val uttId = "${baseId}_$idx"
+                activeUtteranceIds.add(uttId)
+                engine.speak(segment, TextToSpeech.QUEUE_ADD, params, uttId)
+                if (idx < segments.lastIndex) {
+                    engine.playSilentUtterance(150L, TextToSpeech.QUEUE_ADD, "${baseId}_pause_$idx")
+                }
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun requestSpeechAudioFocus() {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = (activeFocusRequest as? android.media.AudioFocusRequest)
+                    ?: android.media.AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                        .setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .build()
+                        )
+                        .build()
+                        .also { activeFocusRequest = it }
+                am.requestAudioFocus(req)
+            } else {
+                am.requestAudioFocus(
+                    null,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+                )
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun abandonSpeechAudioFocus() {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = activeFocusRequest as? android.media.AudioFocusRequest
+                if (req != null) am.abandonAudioFocusRequest(req)
+            } else {
+                am.abandonAudioFocus(null)
+            }
         }
     }
 

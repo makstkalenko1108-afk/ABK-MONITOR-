@@ -745,3 +745,272 @@ cr_olek_kacha	Кача	Кача	crimea	r_crm_bakhchysarai	44.774	33.548	VILLAGE	
 cr_inkerman	Инкерман	Інкерман	crimea	r_crm_bakhchysarai	44.614	33.605	DISTRICT_TOWN	3.0	
 cr_foros	Форос	Форос	crimea	r_crm_yalta	44.388	33.782	VILLAGE	2.4	
 cr_hursuf	Гурзуф	Гурзуф	crimea	r_crm_yalta	44.546	34.282	VILLAGE	2.4	
+
+# === РОЗШИРЕНА БАЗА МІСТ ТА СМТ УКРАЇНИ ===
+# Київська область
+ext_ko_bucha	Буча	Буча	kyiv_oblast	r_kyiv_bucha	50.548	30.213	DISTRICT_TOWN	3.8	бучі,бучи
+ext_ko_voronkiv_2	Козинцы	Козинці	kyiv_oblast	r_kyiv_bucha	50.511	30.056	VILLAGE	2.2	
+ext_ko_kozhukhovka	Кожуховка	Кожухівка	kyiv_oblast	r_kyiv_fastiv	50.251	30.255	VILLAGE	2.2	
+ext_ko_kozarovychi_hv	Козацкое (Бров.)	Козацьке	kyiv_oblast	r_kyiv_brovary	50.525	31.491	VILLAGE	2.2	
+ext_ko_shcherbanivka	Щербановка	Щербанівка	kyiv_oblast	r_kyiv_obukhiv	50.068	30.728	VILLAGE	2.2	
+ext_ko_uzyn_air	Авиагородок Узин	Узин-2	kyiv_oblast	r_kyiv_bila_tserkva	49.796	30.435	VILLAGE	2.5	аеродром узин
+ext_ko_khotianivka_2	Осещина	Осещина	kyiv_oblast	r_kyiv_vyshhorod	50.578	30.522	VILLAGE	2.2	
+ext_ko_khodosivka_2	Козин (Переясл.)	Козинці	kyiv_oblast	r_kyiv_boryspil	50.038	31.148	VILLAGE	2.2	
+
+# Харківська область
+ext_kh_pisochyn	Песочин	Пісочин	kharkiv	r_kha_kharkiv	49.953	36.108	DISTRICT_TOWN	3.2	пісочина,песочина
+ext_kh_vysookyi	Высокий	Високий	kharkiv	r_kha_kharkiv	49.888	36.115	DISTRICT_TOWN	3.0	
+ext_kh_solonytsivka	Солоницевка	Солоницівка	kharkiv	r_kha_kharkiv	49.992	36.054	DISTRICT_TOWN	3.0	
+ext_kh_rogan	Рогань	Рогань	kharkiv	r_kha_kharkiv	49.908	36.488	DISTRICT_TOWN	3.0	мала рогань
+ext_kh_bezliudivka	Безлюдовка	Безлюдівка	kharkiv	r_kha_kharkiv	49.873	36.271	VILLAGE	2.6	
+ext_kh_babai	Бабаи	Бабаї	kharkiv	r_kha_kharkiv	49.892	36.178	VILLAGE	2.4	
+ext_kh_pokotylivka	Покотиловка	Покотилівка	kharkiv	r_kha_kharkiv	49.914	36.174	VILLAGE	2.4	
+ext_kh_mala_danylivka	Малая Даниловка	Мала Данилівка	kharkiv	r_kha_kharkiv	50.061	36.171	VILLAGE	2.5	данилівка
+ext_kh_ruska_lozova	Русская Лозовая	Руська Лозова	kharkiv	r_kha_kharkiv	50.145	36.278	VILLAGE	2.5	
+ext_kh_kulynychi	Кулиничи	Кулиничі	kharkiv	r_kha_kharkiv	49.985	36.382	VILLAGE	2.5	
+ext_kh_kocbetok	Кочеток	Кочеток	kharkiv	r_kha_chuhuiv	49.876	36.663	VILLAGE	2.4	
+ext_kh_chkalovske	Пролесное (Чкаловское)	Пролісне	kharkiv	r_kha_chuhuiv	49.718	36.918	VILLAGE	2.5	чкаловське
+ext_kh_bilyi_kolodiaz	Белый Колодезь	Білий Колодязь	kharkiv	r_kha_chuhuiv	50.205	37.105	VILLAGE	2.5	
+ext_kh_vilcha	Вильча	Вільча	kharkiv	r_kha_chuhuiv	50.244	36.948	VILLAGE	2.4	
+ext_kh_prikolotne	Приколотное	Приколотне	kharkiv	r_kha_kupiansk	50.158	37.335	VILLAGE	2.4	
+ext_kh_borivske	Боровское	Борівське	kharkiv	r_kha_kupiansk	49.688	37.245	VILLAGE	2.4	
+ext_kh_kupiansk_vuzl	Купянск-Узловой	Куп'янськ-Вузловий	kharkiv	r_kha_kupiansk	49.656	37.648	DISTRICT_TOWN	3.0	купянськ вузловий
+ext_kh_andr_iz	Андреевка (Бал.)	Андріївка	kharkiv	r_kha_izium	49.535	36.628	VILLAGE	2.5	
+ext_kh_oskIl	Оскол	Оскіл	kharkiv	r_kha_izium	49.188	37.418	VILLAGE	2.5	червоний оскіл
+ext_kh_orilka	Орелька	Орілька	kharkiv	r_kha_lozova	48.969	36.028	VILLAGE	2.4	
+ext_kh_krasnopavlivka	Краснопавловка	Краснопавлівка	kharkiv	r_kha_lozova	49.128	36.318	VILLAGE	2.6	
+ext_kh_peresichne	Пересечное	Пересічне	kharkiv	r_kha_kharkiv	50.022	35.978	VILLAGE	2.4	
+ext_kh_sharivka	Шаровка	Шарівка	kharkiv	r_kha_bohodukhiv	50.045	35.435	VILLAGE	2.4	
+
+# Сумська та Чернігівська області
+ext_sm_sveca_slob	Слобода	Слобода	sumy	r_sum_konotop	51.202	33.635	VILLAGE	2.4	
+ext_sm_druzhba	Хутор-Михайловский (Дружба)	Хутір-Михайлівський	sumy	r_sum_shostka	52.046	33.946	DISTRICT_TOWN	3.2	дружба
+ext_sm_shalyhyne	Шалыгино	Шалигине	sumy	r_sum_shostka	51.568	34.118	VILLAGE	2.5	
+ext_sm_esman_2	Береза	Береза	sumy	r_sum_shostka	51.724	33.835	VILLAGE	2.4	
+ext_sm_terny	Терны	Терни	sumy	r_sum_romny	50.975	33.968	VILLAGE	2.5	
+ext_sm_synivka	Синевка	Синівка	sumy	r_sum_romny	50.562	33.628	VILLAGE	2.4	
+ext_sm_chumakove	Степное	Степове	sumy	r_sum_sumy	50.958	34.682	VILLAGE	2.2	
+ext_sm_velyka_cher	Великая Чернетчина	Велика Чернеччина	sumy	r_sum_sumy	50.946	34.918	VILLAGE	2.4	
+ext_sm_kyrykivka_2	Боромля	Боромля	sumy	r_sum_okhtyrka	50.618	34.969	VILLAGE	2.6	
+ext_sm_kyrykivka_3	Чернетчина	Чернеччина	sumy	r_sum_okhtyrka	50.311	34.812	VILLAGE	2.3	
+ext_ch_kobyzhcha	Кобыжча	Кобижча	chernihiv	r_chn_nizhyn	50.824	31.505	VILLAGE	2.5	
+ext_ch_makiivka	Макеевка	Макіївка	chernihiv	r_chn_nizhyn	50.654	31.832	VILLAGE	2.3	
+ext_ch_dmytrivka	Дмитровка	Дмитрівка	chernihiv	r_chn_nizhyn	50.946	32.918	VILLAGE	2.5	
+ext_ch_lynovytsia	Линовица	Линовиця	chernihiv	r_chn_pryluky	50.465	32.394	VILLAGE	2.5	
+ext_ch_mala_divytsia	Малая Девица	Мала Дівиця	chernihiv	r_chn_pryluky	50.708	32.165	VILLAGE	2.5	
+ext_ch_berezna_2	Седневка	Стольне	chernihiv	r_chn_koriukivka	51.505	31.928	VILLAGE	2.4	
+ext_ch_avdiivka_ch	Авдеевка	Авдіївка	chernihiv	r_chn_novhorod	51.788	32.898	VILLAGE	2.3	
+ext_ch_zamhlai	Замглай	Замглай	chernihiv	r_chn_chernihiv	51.812	31.165	VILLAGE	2.4	
+ext_ch_kyinka	Киенка	Киїнка	chernihiv	r_chn_chernihiv	51.454	31.198	VILLAGE	2.4	
+ext_ch_olyshevka	Олишевка	Олишівка	chernihiv	r_chn_chernihiv	51.224	31.335	VILLAGE	2.5	
+
+# Дніпропетровська область
+ext_dn_kamyanka_dp	Каменка	Кам'янка	dnipro	r_dni_dnipro	48.514	34.918	VILLAGE	2.5	
+ext_dn_novopokrovka_2	Сурско-Литовское	Сурсько-Литовське	dnipro	r_dni_dnipro	48.333	34.946	VILLAGE	2.5	
+ext_dn_liubymivka	Любимовка	Любимівка	dnipro	r_dni_dnipro	48.369	35.198	VILLAGE	2.4	
+ext_dn_avivske	Авиаторское	Авіаторське	dnipro	r_dni_dnipro	48.365	35.098	VILLAGE	2.6	аеропорт дніпро
+ext_dn_karnaukhivka	Карнауховка	Карнаухівка	dnipro	r_dni_kamianske	48.468	34.734	VILLAGE	2.5	
+ext_dn_auły	Аулы	Аули	dnipro	r_dni_kamianske	48.562	34.482	VILLAGE	2.4	
+ext_dn_dniprovske	Днепровское	Дніпровське	dnipro	r_dni_kamianske	48.591	34.405	VILLAGE	2.5	
+ext_dn_lykhivka	Лиховка	Лихівка	dnipro	r_dni_kamianske	48.674	33.918	VILLAGE	2.5	
+ext_dn_radushne	Радушное	Радушне	dnipro	r_dni_kryvyi_rih	47.824	33.498	VILLAGE	2.5	
+ext_dn_khrystoforivka	Христофоровка	Христофорівка	dnipro	r_dni_kryvyi_rih	48.095	33.365	VILLAGE	2.4	
+ext_dn_chervonohryhorivka	Червоногригоровка	Червоногригорівка	dnipro	r_dni_nikopol	47.624	34.535	VILLAGE	2.6	
+ext_dn_oleksiivka_nk	Алексеевка	Олексіївка	dnipro	r_dni_nikopol	47.605	34.282	VILLAGE	2.4	
+ext_dn_melioratyvne	Мелиоративное	Меліоративне	dnipro	r_dni_samar	48.624	35.405	VILLAGE	2.5	
+ext_dn_cherkaske_dp	Черкасское	Черкаське	dnipro	r_dni_samar	48.705	35.382	VILLAGE	2.6	гвардійське
+ext_dn_hvardiiske_dp	Заречное (Гвардейское)	Зарічне	dnipro	r_dni_samar	48.724	35.318	VILLAGE	2.6	гвардейское дн
+ext_dn_bohdaniwka_pv	Богдановка	Богданівка	dnipro	r_dni_pavlohrad	48.505	36.028	VILLAGE	2.5	
+ext_dn_verky	Вербки	Вербки	dnipro	r_dni_pavlohrad	48.588	35.898	VILLAGE	2.5	
+ext_dn_slavhorod	Славгород	Славгород	dnipro	r_dni_synelnykove	48.105	35.514	VILLAGE	2.5	
+ext_dn_rozdory	Раздоры	Роздори	dnipro	r_dni_synelnykove	48.298	35.698	VILLAGE	2.4	
+ext_dn_chaplyne	Чаплино	Чаплине	dnipro	r_dni_synelnykove	48.124	36.228	VILLAGE	2.6	
+
+# Запорізька область
+ext_zp_balabyne	Балабино	Балабине	zaporizhzhia	r_zap_zaporizhzhia	47.742	35.218	VILLAGE	2.5	
+ext_zp_malokaterynivka	Малокатериновка	Малокатеринівка	zaporizhzhia	r_zap_zaporizhzhia	47.654	35.242	VILLAGE	2.5	
+ext_zp_matviivka	Матвеевка	Матвіївка	zaporizhzhia	r_zap_zaporizhzhia	47.882	35.324	VILLAGE	2.4	
+ext_zp_stepne_zp	Степное	Степне	zaporizhzhia	r_zap_zaporizhzhia	47.792	35.298	VILLAGE	2.4	
+ext_zp_kamyanka_zp	Каменка	Кам'янка	zaporizhzhia	r_zap_polohy	47.365	36.648	VILLAGE	2.7	більмак
+ext_zp_rozivka	Розовка	Розівка	zaporizhzhia	r_zap_polohy	47.388	37.064	VILLAGE	2.6	
+ext_zp_molochansk	Молочанск	Молочанськ	zaporizhzhia	r_zap_polohy	47.205	35.594	DISTRICT_TOWN	3.0	
+ext_zp_kamyanka_dn	Каменка-Днепровская	Кам'янка-Дніпровська	zaporizhzhia	r_zap_vasylivka	47.488	34.405	DISTRICT_TOWN	3.2	
+ext_zp_myrne_ml	Мирное	Мирне	zaporizhzhia	r_zap_melitopol	46.946	35.432	VILLAGE	2.5	
+ext_zp_kostiantynivka_ml	Константиновка	Костянтинівка	zaporizhzhia	r_zap_melitopol	46.818	35.432	VILLAGE	2.5	
+ext_zp_andriivka_bd	Андреевка	Андріївка	zaporizhzhia	r_zap_berdiansk	47.095	36.582	VILLAGE	2.5	
+
+# Одеська область
+ext_od_chornomorka	Черноморка	Чорноморка	odesa	r_ode_odesa	46.342	30.692	VILLAGE	2.5	
+ext_od_usatove	Усатово	Усатове	odesa	r_ode_odesa	46.535	30.654	VILLAGE	2.5	
+ext_od_nerubaiske	Нерубайское	Нерубайське	odesa	r_ode_odesa	46.554	30.635	VILLAGE	2.5	
+ext_od_velikodolynske	Великодолинское	Великодолинське	odesa	r_ode_odesa	46.342	30.564	DISTRICT_TOWN	3.0	велика долина
+ext_od_oleksandrivka_od	Александровка	Олександрівка	odesa	r_ode_odesa	46.328	30.635	VILLAGE	2.4	
+ext_od_krasnosilka	Красносёлка	Красносілка	odesa	r_ode_odesa	46.624	30.768	VILLAGE	2.5	
+ext_od_novi_biliary	Новые Беляры	Нові Білярі	odesa	r_ode_odesa	46.635	31.018	VILLAGE	2.4	порт південний
+ext_od_shabo	Шабо	Шабо	odesa	r_ode_bilhorod	46.128	30.382	VILLAGE	2.6	
+ext_od_ulevka	Успенка	Успенівка	odesa	r_ode_bilhorod	46.188	29.865	VILLAGE	2.4	
+ext_od_teplytsia	Теплица	Теплиця	odesa	r_ode_bolhrad	45.982	29.365	VILLAGE	2.4	
+ext_od_horodnie	Городнее	Городнє	odesa	r_ode_bolhrad	45.882	28.848	VILLAGE	2.4	
+ext_od_safiany	Сафьяны	Саф'яни	odesa	r_ode_izmail	45.398	28.882	VILLAGE	2.5	
+ext_od_rauhivka	Рауховка	Раухівка	odesa	r_ode_berezivka	47.165	30.818	VILLAGE	2.5	
+ext_od_novoborysivka	Новоборисовка	Новоборисівка	odesa	r_ode_rozdelna	47.105	29.994	VILLAGE	2.4	
+ext_od_slobidka_pd	Слободка	Слобідка	odesa	r_ode_podilsk	47.894	29.348	VILLAGE	2.5	
+
+# Миколаївська та Херсонська області
+ext_mk_radisnyi_sad	Радостный Сад	Радісний Сад	mykolaiv	r_myk_mykolaiv	46.882	31.882	VILLAGE	2.4	
+ext_mk_mishkovo	Мешково-Погорелово	Мішково-Погорілове	mykolaiv	r_myk_mykolaiv	46.974	32.118	VILLAGE	2.4	
+ext_mk_kostiantynivka_mk	Константиновка	Костянтинівка	mykolaiv	r_myk_voznesensk	47.824	31.148	VILLAGE	2.5	південноукраїнська аес
+ext_mk_oleksandrivka_bs	Александровка	Олександрівка	mykolaiv	r_myk_bashtanka	47.205	32.782	VILLAGE	2.4	
+ext_mk_pidhorodnia	Подгородная	Підгородна	mykolaiv	r_myk_pervomaisk	48.112	30.898	VILLAGE	2.5	
+ext_kh_muzykivka	Музыковка	Музиківка	kherson	r_khe_kherson	46.754	32.564	VILLAGE	2.4	
+ext_kh_zeleno	Зеленовка	Зеленівка	kherson	r_khe_kherson	46.688	32.682	VILLAGE	2.4	
+ext_kh_arkhanhelske	Архангельское	Архангельське	kherson	r_khe_beryslav	47.428	33.405	VILLAGE	2.4	
+ext_kh_nova_maichka	Новая Маячка	Нова Маячка	kherson	r_khe_kherson	46.605	33.228	VILLAGE	2.5	
+ext_kh_kalynivske	Калиновское	Калинівське	kherson	r_khe_beryslav	47.118	32.972	VILLAGE	2.5	
+
+# Полтавська, Черкаська, Кіровоградська, Вінницька, Житомирська області
+ext_pl_shcherbani	Щербани	Щербані	poltava	r_pol_poltava	49.535	34.514	VILLAGE	2.4	
+ext_pl_suprunivka	Супруновка	Супрунівка	poltava	r_pol_poltava	49.574	34.435	VILLAGE	2.4	
+ext_pl_novi_mlyny	Великие Будища	Великі Будища	poltava	r_pol_poltava	49.854	34.582	VILLAGE	2.3	
+ext_pl_mykhailivka_pl	Машевка	Машівка	poltava	r_pol_poltava	49.443	34.865	VILLAGE	2.6	
+ext_pl_vlasivka	Власовка	Власівка	poltava	r_pol_kremenchuk	49.118	33.265	VILLAGE	2.6	
+ext_pl_pischani	Песчаное	Піщане	poltava	r_pol_kremenchuk	49.124	33.394	VILLAGE	2.4	
+ext_pl_komyshnia	Камышня	Комишня	poltava	r_pol_myrhorod	50.174	33.682	VILLAGE	2.5	
+ext_pl_romodan	Ромодан	Ромодан	poltava	r_pol_myrhorod	49.894	33.335	VILLAGE	2.5	
+ext_pl_novoorzhytske	Новооржицкое	Новооржицьке	poltava	r_pol_lubny	49.946	32.782	VILLAGE	2.4	
+ext_ck_chervona_sloboda	Красная Слобода	Червона Слобода	cherkasy	r_chk_cherkasy	49.388	32.165	VILLAGE	2.6	
+ext_ck_ruska_poliana	Русская Поляна	Руська Поляна	cherkasy	r_chk_cherkasy	49.418	31.918	VILLAGE	2.5	
+ext_ck_biloziria	Белозерье	Білозір'я	cherkasy	r_chk_cherkasy	49.305	31.898	VILLAGE	2.5	
+ext_ck_moshny	Мошны	Мошни	cherkasy	r_chk_cherkasy	49.618	31.749	VILLAGE	2.5	
+ext_ck_stegnyki	Стеблёв	Стеблів	cherkasy	r_chk_zvenyhorodka	49.405	31.098	VILLAGE	2.5	
+ext_ck_olshana	Ольшана	Вільшана	cherkasy	r_chk_zvenyhorodka	49.214	31.218	VILLAGE	2.5	
+ext_ck_palmira	Пальмира	Пальміра	cherkasy	r_chk_zolotonosha	49.748	32.228	VILLAGE	2.4	
+ext_ck_irkliev	Ирклиев	Іркліїв	cherkasy	r_chk_zolotonosha	49.518	32.335	VILLAGE	2.5	
+ext_ck_palanka	Паланка	Паланка	cherkasy	r_chk_uman	48.748	30.105	VILLAGE	2.4	
+ext_kr_novopetrivka_kr	Новое	Нове	kirovohrad	r_kir_kropyvnytskyi	48.524	32.118	VILLAGE	2.5	
+ext_kr_vlasivka_kr	Аджамка	Аджамка	kirovohrad	r_kir_kropyvnytskyi	48.535	32.498	VILLAGE	2.5	
+ext_kr_zlynka	Злынка	Злинка	kirovohrad	r_kir_novoukrainka	48.505	31.514	VILLAGE	2.4	
+ext_kr_nova_praha	Новая Прага	Нова Прага	kirovohrad	r_kir_oleksandriia	48.554	32.898	VILLAGE	2.6	
+ext_kr_pryiutivka	Приютовка	Приютівка	kirovohrad	r_kir_oleksandriia	48.718	33.058	VILLAGE	2.5	
+ext_vn_yakushyntsi	Якушинцы	Якушинці	vinnytsia	r_vin_vinnytsia	49.248	28.348	VILLAGE	2.4	
+ext_vn_turbiv	Турбов	Турбів	vinnytsia	r_vin_vinnytsia	49.342	28.718	VILLAGE	2.6	
+ext_vn_sutysky	Сутиски	Сутиски	vinnytsia	r_vin_vinnytsia	49.045	28.418	VILLAGE	2.4	
+ext_vn_brailiv	Браилов	Браїлів	vinnytsia	r_vin_zhmerynka	49.095	28.148	VILLAGE	2.5	
+ext_vn_gnivan	Гнивань	Гнівань	vinnytsia	r_vin_vinnytsia	49.088	28.348	DISTRICT_TOWN	3.2	
+ext_vn_kryzhyn	Тростянец	Тростянець	vinnytsia	r_vin_haisyn	48.505	29.228	VILLAGE	2.5	
+ext_vn_vendychany	Вендичаны	Вендичани	vinnytsia	r_vin_mohyliv	48.618	27.782	VILLAGE	2.5	
+ext_vn_ulaniv	Уланов	Уланів	vinnytsia	r_vin_khmilnyk	49.688	28.135	VILLAGE	2.5	
+ext_zh_guiva	Гуйва	Гуйва	zhytomyr	r_zhy_zhytomyr	50.205	28.665	VILLAGE	2.4	новогуйвинське
+ext_zh_novohuivynske	Новогуйвинское	Новогуйвинське	zhytomyr	r_zhy_zhytomyr	50.205	28.688	VILLAGE	2.5	
+ext_zh_myropil	Мирополь	Миропіль	zhytomyr	r_zhy_zhytomyr	50.105	27.705	VILLAGE	2.6	
+ext_zh_dovbysh	Довбыш	Довбиш	zhytomyr	r_zhy_zviahel	50.365	27.982	VILLAGE	2.6	
+ext_zh_horodok_zh	Городок	Городок	zhytomyr	r_zhy_zhytomyr	50.624	29.405	VILLAGE	2.5	
+ext_zh_novi_bilokorovychi	Новые Белокоровичи	Нові Білокоровичі	zhytomyr	r_zhy_korosten	51.105	28.028	VILLAGE	2.5	
+ext_zh_ushomyr	Ушомир	Ушомир	zhytomyr	r_zhy_korosten	50.854	28.464	VILLAGE	2.4	
+
+# Західна Україна (Хмельницька, Рівненська, Волинська, Львівська, Тернопільська, ІФ, Чернівці, Закарпаття)
+ext_km_chornyi_ostriv	Чёрный Остров	Чорний Острів	khmelnytskyi	r_khm_khmelnytskyi	49.505	26.766	VILLAGE	2.5	
+ext_km_narkevychi	Наркевичи	Наркевичі	khmelnytskyi	r_khm_khmelnytskyi	49.518	26.635	VILLAGE	2.4	
+ext_km_antoniny	Антонины	Антоніни	khmelnytskyi	r_khm_khmelnytskyi	49.812	26.865	VILLAGE	2.5	
+ext_km_bazaliia	Базалия	Базалія	khmelnytskyi	r_khm_khmelnytskyi	49.705	26.464	VILLAGE	2.4	
+ext_km_poninka	Понинка	Понінка	khmelnytskyi	r_khm_shepetivka	50.188	27.554	VILLAGE	2.6	
+ext_km_yampol_km	Ямполь	Ямпіль	khmelnytskyi	r_khm_shepetivka	49.954	26.228	VILLAGE	2.5	
+ext_km_smotrych	Смотрич	Смотрич	khmelnytskyi	r_khm_kamianets	48.946	26.554	VILLAGE	2.4	
+ext_km_stara_ushytsia	Старая Ушица	Стара Ушиця	khmelnytskyi	r_khm_kamianets	48.594	27.064	VILLAGE	2.4	
+ext_rv_orzhiv	Оржев	Оржів	rivne	r_rivne_rivne	50.748	26.118	VILLAGE	2.5	
+ext_rv_mizoch	Мизоч	Мізоч	rivne	r_rivne_rivne	50.405	26.148	VILLAGE	2.5	
+ext_rv_sosnove	Сосновое	Соснове	rivne	r_rivne_rivne	50.818	27.008	VILLAGE	2.5	
+ext_rv_smyha	Смыга	Смига	rivne	r_rivne_dubno	50.248	25.768	VILLAGE	2.5	
+ext_rv_tomashhorod	Томашгород	Томашгород	rivne	r_rivne_sarny	51.348	27.082	VILLAGE	2.4	
+ext_rv_rafalivka	Рафаловка	Рафалівка	rivne	r_rivne_varash	51.305	25.994	VILLAGE	2.5	
+ext_vl_tsuman	Цумань	Цумань	volyn	r_volyn_lutsk	50.835	25.882	VILLAGE	2.6	
+ext_vl_kolky	Колки	Колки	volyn	r_volyn_lutsk	51.095	25.682	VILLAGE	2.6	
+ext_vl_olika	Олыка	Олика	volyn	r_volyn_lutsk	50.724	25.812	VILLAGE	2.5	
+ext_vl_marianivka_vl	Марьяновка	Мар'янівка	volyn	r_volyn_lutsk	50.448	24.798	VILLAGE	2.5	
+ext_vl_lokachi	Локачи	Локачі	volyn	r_volyn_volodymyr	50.734	24.648	VILLAGE	2.6	
+ext_vl_blagodatne	Благодатное	Благодатне	volyn	r_volyn_volodymyr	50.665	24.242	VILLAGE	2.5	
+ext_vl_zabolottia	Заболотье	Заболоття	volyn	r_volyn_kovel	51.624	24.242	VILLAGE	2.6	
+ext_vl_holoby	Голобы	Голоби	volyn	r_volyn_kovel	51.082	25.008	VILLAGE	2.5	
+ext_lv_dubliany	Дубляны	Дубляни	lviv	r_lviv_lviv	49.898	24.095	DISTRICT_TOWN	3.0	
+ext_lv_shchyrets	Щирец	Щирець	lviv	r_lviv_lviv	49.654	23.854	VILLAGE	2.5	
+ext_lv_komarno	Комарно	Комарно	lviv	r_lviv_lviv	49.635	23.705	DISTRICT_TOWN	2.8	
+ext_lv_vel_mosty	Великие Мосты	Великі Мости	lviv	r_lviv_sheptytskyi	50.236	24.148	DISTRICT_TOWN	2.9	
+ext_lv_sosnivka	Сосновка	Соснівка	lviv	r_lviv_sheptytskyi	50.295	24.242	DISTRICT_TOWN	3.0	
+ext_lv_hirnyk_lv	Горняк	Гірник	lviv	r_lviv_sheptytskyi	50.348	24.218	VILLAGE	2.4	
+ext_lv_sudova_vyshnia	Судовая Вишня	Судова Вишня	lviv	r_lviv_yavoriv	49.794	23.365	DISTRICT_TOWN	2.9	
+ext_lv_nemyriv_lv	Немиров	Немирів	lviv	r_lviv_yavoriv	50.105	23.435	VILLAGE	2.5	
+ext_lv_rudky	Рудки	Рудки	lviv	r_lviv_sambir	49.654	23.482	DISTRICT_TOWN	2.9	
+ext_lv_dobromyl	Добромиль	Добромиль	lviv	r_lviv_sambir	49.571	22.782	DISTRICT_TOWN	2.8	
+ext_lv_khyriv	Хыров	Хирів	lviv	r_lviv_sambir	49.532	22.848	DISTRICT_TOWN	2.8	
+ext_lv_morshyn	Моршин	Моршин	lviv	r_lviv_stryi	49.154	23.865	DISTRICT_TOWN	3.0	
+ext_lv_stebnyk	Стебник	Стебник	lviv	r_lviv_drohobych	49.298	23.548	DISTRICT_TOWN	3.2	
+ext_lv_skhidnytsia	Сходница	Східниця	lviv	r_lviv_drohobych	49.228	23.348	VILLAGE	2.6	
+ext_lv_medenytsia	Меденичи	Меденичі	lviv	r_lviv_drohobych	49.424	23.749	VILLAGE	2.5	
+ext_lv_hlyniany	Глиняны	Глиняни	lviv	r_lviv_zolochiv	49.824	24.514	DISTRICT_TOWN	2.8	
+ext_lv_olesko	Олеско	Олесько	lviv	r_lviv_zolochiv	49.965	24.898	VILLAGE	2.5	
+ext_lv_pidkamin	Подкамень	Підкамінь	lviv	r_lviv_zolochiv	49.946	25.324	VILLAGE	2.4	
+ext_tr_vel_berezovytsia	Великая Березовица	Велика Березовиця	ternopil	r_ter_ternopil	49.498	25.605	VILLAGE	2.6	
+ext_tr_skalat	Скалат	Скалат	ternopil	r_ter_ternopil	49.428	25.972	DISTRICT_TOWN	2.9	
+ext_tr_mykulyntsi	Микулинцы	Микулинці	ternopil	r_ter_ternopil	49.394	25.605	VILLAGE	2.5	
+ext_tr_vyshnivets	Вишневец	Вишнівець	ternopil	r_ter_kremenets	49.898	25.734	VILLAGE	2.6	
+ext_tr_horostkiv	Хоростков	Хоростків	ternopil	r_ter_chortkiv	49.205	25.914	DISTRICT_TOWN	2.9	
+ext_tr_skala_podilska	Скала-Подольская	Скала-Подільська	ternopil	r_ter_chortkiv	48.854	26.198	VILLAGE	2.6	
+ext_tr_tovste	Толстое	Товсте	ternopil	r_ter_chortkiv	48.848	25.724	VILLAGE	2.5	
+ext_if_lysets	Лисец	Лисець	ivano_frankivsk	r_ifr_ivano	48.874	24.605	VILLAGE	2.5	
+ext_if_bohorodchany	Богородчаны	Богородчани	ivano_frankivsk	r_ifr_ivano	48.805	24.535	VILLAGE	2.7	
+ext_if_bilshivtsi	Большовцы	Більшівці	ivano_frankivsk	r_ifr_ivano	49.188	24.749	VILLAGE	2.4	
+ext_if_voynyliv	Войнилов	Войнилів	ivano_frankivsk	r_ifr_kalush	49.124	24.498	VILLAGE	2.5	
+ext_if_vyhoda	Выгода	Вигода	ivano_frankivsk	r_ifr_kalush	48.935	23.905	VILLAGE	2.6	
+ext_if_perehinske	Перегинское	Перегінське	ivano_frankivsk	r_ifr_kalush	48.812	24.182	VILLAGE	2.7	
+ext_if_zabolotiv	Заболотов	Заболотів	ivano_frankivsk	r_ifr_kolomyia	48.468	25.288	VILLAGE	2.6	
+ext_if_otyniia	Отыния	Отинія	ivano_frankivsk	r_ifr_kolomyia	48.734	24.854	VILLAGE	2.5	
+ext_if_kuty	Куты	Кути	ivano_frankivsk	r_ifr_kosiv	48.265	25.174	VILLAGE	2.5	
+ext_if_lanchyn	Ланчин	Ланчин	ivano_frankivsk	r_ifr_nadvirna	48.546	24.749	VILLAGE	2.6	
+ext_if_polianytsia	Поляница (Буковель)	Поляниця	ivano_frankivsk	r_ifr_nadvirna	48.354	24.418	VILLAGE	2.6	буковель
+ext_cv_hertsa	Герца	Герца	chernivtsi	r_chv_chernivtsi	48.154	26.254	DISTRICT_TOWN	2.8	
+ext_cv_krasnoilsk	Красноильск	Красноїльськ	chernivtsi	r_chv_chernivtsi	48.024	25.588	VILLAGE	2.7	
+ext_cv_berehomet	Берегомет	Берегомет	chernivtsi	r_chv_vyzhnytsia	48.174	25.335	VILLAGE	2.6	
+ext_cv_vashkivtsi	Вашковцы	Вашківці	chernivtsi	r_chv_vyzhnytsia	48.382	25.498	DISTRICT_TOWN	2.9	
+ext_zk_chynaidiovo	Чинадиево	Чинадійово	zakarpattia	r_zak_mukachevo	48.488	22.835	VILLAGE	2.6	
+ext_zk_korolevo	Королёво	Королево	zakarpattia	r_zak_berehove	48.154	23.135	VILLAGE	2.6	
+ext_zk_vylok	Вилок	Вилок	zakarpattia	r_zak_berehove	48.112	22.835	VILLAGE	2.5	
+ext_zk_bushytyno	Буштино	Буштино	zakarpattia	r_zak_tiachiv	48.055	23.482	VILLAGE	2.6	
+ext_zk_teresva	Тересва	Тересва	zakarpattia	r_zak_tiachiv	47.994	23.694	VILLAGE	2.6	
+ext_zk_dubove	Дубовое	Дубове	zakarpattia	r_zak_tiachiv	48.165	23.882	VILLAGE	2.6	
+ext_zk_vel_bychkiv	Великий Бычков	Великий Бичків	zakarpattia	r_zak_rakhiv	47.974	24.008	VILLAGE	2.7	
+ext_zk_serednie	Среднее	Середнє	zakarpattia	r_zak_uzhhorod	48.535	22.505	VILLAGE	2.5	
+
+# Донецька, Луганська області та Крим
+ext_dn_bilozerske	Белозёрское	Білозерське	donetsk	r_don_pokrovsk	48.535	37.054	DISTRICT_TOWN	3.0	
+ext_dn_novodonetske	Новодонецкое	Новодонецьке	donetsk	r_don_kramatorsk	48.635	36.982	VILLAGE	2.5	
+ext_dn_velykonovosilka_2	Кураховка	Курахівка	donetsk	r_don_pokrovsk	48.024	37.365	VILLAGE	2.5	
+ext_dn_marinka	Марьинка	Мар'їнка	donetsk	r_don_pokrovsk	47.946	37.505	DISTRICT_TOWN	3.0	
+ext_dn_yasynuvata	Ясиноватая	Ясинувата	donetsk	r_don_donetsk	48.128	37.865	DISTRICT_TOWN	3.6	
+ext_dn_iloviask	Иловайск	Іловайськ	donetsk	r_don_donetsk	47.928	38.198	DISTRICT_TOWN	3.2	
+ext_dn_amvrosiivka	Амвросиевка	Амвросіївка	donetsk	r_don_donetsk	47.788	38.482	DISTRICT_TOWN	3.2	
+ext_dn_dokuchaievsk	Докучаевск	Докучаєвськ	donetsk	r_don_kalmiuske	47.748	37.665	DISTRICT_TOWN	3.2	
+ext_dn_kalmiuske	Кальмиусское	Кальміуське	donetsk	r_don_kalmiuske	47.665	38.008	DISTRICT_TOWN	3.2	комсомольське
+ext_dn_novoazovsk	Новоазовск	Новоазовськ	donetsk	r_don_kalmiuske	47.112	38.082	DISTRICT_TOWN	3.2	
+ext_dn_debaltseve	Дебальцево	Дебальцеве	donetsk	r_don_horlivka	48.333	38.405	DISTRICT_TOWN	3.4	
+ext_dn_shakhtarsk_dn	Шахтёрск	Шахтарськ	donetsk	r_don_horlivka	48.045	38.464	DISTRICT_TOWN	3.6	
+ext_dn_torez	Чистяково (Торез)	Чистякове	donetsk	r_don_horlivka	48.024	38.628	DISTRICT_TOWN	3.6	торез
+ext_lh_perevalsk	Перевальск	Перевальськ	luhansk	r_luh_alchevsk	48.435	38.824	DISTRICT_TOWN	3.3	
+ext_lh_brianka	Брянка	Брянка	luhansk	r_luh_alchevsk	48.511	38.648	DISTRICT_TOWN	3.4	
+ext_lh_pervomaisk_lh	Сокологорск (Первомайск)	Сокологірськ	luhansk	r_luh_alchevsk	48.624	38.548	DISTRICT_TOWN	3.4	первомайськ лнр
+ext_lh_holubivka	Голубовка (Кировск)	Голубівка	luhansk	r_luh_alchevsk	48.635	38.648	DISTRICT_TOWN	3.2	кіровськ
+ext_lh_zolote	Золотое	Золоте	luhansk	r_luh_sievier	48.688	38.498	DISTRICT_TOWN	3.0	
+ext_lh_hirske	Горское	Гірське	luhansk	r_luh_sievier	48.748	38.498	DISTRICT_TOWN	3.0	
+ext_lh_lutuhyne	Лутугино	Лутугине	luhansk	r_luh_luhansk	48.405	39.214	DISTRICT_TOWN	3.2	
+ext_lh_molodohvardiisk	Молодогвардейск	Молодогвардійськ	luhansk	r_luh_luhansk	48.348	39.654	DISTRICT_TOWN	3.2	
+ext_lh_sukhodilsk	Суходольск	Суходільськ	luhansk	r_luh_dovzhansk	48.354	39.718	DISTRICT_TOWN	3.1	
+ext_lh_markivka	Марковка	Марківка	luhansk	r_luh_starobilsk	49.518	39.564	VILLAGE	2.6	
+ext_cr_balaklava	Балаклава	Балаклава	crimea	r_crm_bakhchysarai	44.498	33.598	VILLAGE	2.6	
+ext_cr_simeiz	Симеиз	Сімеїз	crimea	r_crm_yalta	44.405	34.008	VILLAGE	2.4	
+ext_cr_masandra	Массандра	Масандра	crimea	r_crm_yalta	44.518	34.188	VILLAGE	2.5	
+ext_cr_novyi_svit	Новый Свет	Новий Світ	crimea	r_crm_feodosia	44.828	34.914	VILLAGE	2.4	
+ext_cr_primorskyi_cr	Приморский	Приморський	crimea	r_crm_feodosia	45.118	35.482	VILLAGE	2.6	
+ext_cr_komsomolske_cr	Грэсовский	Гресівський	crimea	r_crm_simferopol	45.005	34.008	VILLAGE	2.5	
+ext_cr_pervomaiske_cr	Первомайское	Первомайське	crimea	r_crm_kurman	45.718	33.854	VILLAGE	2.6	
+ext_cr_kirovske_cr	Ислям-Терек (Кировское)	Іслям-Терек	crimea	r_crm_feodosia	45.224	35.205	VILLAGE	2.6	кіровське крим
+ext_cr_sovietskyi_cr	Ички (Советский)	Ічкі	crimea	r_crm_bilohirsk	45.348	34.935	VILLAGE	2.6	совєтський
+

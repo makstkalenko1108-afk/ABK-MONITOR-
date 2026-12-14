@@ -336,6 +336,10 @@ fun SkyRadarApp(viewModel: RadarViewModel = viewModel()) {
                                 onUpdateAnimateMotion = { viewModel.updateAnimateTargetMotion(it) },
                                 onEnableDemoMode = { viewModel.updateDemoMode(it) },
                                 onToggleQuickMute = { viewModel.toggleQuickAudioMute() },
+                                onJumpToTarget = { target ->
+                                    viewModel.selectTarget(target)
+                                    viewModel.focusOnCoordinate(target.coordinate, zoom = 2.6f)
+                                },
                                 onShareTargetToChat = { target ->
                                     pendingSharedTarget = PendingSharedTarget(
                                         label = target.locationLabel,

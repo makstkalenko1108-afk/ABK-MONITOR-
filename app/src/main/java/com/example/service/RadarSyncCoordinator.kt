@@ -93,7 +93,7 @@ class RadarSyncCoordinator private constructor(private val appContext: Context) 
             val channels = repository.channelsFlow.first()
             val watchlist = repository.watchlistFlow.first()
             val cachedPosts = repository.cachedPostsFlow.first()
-            val liveAlerts = repository.liveAlertsFlow.value
+            val liveAlerts = repository.getActiveLiveAlertsOnce()
 
             val now = System.currentTimeMillis()
             val filterResult = repository.filterCachedPosts(cachedPosts, channels)
@@ -109,7 +109,7 @@ class RadarSyncCoordinator private constructor(private val appContext: Context) 
                 channelWeights = weights,
                 nowMillis = now,
                 retentionMinutes = settings.targetRetentionMinutes,
-                liveAlerts = emptyList(),
+                liveAlerts = liveAlerts,
                 alertAuthoritativeChannels = setOf("ukrainealarmsignal")
             )
 

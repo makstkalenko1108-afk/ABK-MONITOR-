@@ -181,7 +181,7 @@ object RaionBoundariesData {
         r("r_dni_synelnykove", "Синельниковский р-н", "Синельниківський р-н", "dnipro", 48.15, 36.02, "синельниковск"),
 
         // Odesa (7)
-        r("r_ode_odesa", "Одесский р-н", "Одеський р-н", "odesa", 46.48, 30.65, "одесск"),
+        r("r_ode_odesa", "Одесский р-н", "Одеський р-н", "odesa", 46.48, 30.65, "одесск", "одеськ"),
         r("r_ode_berezivka", "Березовский р-н", "Березівський р-н", "odesa", 47.22, 30.82, "березовск"),
         r("r_ode_bilhorod", "Белгород-Днестровский р-н", "Білгород-Дністровський р-н", "odesa", 46.10, 30.02, "белгород"),
         r("r_ode_bolhrad", "Болградский р-н", "Болградський р-н", "odesa", 46.02, 29.15, "болградск"),
@@ -242,26 +242,75 @@ object RaionBoundariesData {
         r("r_crm_yalta", "Ялтинский р-н", "Ялтинський р-н", "crimea", 44.52, 34.18, "ялтинск")
     )
 
+    private val kyivLeftBankIds = setOf(
+        "r_kyiv_desnianskyi",
+        "r_kyiv_dniprovskyi",
+        "r_kyiv_darnytskyi"
+    )
+
+    private val kyivRightBankPoly = listOf(
+        LatLon(50.590, 30.485), LatLon(50.562, 30.548), LatLon(50.515, 30.542),
+        LatLon(50.470, 30.528), LatLon(50.442, 30.564), LatLon(50.410, 30.576),
+        LatLon(50.365, 30.568), LatLon(50.285, 30.558), LatLon(50.342, 30.492),
+        LatLon(50.355, 30.415), LatLon(50.395, 30.352), LatLon(50.438, 30.242),
+        LatLon(50.478, 30.282), LatLon(50.505, 30.335), LatLon(50.558, 30.332),
+        LatLon(50.582, 30.415)
+    )
+
+    private val kyivLeftBankPoly = listOf(
+        LatLon(50.562, 30.548), LatLon(50.578, 30.652), LatLon(50.562, 30.728),
+        LatLon(50.492, 30.822), LatLon(50.440, 30.772), LatLon(50.398, 30.804),
+        LatLon(50.355, 30.718), LatLon(50.258, 30.625), LatLon(50.285, 30.558),
+        LatLon(50.365, 30.568), LatLon(50.410, 30.576), LatLon(50.442, 30.564),
+        LatLon(50.470, 30.528), LatLon(50.515, 30.542)
+    )
+
     val raions: List<RaionBoundary> by lazy {
         val byOblast = seeds.groupBy { it.oblastId }
         OblastPolygonsData.oblasts.flatMap { oblast ->
             val group = byOblast[oblast.id].orEmpty()
-            group.map { seed ->
-                val others = group.filter { it.id != seed.id }.map { LatLon(it.lat, it.lon) }
-                val poly = if (others.isEmpty()) {
-                    oblast.polygon
-                } else {
-                    GeoMath.clipVoronoiToPolygon(oblast.polygon, LatLon(seed.lat, seed.lon), others)
+            if (oblast.id == "kyiv_city") {
+                val leftSeeds = group.filter { it.id in kyivLeftBankIds }
+                val rightSeeds = group.filter { it.id !in kyivLeftBankIds }
+                group.map { seed ->
+                    val isLeft = seed.id in kyivLeftBankIds
+                    val bankPoly = if (isLeft) kyivLeftBankPoly else kyivRightBankPoly
+                    val bankPeers = (if (isLeft) leftSeeds else rightSeeds)
+                        .filter { it.id != seed.id }
+                        .map { LatLon(it.lat, it.lon) }
+                    val poly = if (bankPeers.isEmpty()) bankPoly else GeoMath.clipVoronoiToPolygon(
+                        bankPoly,
+                        LatLon(seed.lat, seed.lon),
+                        bankPeers
+                    )
+                    RaionBoundary(
+                        id = seed.id,
+                        nameRu = seed.nameRu,
+                        nameUk = seed.nameUk,
+                        oblastId = oblast.id,
+                        center = LatLon(seed.lat, seed.lon),
+                        polygon = poly,
+                        aliases = seed.aliases
+                    )
                 }
-                RaionBoundary(
-                    id = seed.id,
-                    nameRu = seed.nameRu,
-                    nameUk = seed.nameUk,
-                    oblastId = oblast.id,
-                    center = LatLon(seed.lat, seed.lon),
-                    polygon = poly,
-                    aliases = seed.aliases
-                )
+            } else {
+                group.map { seed ->
+                    val others = group.filter { it.id != seed.id }.map { LatLon(it.lat, it.lon) }
+                    val poly = if (others.isEmpty()) {
+                        oblast.polygon
+                    } else {
+                        GeoMath.clipVoronoiToPolygon(oblast.polygon, LatLon(seed.lat, seed.lon), others)
+                    }
+                    RaionBoundary(
+                        id = seed.id,
+                        nameRu = seed.nameRu,
+                        nameUk = seed.nameUk,
+                        oblastId = oblast.id,
+                        center = LatLon(seed.lat, seed.lon),
+                        polygon = poly,
+                        aliases = seed.aliases
+                    )
+                }
             }
         }
     }

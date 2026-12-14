@@ -183,6 +183,7 @@ data class RaionStatus(
 )
 
 data class MapLayersConfig(
+    val showOsmBaseMap: Boolean = true,
     val showNationalBorder: Boolean = true,
     val showOblastBorders: Boolean = true,
     val showRaionBorders: Boolean = true,
@@ -190,7 +191,9 @@ data class MapLayersConfig(
     val showCityLabels: Boolean = false,
     val showRiversAndGrid: Boolean = true,
     val showTrajectoryVectors: Boolean = true,
-    val showAlertFills: Boolean = true
+    val showAlertFills: Boolean = true,
+    val showPredictionCones: Boolean = true,
+    val isLightMapTheme: Boolean = false
 )
 
 enum class AlertSoundProfile(val labelRu: String) {
