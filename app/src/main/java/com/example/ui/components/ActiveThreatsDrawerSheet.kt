@@ -3,6 +3,7 @@ package com.example.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -35,8 +37,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -54,6 +58,7 @@ import com.example.data.model.HomeLocation
 import com.example.data.model.RadarTarget
 import com.example.data.model.RegionAlertState
 import com.example.data.model.RegionStatus
+import com.example.data.model.ThreatType
 import com.example.data.telegram.TargetGeoParser
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.RadarAmber
@@ -68,6 +73,11 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.ThreatBallisticRed
 import com.example.ui.theme.ThreatUavAmber
+import com.example.ui.util.compassDirectionShort
+import com.example.ui.util.formatCoordWgs84
+import com.example.ui.util.formatDurationClock
+import com.example.ui.util.formatTimeHms
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 private data class AlertedOblastEntry(
@@ -87,6 +97,13 @@ fun ActiveThreatsDrawerSheet(
     onDismiss: () -> Unit
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
+    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            nowMillis = System.currentTimeMillis()
+            delay(1000L)
+        }
+    }
 
     val homeCoord = remember(homeLocation) {
         TargetGeoParser.resolveHomeCoordinate(homeLocation)
@@ -100,6 +117,21 @@ fun ActiveThreatsDrawerSheet(
                 }
                 .thenByDescending { it.lastSeenMillis }
         )
+    }
+
+    val totalUnits = remember(targets) { targets.sumOf { it.quantity } }
+    val categoryBreakdown = remember(targets) {
+        listOf(
+            ThreatType.BALLISTIC,
+            ThreatType.CRUISE_MISSILE,
+            ThreatType.CAB_GLIDE_BOMB,
+            ThreatType.AVIATION,
+            ThreatType.UAV,
+            ThreatType.RECON_DRONE
+        ).mapNotNull { type ->
+            val sum = targets.filter { it.threatType == type }.sumOf { it.quantity }
+            if (sum > 0) type to sum else null
+        }
     }
 
     val alertedOblasts = remember(regionStatuses) {
@@ -147,11 +179,20 @@ fun ActiveThreatsDrawerSheet(
                         tint = RadarAmber,
                         modifier = Modifier.size(20.dp)
                     )
-                    Text(
-                        text = "Оперативний зріз неба",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = TextPrimary
-                    )
+                    Column {
+                        Text(
+                            text = "Оперативний зріз неба",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = "Час: ${formatTimeHms(nowMillis)} • Од.: $totalUnits • Областей: ${alertedOblasts.size}",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily
+                            ),
+                            color = RadarCyan
+                        )
+                    }
                 }
                 IconButton(
                     onClick = onDismiss,
@@ -162,6 +203,33 @@ fun ActiveThreatsDrawerSheet(
                         contentDescription = "Закрити",
                         tint = TextSecondary
                     )
+                }
+            }
+
+            if (categoryBreakdown.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    categoryBreakdown.forEach { (type, count) ->
+                        Surface(
+                            color = type.color.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, type.color.copy(alpha = 0.48f))
+                        ) {
+                            Text(
+                                text = "${type.shortCode}: $count",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily
+                                ),
+                                fontWeight = FontWeight.Bold,
+                                color = type.color,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
                 }
             }
 
@@ -209,8 +277,8 @@ fun ActiveThreatsDrawerSheet(
                             val raionName = remember(target.raionId) {
                                 target.raionId?.let { RaionBoundariesData.findRaionById(it)?.nameUk }
                             }
-                            val ageMinutes = ((System.currentTimeMillis() - target.lastSeenMillis).coerceAtLeast(0L) / 60_000L).toInt()
-                            val ageLabel = if (ageMinutes <= 0) "щойно" else "$ageMinutes хв тому"
+                            val ageClock = formatDurationClock(nowMillis - target.lastSeenMillis)
+                            val isFresh = (nowMillis - target.lastSeenMillis) <= 180_000L
                             val accent = target.threatType.color
 
                             Surface(
@@ -267,13 +335,22 @@ fun ActiveThreatsDrawerSheet(
                                                         modifier = Modifier.size(12.dp)
                                                     )
                                                     Text(
-                                                        text = "До нас: $distanceKm км",
+                                                        text = "$distanceKm км",
                                                         style = MaterialTheme.typography.labelSmall.copy(
                                                             fontFamily = JetBrainsMonoFontFamily
                                                         ),
                                                         color = RadarCyan
                                                     )
                                                 }
+                                            }
+                                            if (target.threatType.estimatedSpeedKmh > 0) {
+                                                Text(
+                                                    text = "~${target.threatType.estimatedSpeedKmh} км/г",
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontFamily = JetBrainsMonoFontFamily
+                                                    ),
+                                                    color = TextMuted
+                                                )
                                             }
                                         }
                                         Text(
@@ -292,9 +369,15 @@ fun ActiveThreatsDrawerSheet(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            val course = target.destinationLabel?.let { "→ $it" }
-                                                ?: target.headingLabel?.let { "Курс: $it" }
-                                                ?: "Локальна фіксація"
+                                            val course = when {
+                                                target.destinationLabel != null -> "→ ${target.destinationLabel}"
+                                                target.headingDegrees != null -> {
+                                                    val deg = ((target.headingDegrees % 360f) + 360f) % 360f
+                                                    "${deg.roundToInt()}° (${compassDirectionShort(deg)})"
+                                                }
+                                                target.headingLabel != null -> "Курс: ${target.headingLabel}"
+                                                else -> formatCoordWgs84(target.coordinate.lat, target.coordinate.lon)
+                                            }
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(3.dp),
@@ -315,9 +398,11 @@ fun ActiveThreatsDrawerSheet(
                                                 )
                                             }
                                             Text(
-                                                text = "• $ageLabel",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = if (ageMinutes <= 3) RadarGreen else TextMuted
+                                                text = "• $ageClock",
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontFamily = JetBrainsMonoFontFamily
+                                                ),
+                                                color = if (isFresh) RadarGreen else TextMuted
                                             )
                                         }
                                     }
@@ -356,9 +441,7 @@ fun ActiveThreatsDrawerSheet(
                                 RegionAlertState.CLEAR -> RadarGreen
                             }
                             val updatedMs = status.lastUpdateMillis.takeIf { it > 0L }
-                            val durationMin = updatedMs?.let {
-                                ((System.currentTimeMillis() - it).coerceAtLeast(0L) / 60_000L).toInt().coerceAtLeast(1)
-                            }
+                            val durationClock = updatedMs?.let { formatDurationClock(nowMillis - it) }
                             Surface(
                                 color = RadarSurfaceElevated,
                                 shape = RoundedCornerShape(16.dp),
@@ -411,8 +494,8 @@ fun ActiveThreatsDrawerSheet(
                                                 if (status.activeTargetsCount > 0) {
                                                     append(" • цілей: ${status.activeTargetsCount}")
                                                 }
-                                                if (durationMin != null) {
-                                                    append(" • триває $durationMin хв")
+                                                if (durationClock != null) {
+                                                    append(" • $durationClock")
                                                 }
                                             }
                                             Text(

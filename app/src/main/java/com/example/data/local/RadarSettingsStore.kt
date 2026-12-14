@@ -49,6 +49,7 @@ class RadarSettingsStore(private val context: Context) {
         val LAYER_ALERT_FILLS = booleanPreferencesKey("layer_alert_fills")
         val LAYER_PREDICTION_CONES = booleanPreferencesKey("layer_prediction_cones")
         val LAYER_LIGHT_MAP_THEME = booleanPreferencesKey("layer_light_map_theme")
+        val MIGRATED_OSM_CARTO_V2 = booleanPreferencesKey("migrated_osm_carto_v2")
 
         val ALERT_SOUND_ENABLED = booleanPreferencesKey("alert_sound_enabled")
         val ALERT_VOICE_ENABLED = booleanPreferencesKey("alert_voice_enabled")
@@ -116,7 +117,11 @@ class RadarSettingsStore(private val context: Context) {
                 showTrajectoryVectors = prefs[Keys.LAYER_VECTORS] ?: true,
                 showAlertFills = prefs[Keys.LAYER_ALERT_FILLS] ?: true,
                 showPredictionCones = prefs[Keys.LAYER_PREDICTION_CONES] ?: true,
-                isLightMapTheme = prefs[Keys.LAYER_LIGHT_MAP_THEME] ?: false
+                isLightMapTheme = if (prefs[Keys.MIGRATED_OSM_CARTO_V2] == true) {
+                    prefs[Keys.LAYER_LIGHT_MAP_THEME] ?: true
+                } else {
+                    true
+                }
             ),
             alerts = AlertSettings(
                 soundAlertsEnabled = prefs[Keys.ALERT_SOUND_ENABLED] ?: true,
@@ -199,7 +204,11 @@ class RadarSettingsStore(private val context: Context) {
                 showTrajectoryVectors = prefs[Keys.LAYER_VECTORS] ?: true,
                 showAlertFills = prefs[Keys.LAYER_ALERT_FILLS] ?: true,
                 showPredictionCones = prefs[Keys.LAYER_PREDICTION_CONES] ?: true,
-                isLightMapTheme = prefs[Keys.LAYER_LIGHT_MAP_THEME] ?: false
+                isLightMapTheme = if (prefs[Keys.MIGRATED_OSM_CARTO_V2] == true) {
+                    prefs[Keys.LAYER_LIGHT_MAP_THEME] ?: true
+                } else {
+                    true
+                }
             )
             val next = transform(current)
             prefs[Keys.LAYER_OSM_BASEMAP] = next.showOsmBaseMap
@@ -213,6 +222,16 @@ class RadarSettingsStore(private val context: Context) {
             prefs[Keys.LAYER_ALERT_FILLS] = next.showAlertFills
             prefs[Keys.LAYER_PREDICTION_CONES] = next.showPredictionCones
             prefs[Keys.LAYER_LIGHT_MAP_THEME] = next.isLightMapTheme
+            prefs[Keys.MIGRATED_OSM_CARTO_V2] = true
+        }
+    }
+
+    suspend fun ensureOsmCartoDefaultMigration() {
+        context.radarDataStore.edit { prefs ->
+            if (prefs[Keys.MIGRATED_OSM_CARTO_V2] != true) {
+                prefs[Keys.LAYER_LIGHT_MAP_THEME] = true
+                prefs[Keys.MIGRATED_OSM_CARTO_V2] = true
+            }
         }
     }
 

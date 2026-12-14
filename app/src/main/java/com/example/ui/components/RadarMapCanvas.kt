@@ -425,7 +425,7 @@ fun RadarMapCanvas(
         )
         targets.map { target ->
             val wpPlanar = target.waypoints.map { toPlanarOffset(it.lat, it.lon) }
-            val wpPath = if (wpPlanar.size >= 2) buildPolylinePath(wpPlanar) else null
+            val wpPath = if (wpPlanar.size >= 2) buildSmoothRoutePath(wpPlanar) else null
             val wpLayouts = target.waypointLabels.mapIndexed { idx, lbl ->
                 if (lbl.isNotBlank()) textMeasurer.measure("${idx + 1}.$lbl", wpStyle) else null
             }
@@ -578,7 +578,7 @@ fun RadarMapCanvas(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 8500, easing = LinearEasing),
+            animation = tween(durationMillis = 10_500, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "motion_phase"
@@ -701,12 +701,12 @@ fun RadarMapCanvas(
             val invScale = 1f / proj.totalScale
             val vp = proj.viewportPlanar
 
-            // 0. OpenStreetMap / CartoDB Dark Matter Web Mercator Tiles
+            // 0. OpenStreetMap Carto Standard / CartoDB Web Mercator Tiles
             if (layers.showOsmBaseMap) {
                 @Suppress("UNUSED_VARIABLE")
                 val tileTick = tileVersionState.value
                 val worldPx = proj.totalScale * (360.0 / (40.50 - 21.85))
-                val tileZ = floor(log2((worldPx / 230.0).coerceAtLeast(1.0))).toInt().coerceIn(5, 16)
+                val tileZ = floor(log2((worldPx / 215.0).coerceAtLeast(1.0))).toInt().coerceIn(5, 17)
                 val topLeftGeo = GeoMath.unprojectNormalized(vp.left, vp.top / MERCATOR_HEIGHT_RATIO)
                 val bottomRightGeo = GeoMath.unprojectNormalized(vp.right, vp.bottom / MERCATOR_HEIGHT_RATIO)
                 val xMin = OsmTileEngine.lonToTileX(minOf(topLeftGeo.lon, bottomRightGeo.lon), tileZ)
@@ -734,7 +734,7 @@ fun RadarMapCanvas(
                                     srcSize = match.srcSize,
                                     dstOffset = IntOffset(dstLeft, dstTop),
                                     dstSize = IntSize(dstW, dstH),
-                                    filterQuality = FilterQuality.Medium,
+                                    filterQuality = FilterQuality.High,
                                     colorFilter = if (!isLight && match.tile.fromRawOsm) darkOsmColorFilter else null
                                 )
                             }
@@ -795,7 +795,11 @@ fun RadarMapCanvas(
                     )
                 }
 
-                val fillAlphaScale = if (layers.showOsmBaseMap) 0.44f else 1.0f
+                val fillAlphaScale = if (layers.showOsmBaseMap) {
+                    if (isLight) 1.0f else 0.56f
+                } else {
+                    1.0f
+                }
 
                 // 5. Oblast Alert Fills (only draw when raion borders disabled, or selected highlight)
                 if ((!layers.showRaionBorders && layers.showAlertFills) || selectedOblastId != null) {
@@ -1083,59 +1087,67 @@ fun RadarMapCanvas(
                 }
             }
 
-            // Multi-waypoint route polylines when zoomed or target selected
-            if (layers.showTrajectoryVectors && (z >= 1.35f || selectedTargetId != null)) {
-                withTransform({
-                    translate(proj.tx, proj.ty)
-                    scale(proj.totalScale, proj.totalScale, Offset.Zero)
-                }) {
-                    preparedTargets.forEach { pt ->
-                        val wpPath = pt.waypointPath ?: return@forEach
-                        val isSelected = pt.target.id == selectedTargetId
-                        if (!isSelected && z < 1.35f) return@forEach
-                        val threatColor = pt.target.threatType.color
-                        drawPath(
-                            path = wpPath,
-                            color = threatColor.copy(alpha = if (isSelected) 0.34f else 0.18f),
-                            style = Stroke(
-                                width = 4.5f * scaleFactor.coerceAtMost(1.3f) * invScale,
-                                cap = StrokeCap.Round,
-                                join = StrokeJoin.Round
+            // Flight route & waypoint nodes ONLY when user taps/selects a target
+            if (layers.showTrajectoryVectors && selectedTargetId != null) {
+                val selTarget = preparedTargets.firstOrNull { it.target.id == selectedTargetId }
+                if (selTarget != null) {
+                    selTarget.waypointPath?.let { wpPath ->
+                        withTransform({
+                            translate(proj.tx, proj.ty)
+                            scale(proj.totalScale, proj.totalScale, Offset.Zero)
+                        }) {
+                            val threatColor = selTarget.target.threatType.color
+                            if (isLight) {
+                                drawPath(
+                                    path = wpPath,
+                                    color = Color(0xD8FFFFFF),
+                                    style = Stroke(
+                                        width = 5.8f * scaleFactor.coerceAtMost(1.3f) * invScale,
+                                        cap = StrokeCap.Round,
+                                        join = StrokeJoin.Round
+                                    )
+                                )
+                            }
+                            drawPath(
+                                path = wpPath,
+                                color = threatColor.copy(alpha = 0.36f),
+                                style = Stroke(
+                                    width = 4.5f * scaleFactor.coerceAtMost(1.3f) * invScale,
+                                    cap = StrokeCap.Round,
+                                    join = StrokeJoin.Round
+                                )
                             )
-                        )
-                        drawPath(
-                            path = wpPath,
-                            color = threatColor.copy(alpha = if (isSelected) 0.90f else 0.62f),
-                            style = Stroke(
-                                width = 1.8f * scaleFactor.coerceAtMost(1.3f) * invScale,
-                                cap = StrokeCap.Round
+                            drawPath(
+                                path = wpPath,
+                                color = threatColor.copy(alpha = 0.94f),
+                                style = Stroke(
+                                    width = 2.1f * scaleFactor.coerceAtMost(1.3f) * invScale,
+                                    cap = StrokeCap.Round,
+                                    join = StrokeJoin.Round
+                                )
                             )
-                        )
+                        }
                     }
-                }
-                preparedTargets.forEach { pt ->
-                    if (pt.waypointPlanar.size < 2) return@forEach
-                    val isSelected = pt.target.id == selectedTargetId
-                    if (!isSelected && z < 1.55f) return@forEach
-                    val threatColor = pt.target.threatType.color
-                    pt.waypointPlanar.forEachIndexed { idx, wPlanar ->
-                        val screenPt = proj.toScreen(wPlanar)
-                        if (!isInsideCanvas(screenPt, size, margin = 60f)) return@forEachIndexed
-                        val isEndpoint = idx == pt.waypointPlanar.lastIndex
-                        val nodeR = (if (isEndpoint) 4.2f else 3.0f) * scaleFactor.coerceIn(0.85f, 1.3f)
-                        drawCircle(color = RadarDeepBg, radius = nodeR, center = screenPt)
-                        drawCircle(
-                            color = threatColor.copy(alpha = 0.88f),
-                            radius = nodeR,
-                            center = screenPt,
-                            style = Stroke(width = 1.5f)
-                        )
-                        if (isSelected) {
-                            pt.waypointLabelLayouts.getOrNull(idx)?.let { lblLayout ->
-                                drawPreMeasuredCenteredLabel(
+                    if (selTarget.waypointPlanar.size >= 2) {
+                        val threatColor = selTarget.target.threatType.color
+                        selTarget.waypointPlanar.forEachIndexed { idx, wPlanar ->
+                            val screenPt = proj.toScreen(wPlanar)
+                            if (!isInsideCanvas(screenPt, size, margin = 60f)) return@forEachIndexed
+                            val isEndpoint = idx == selTarget.waypointPlanar.lastIndex
+                            val nodeR = (if (isEndpoint) 4.6f else 3.2f) * scaleFactor.coerceIn(0.85f, 1.3f)
+                            drawCircle(color = RadarDeepBg, radius = nodeR, center = screenPt)
+                            drawCircle(
+                                color = threatColor.copy(alpha = 0.92f),
+                                radius = nodeR,
+                                center = screenPt,
+                                style = Stroke(width = 1.6f)
+                            )
+                            selTarget.waypointLabelLayouts.getOrNull(idx)?.let { lblLayout ->
+                                drawCachedPillTag(
                                     layout = lblLayout,
-                                    center = screenPt + Offset(0f, -nodeR - 9f),
-                                    color = threatColor.copy(alpha = 0.94f)
+                                    anchor = screenPt + Offset(0f, -nodeR - 11f),
+                                    accentColor = threatColor,
+                                    scale = 0.85f
                                 )
                             }
                         }
@@ -1195,7 +1207,8 @@ fun RadarMapCanvas(
                         val pt = preparedTargets[i]
                         val target = pt.target
                         val isSelected = target.id == selectedTargetId
-                        val rawDisplay = computeDisplayCoordinate(target, activeMotion, animateTargetMotion)
+                        val motionState = computeTargetMotionState(target, activeMotion, animateTargetMotion)
+                        val rawDisplay = motionState.coord
                         val prevCoord = prevCoordByTrack[pt.stableTrackKey]
                         val smoothCoord = if (glideT < 0.999f && prevCoord != null) {
                             LatLon(
@@ -1207,19 +1220,21 @@ fun RadarMapCanvas(
                         }
                         val pos = proj.toScreen(toPlanarOffset(smoothCoord.lat, smoothCoord.lon))
 
-                        // Render Ballistic Launcher Vehicle (ОТРК TEL) & Launch Arc at origin site
+                        // Render Ballistic Launcher Vehicle (ОТРК TEL) at launch origin; draw full launch arc ONLY on tap
                         val originPlanar = pt.launchOriginPlanar
                         val originCoord = target.launchOriginCoord
                         if (originPlanar != null && originCoord != null) {
                             val originScreen = proj.toScreen(originPlanar)
                             if (isInsideCanvas(originScreen, size, margin = 160f) || isInsideCanvas(pos, size, margin = 160f)) {
                                 val launchColor = ThreatBallisticRed
-                                drawBallisticLaunchArc(
-                                    from = originScreen,
-                                    to = pos,
-                                    color = launchColor,
-                                    pulse = pulse
-                                )
+                                if (isSelected) {
+                                    drawBallisticLaunchArc(
+                                        from = originScreen,
+                                        to = pos,
+                                        color = launchColor,
+                                        pulse = pulse
+                                    )
+                                }
                                 val bear = GeoMath.bearingDegrees(originCoord, smoothCoord)
                                 drawBallisticLauncherVehicle(
                                     center = originScreen,
@@ -1277,16 +1292,25 @@ fun RadarMapCanvas(
                         }
                         val threatColor = target.threatType.color
                         val highlightTarget = pt.relevance?.isRelevant == true
+                        val motionState = computeTargetMotionState(target, activeMotion, animateTargetMotion)
+                        val glyphAlpha = if (isSelected) 1f else motionState.opacity
 
-                        if (isSelected || highlightTarget) {
+                        if (isSelected) {
+                            drawSelectedTargetReticle(
+                                center = pos,
+                                color = threatColor,
+                                pulse = pulse,
+                                scale = scaleFactor
+                            )
+                        } else if (highlightTarget) {
                             drawCircle(
-                                color = (if (isSelected) TextPrimary else threatColor).copy(alpha = 0.88f),
-                                radius = (if (isSelected) 22f else 18f) * scaleFactor.coerceAtMost(1.4f),
+                                color = threatColor.copy(alpha = 0.82f),
+                                radius = 18f * scaleFactor.coerceAtMost(1.4f),
                                 center = pos,
                                 style = Stroke(width = 1.8f, pathEffect = dashSelection)
                             )
                         } else {
-                            val ringAlpha = if (pt.isFresh) (1f - pulse) * 0.46f else (1f - pulse) * 0.24f
+                            val ringAlpha = (if (pt.isFresh) (1f - pulse) * 0.46f else (1f - pulse) * 0.24f) * glyphAlpha
                             val ringRadius = (if (pt.isFresh) 14f + pulse * 19f else 13f + pulse * 14f) * scaleFactor.coerceAtMost(1.35f)
                             drawCircle(
                                 color = threatColor.copy(alpha = ringAlpha),
@@ -1296,15 +1320,11 @@ fun RadarMapCanvas(
                             )
                         }
 
-                        val liveHeading = if (animateTargetMotion && target.waypoints.size >= 2) {
-                            computeSegmentHeading(target, activeMotion) ?: target.headingDegrees
-                        } else {
-                            target.headingDegrees
-                        }
+                        val liveHeading = motionState.headingDeg ?: target.headingDegrees
 
-                        // Curved directional chevron wake + dimap-inspired forward intercept corridor beam
-                        if (layers.showTrajectoryVectors && liveHeading != null) {
-                            val trailLen = (58f + target.threatType.priority * 10f) *
+                        // Curved directional chevron wake + forward intercept beam ONLY when selected (tap target)
+                        if (isSelected && layers.showTrajectoryVectors && liveHeading != null) {
+                            val trailLen = (64f + target.threatType.priority * 10f) *
                                 z.coerceIn(0.85f, 1.70f) *
                                 scaleFactor.coerceIn(0.85f, 1.25f)
                             drawCurvedChevronTrail(
@@ -1317,7 +1337,7 @@ fun RadarMapCanvas(
                             )
                             val isFast = target.threatType.estimatedSpeedKmh >= 650 || target.isHighSpeed || target.isReactiveUav
                             if (layers.showPredictionCones && target.threatType.estimatedSpeedKmh > 0) {
-                                val beamLen = (if (isFast) 88f else 54f) *
+                                val beamLen = (if (isFast) 94f else 62f) *
                                     z.coerceIn(0.90f, 1.65f) *
                                     scaleFactor.coerceIn(0.90f, 1.25f)
                                 drawForwardInterceptBeam(
@@ -1328,23 +1348,25 @@ fun RadarMapCanvas(
                                     isFastThreat = isFast,
                                     pulse = pulse
                                 )
-                            } else if (isSelected || z >= 1.75f) {
+                            } else {
                                 drawTrajectoryVector(
                                     origin = pos,
                                     headingDeg = liveHeading,
                                     color = threatColor,
-                                    lengthPx = trailLen * 0.42f
+                                    lengthPx = trailLen * 0.48f
                                 )
                             }
                         }
 
-                        // Sleek dark-outlined Shahed / Missile silhouette
+                        // Sleek crisp Shahed / Missile silhouette with contrast halo over light OSM Carto
                         drawTargetGlyph(
                             center = pos,
                             threatType = target.threatType,
                             headingDeg = liveHeading ?: 45f,
                             color = threatColor,
-                            scale = scaleFactor * 0.92f
+                            scale = scaleFactor * 0.92f,
+                            alpha = glyphAlpha,
+                            isLightMap = isLight
                         )
 
                         // Dark circular count badge ("5") for multi-unit or clustered threats (icons only — tap target for info)

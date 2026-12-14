@@ -545,7 +545,7 @@ class RadarAlertEngine(private val context: Context) {
             homeLocation.isConfigured && relevance.reasonRu != null -> " • ${relevance.reasonRu}"
             target.nextApproachingEtaMinutes != null -> {
                 val lbl = target.nextApproachingRegionLabel ?: "наступний район"
-                " • Тривога ($lbl) ~через ${target.nextApproachingEtaMinutes} хв"
+                " • Курс на $lbl (~${target.nextApproachingEtaMinutes} хв)"
             }
             else -> ""
         }

@@ -83,7 +83,9 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.ThreatBallisticRed
 import com.example.ui.theme.ThreatUavAmber
-import com.example.ui.util.formatTimeHm
+import androidx.compose.runtime.LaunchedEffect
+import com.example.ui.util.formatDurationClock
+import kotlinx.coroutines.delay
 
 @Composable
 fun RegionsScreen(
@@ -124,7 +126,6 @@ fun RegionsScreen(
                     .thenByDescending { uiState.watchlistKeys.contains("oblast:${it.id}") }
                     .thenByDescending { uiState.regionStatuses[it.id]?.alertState?.ordinal ?: 0 }
                     .thenByDescending { uiState.regionStatuses[it.id]?.activeTargetsCount ?: 0 }
-                    .thenBy { uiState.regionStatuses[it.id]?.etaMinutes ?: Int.MAX_VALUE }
                     .thenBy { it.nameUk }
             )
     }
@@ -144,7 +145,6 @@ fun RegionsScreen(
                     .thenByDescending { uiState.watchlistKeys.contains("raion:${it.id}") }
                     .thenByDescending { uiState.raionStatuses[it.id]?.alertState?.ordinal ?: 0 }
                     .thenByDescending { uiState.raionStatuses[it.id]?.activeTargetsCount ?: 0 }
-                    .thenBy { uiState.raionStatuses[it.id]?.etaMinutes ?: Int.MAX_VALUE }
                     .thenBy { it.nameUk }
             )
     }
@@ -348,18 +348,17 @@ fun RegionsScreen(
                     val isWatch = uiState.watchlistKeys.contains("oblast:${oblast.id}")
                     val isHome = home.oblastId == oblast.id && home.raionId == null && home.cityId == null
                     val statusColor = alertColor(alertState)
-                    val etaLine = remember(status?.estimatedAlertStartMillis, status?.etaMinutes) {
-                        status?.estimatedAlertStartMillis?.let { ms ->
-                            status.etaMinutes?.let { min ->
-                                "Розрах. тривога: ~${formatTimeHm(ms)} (через $min хв)"
-                            }
-                        }
-                    }
+                    val durationLine = if (
+                        (alertState == RegionAlertState.CRITICAL || alertState == RegionAlertState.WARNING) &&
+                        (status?.lastUpdateMillis ?: 0L) > 0L
+                    ) {
+                        "Триває: ${formatDurationClock(System.currentTimeMillis() - (status?.lastUpdateMillis ?: 0L))}"
+                    } else null
 
                     RegionRowCard(
                         title = oblast.nameUk,
                         subtitle = "${alertState.labelRu} • Цілей: ${status?.activeTargetsCount ?: 0}",
-                        etaLine = etaLine,
+                        etaLine = durationLine,
                         accentColor = statusColor,
                         isAlerted = alertState != RegionAlertState.CLEAR,
                         isHome = isHome,
@@ -377,18 +376,17 @@ fun RegionsScreen(
                     val isWatch = uiState.watchlistKeys.contains("raion:${raion.id}")
                     val isHome = home.raionId == raion.id && home.cityId == null
                     val statusColor = alertColor(alertState)
-                    val etaLine = remember(status?.estimatedAlertStartMillis, status?.etaMinutes, status?.approachingThreat) {
-                        status?.estimatedAlertStartMillis?.let { ms ->
-                            status.etaMinutes?.let { min ->
-                                "Розрах. тривога: ~${formatTimeHm(ms)} ($min хв) — ${status.approachingThreat?.labelRu ?: ""}"
-                            }
-                        }
-                    }
+                    val durationLine = if (
+                        (alertState == RegionAlertState.CRITICAL || alertState == RegionAlertState.WARNING) &&
+                        (status?.lastUpdateMillis ?: 0L) > 0L
+                    ) {
+                        "Триває: ${formatDurationClock(System.currentTimeMillis() - (status?.lastUpdateMillis ?: 0L))}"
+                    } else null
 
                     RegionRowCard(
                         title = raion.nameUk,
                         subtitle = "$oblastName • ${alertState.labelRu} (${status?.activeTargetsCount ?: 0})",
-                        etaLine = etaLine,
+                        etaLine = durationLine,
                         accentColor = statusColor,
                         isAlerted = alertState != RegionAlertState.CLEAR,
                         isHome = isHome,

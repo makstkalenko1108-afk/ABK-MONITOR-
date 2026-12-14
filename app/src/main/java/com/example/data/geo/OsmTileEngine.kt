@@ -56,13 +56,13 @@ class OsmTileEngine private constructor(context: Context) {
     private val appContext = context.applicationContext
     private val diskDir = File(appContext.cacheDir, "osm_tiles").apply { mkdirs() }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val netSemaphore = Semaphore(permits = 5)
+    private val netSemaphore = Semaphore(permits = 4)
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(7, TimeUnit.SECONDS)
         .readTimeout(9, TimeUnit.SECONDS)
         .build()
 
-    private val ramCache = LruCache<TileKey, CachedOsmTile>(160)
+    private val ramCache = LruCache<TileKey, CachedOsmTile>(192)
     private val inFlight = ConcurrentHashMap.newKeySet<TileKey>()
     private val failedUntil = ConcurrentHashMap<TileKey, Long>()
 
@@ -122,7 +122,7 @@ class OsmTileEngine private constructor(context: Context) {
 
         scope.launch {
             try {
-                // 1. Check disk cache first (supports Carto or fallback OSM)
+                // 1. Check disk cache first (supports standard OSM Carto or CartoDB)
                 val diskHit = readFromDisk(key)
                 if (diskHit != null) {
                     ramCache.put(key, diskHit)
@@ -139,7 +139,7 @@ class OsmTileEngine private constructor(context: Context) {
                     _tileVersion.value = _tileVersion.value + 1
                     maybePruneDiskCache()
                 } else {
-                    failedUntil[key] = System.currentTimeMillis() + 45_000L
+                    failedUntil[key] = System.currentTimeMillis() + 30_000L
                 }
             } finally {
                 inFlight.remove(key)
@@ -149,20 +149,33 @@ class OsmTileEngine private constructor(context: Context) {
 
     private fun diskFile(key: TileKey, isRawOsm: Boolean): File {
         val theme = if (key.isLight) "light" else "dark"
-        val src = if (isRawOsm) "osm" else "carto"
+        val src = if (isRawOsm) "osm_std_v2" else "carto_v2"
         return File(diskDir, "${theme}_${src}_${key.z}_${key.x}_${key.y}.png")
     }
 
     private fun readFromDisk(key: TileKey): CachedOsmTile? {
-        val cartoFile = diskFile(key, isRawOsm = false)
-        if (cartoFile.exists() && cartoFile.length() > 128L) {
-            val bmp = BitmapFactory.decodeFile(cartoFile.absolutePath)
-            if (bmp != null) return CachedOsmTile(bmp.asImageBitmap(), fromRawOsm = false)
-        }
-        val osmFile = diskFile(key, isRawOsm = true)
-        if (osmFile.exists() && osmFile.length() > 128L) {
-            val bmp = BitmapFactory.decodeFile(osmFile.absolutePath)
-            if (bmp != null) return CachedOsmTile(bmp.asImageBitmap(), fromRawOsm = true)
+        if (key.isLight) {
+            val osmFile = diskFile(key, isRawOsm = true)
+            if (osmFile.exists() && osmFile.length() > 128L) {
+                val bmp = BitmapFactory.decodeFile(osmFile.absolutePath)
+                if (bmp != null) return CachedOsmTile(bmp.asImageBitmap(), fromRawOsm = true)
+            }
+            val cartoFile = diskFile(key, isRawOsm = false)
+            if (cartoFile.exists() && cartoFile.length() > 128L) {
+                val bmp = BitmapFactory.decodeFile(cartoFile.absolutePath)
+                if (bmp != null) return CachedOsmTile(bmp.asImageBitmap(), fromRawOsm = false)
+            }
+        } else {
+            val cartoFile = diskFile(key, isRawOsm = false)
+            if (cartoFile.exists() && cartoFile.length() > 128L) {
+                val bmp = BitmapFactory.decodeFile(cartoFile.absolutePath)
+                if (bmp != null) return CachedOsmTile(bmp.asImageBitmap(), fromRawOsm = false)
+            }
+            val osmFile = diskFile(key, isRawOsm = true)
+            if (osmFile.exists() && osmFile.length() > 128L) {
+                val bmp = BitmapFactory.decodeFile(osmFile.absolutePath)
+                if (bmp != null) return CachedOsmTile(bmp.asImageBitmap(), fromRawOsm = true)
+            }
         }
         return null
     }
@@ -174,22 +187,26 @@ class OsmTileEngine private constructor(context: Context) {
             2 -> "c"
             else -> "d"
         }
-        val primaryUrl = if (key.isLight) {
-            "https://$sub.basemaps.cartocdn.com/rastertiles/voyager/${key.z}/${key.x}/${key.y}@2x.png"
+        if (key.isLight) {
+            // Standard OpenStreetMap Carto (osm-carto) full-color daylight layer
+            val osmUrl = "https://tile.openstreetmap.org/${key.z}/${key.x}/${key.y}.png"
+            downloadAndDecode(osmUrl, key, isRawOsm = true)?.let { return it }
+            val voyagerFallback =
+                "https://$sub.basemaps.cartocdn.com/rastertiles/voyager/${key.z}/${key.x}/${key.y}@2x.png"
+            return downloadAndDecode(voyagerFallback, key, isRawOsm = false)
         } else {
-            "https://$sub.basemaps.cartocdn.com/dark_all/${key.z}/${key.x}/${key.y}@2x.png"
+            val darkUrl = "https://$sub.basemaps.cartocdn.com/dark_all/${key.z}/${key.x}/${key.y}@2x.png"
+            downloadAndDecode(darkUrl, key, isRawOsm = false)?.let { return it }
+            val osmUrl = "https://tile.openstreetmap.org/${key.z}/${key.x}/${key.y}.png"
+            return downloadAndDecode(osmUrl, key, isRawOsm = true)
         }
-        val fallbackUrl = "https://tile.openstreetmap.org/${key.z}/${key.x}/${key.y}.png"
-
-        downloadAndDecode(primaryUrl, key, isRawOsm = false)?.let { return it }
-        return downloadAndDecode(fallbackUrl, key, isRawOsm = true)
     }
 
     private fun downloadAndDecode(url: String, key: TileKey, isRawOsm: Boolean): CachedOsmTile? {
         return runCatching {
             val req = Request.Builder()
                 .url(url)
-                .header("User-Agent", "ABK_MONITOR/1.0 (Android Tactical Radar; OpenStreetMap)")
+                .header("User-Agent", "ABK-Monitor-Radar/2.0 (Android; OpenStreetMap-Carto)")
                 .build()
             httpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null

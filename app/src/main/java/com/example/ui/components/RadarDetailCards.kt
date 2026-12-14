@@ -25,6 +25,8 @@ import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocationCity
+import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Speed
@@ -38,7 +40,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.geo.CityBoundary
+import com.example.data.geo.CityGazetteerData
 import com.example.data.geo.CityTier
 import com.example.data.geo.GeoMath
 import com.example.data.geo.OblastBoundary
@@ -64,6 +71,7 @@ import com.example.data.model.RegionAlertState
 import com.example.data.model.RegionStatus
 import com.example.data.telegram.TargetGeoParser
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.RadarAmber
 import com.example.ui.theme.RadarBorderSubtle
 import com.example.ui.theme.RadarCyan
 import com.example.ui.theme.RadarGreen
@@ -74,7 +82,12 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.ThreatBallisticRed
 import com.example.ui.theme.ThreatUavAmber
+import com.example.ui.util.compassDirectionShort
+import com.example.ui.util.formatCoordWgs84
+import com.example.ui.util.formatDurationClock
 import com.example.ui.util.formatTimeHm
+import com.example.ui.util.formatTimeHms
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 @Composable
@@ -84,10 +97,22 @@ fun TargetDetailCard(
     onShareToChat: (RadarTarget) -> Unit,
     onClose: () -> Unit
 ) {
-    val timeStr = remember(target.lastSeenMillis) { formatTimeHm(target.lastSeenMillis) }
+    var nowMillis by remember(target.id) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(target.id) {
+        while (true) {
+            nowMillis = System.currentTimeMillis()
+            delay(1000L)
+        }
+    }
+
+    val timeStrHms = remember(target.lastSeenMillis) { formatTimeHms(target.lastSeenMillis) }
+    val ageClock = formatDurationClock(nowMillis - target.lastSeenMillis)
     val confPct = (target.confidence * 100).toInt()
     val raionName = remember(target.raionId) {
         target.raionId?.let { RaionBoundariesData.findRaionById(it)?.nameUk }
+    }
+    val oblastName = remember(target.oblastId) {
+        target.oblastId?.let { OblastPolygonsData.findOblastById(it)?.nameUk }
     }
     val relevance = remember(target, homeLocation) {
         if (homeLocation.isConfigured) TargetGeoParser.evaluateHomeRelevance(target, homeLocation) else null
@@ -97,12 +122,22 @@ fun TargetDetailCard(
             GeoMath.distanceKm(homeCoord, target.coordinate).roundToInt()
         }
     }
+    val nearestSettlement = remember(target.coordinate) {
+        CityGazetteerData.cities
+            .minByOrNull { GeoMath.distanceKm(target.coordinate, it.center) }
+            ?.let { city ->
+                city.nameUk to GeoMath.distanceKm(target.coordinate, city.center).roundToInt()
+            }
+    }
+    val wgs84 = remember(target.coordinate) {
+        formatCoordWgs84(target.coordinate.lat, target.coordinate.lon)
+    }
     val accent = target.threatType.color
 
     Surface(
         color = TacticalPanelBg,
         shape = RoundedCornerShape(22.dp),
-        border = BorderStroke(1.2.dp, accent.copy(alpha = 0.78f)),
+        border = BorderStroke(1.2.dp, accent.copy(alpha = 0.85f)),
         tonalElevation = 10.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -136,7 +171,7 @@ fun TargetDetailCard(
                         Surface(
                             color = accent.copy(alpha = 0.18f),
                             shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, accent.copy(alpha = 0.5f))
+                            border = BorderStroke(1.dp, accent.copy(alpha = 0.55f))
                         ) {
                             Text(
                                 text = "${target.threatType.labelRu} ×${target.quantity}",
@@ -156,9 +191,10 @@ fun TargetDetailCard(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            if (raionName != null) {
+                            val subtitleText = listOfNotNull(raionName, oblastName).joinToString(" • ")
+                            if (subtitleText.isNotEmpty()) {
                                 Text(
-                                    text = raionName,
+                                    text = subtitleText,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = TextSecondary,
                                     maxLines = 1,
@@ -252,7 +288,7 @@ fun TargetDetailCard(
                     }
                 }
 
-                // Telemetry Metrics Pills Row
+                // Precision Telemetry Metrics Row (Swiss-Watch Telemetrics)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -260,10 +296,21 @@ fun TargetDetailCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    TelemetryChip(
+                        icon = Icons.Default.MyLocation,
+                        text = wgs84,
+                        accent = RadarAmber,
+                        mono = true
+                    )
                     if (distanceKm != null) {
+                        val speed = target.threatType.estimatedSpeedKmh
+                        val directEtaSuffix = if (relevance?.isRelevant == true && speed > 0) {
+                            val min = ((distanceKm.toDouble() / speed) * 60.0).roundToInt().coerceAtLeast(1)
+                            " (~$min хв)"
+                        } else ""
                         TelemetryChip(
                             icon = Icons.Default.Straighten,
-                            text = "До нас: $distanceKm км",
+                            text = "До нас: $distanceKm км$directEtaSuffix",
                             accent = RadarCyan,
                             mono = true
                         )
@@ -281,25 +328,48 @@ fun TargetDetailCard(
                             accent = ThreatBallisticRed
                         )
                     }
-                    if (target.headingLabel != null) {
+                    val azimuthChip = when {
+                        target.headingDegrees != null -> {
+                            val deg = ((target.headingDegrees % 360f) + 360f) % 360f
+                            val dir = compassDirectionShort(deg)
+                            "Азимут ${deg.roundToInt()}° ($dir)"
+                        }
+                        target.headingLabel != null -> "Курс ${target.headingLabel}"
+                        else -> null
+                    }
+                    if (azimuthChip != null) {
                         TelemetryChip(
                             icon = Icons.Default.Explore,
-                            text = "Курс ${target.headingLabel}",
-                            accent = RadarCyan
+                            text = azimuthChip,
+                            accent = RadarCyan,
+                            mono = true
                         )
                     }
                     if (target.threatType.estimatedSpeedKmh > 0) {
                         TelemetryChip(
                             icon = Icons.Default.Speed,
                             text = "~${target.threatType.estimatedSpeedKmh} км/год",
-                            accent = TextSecondary
+                            accent = TextPrimary,
+                            mono = true
                         )
                     }
                     TelemetryChip(
-                        icon = null,
-                        text = "$confPct% • $timeStr",
-                        accent = TextSecondary,
+                        icon = Icons.Default.Schedule,
+                        text = "Фікс $timeStrHms • вік $ageClock • $confPct%",
+                        accent = RadarGreen,
                         mono = true
+                    )
+                }
+
+                if (nearestSettlement != null) {
+                    Text(
+                        text = "Найближчий н.п.: ${nearestSettlement.first} (~${nearestSettlement.second} км)",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = JetBrainsMonoFontFamily
+                        ),
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -307,16 +377,27 @@ fun TargetDetailCard(
                     Surface(
                         color = RadarSurfaceHighlight.copy(alpha = 0.55f),
                         shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, RadarBorderSubtle)
+                        border = BorderStroke(1.dp, RadarCyan.copy(alpha = 0.45f))
                     ) {
-                        Text(
-                            text = "Маршрут: ${target.waypointLabels.joinToString(" → ")}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = RadarCyan,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Navigation,
+                                contentDescription = null,
+                                tint = RadarCyan,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Маршрут: ${target.waypointLabels.joinToString(" → ")}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = RadarCyan,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
 
@@ -325,9 +406,9 @@ fun TargetDetailCard(
                         formatTimeHm(target.nextApproachingTimeMillis)
                     }
                     Surface(
-                        color = ThreatUavAmber.copy(alpha = 0.14f),
+                        color = RadarCyan.copy(alpha = 0.12f),
                         shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, ThreatUavAmber.copy(alpha = 0.55f)),
+                        border = BorderStroke(1.dp, RadarCyan.copy(alpha = 0.48f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -337,14 +418,14 @@ fun TargetDetailCard(
                             Icon(
                                 imageVector = Icons.Default.Schedule,
                                 contentDescription = null,
-                                tint = ThreatUavAmber,
+                                tint = RadarCyan,
                                 modifier = Modifier.size(14.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "Розрах. тривога (${target.nextApproachingRegionLabel ?: "наступний район"}): ~$etaClock (${target.nextApproachingEtaMinutes} хв)",
+                                text = "Прогнозований проліт: ${target.nextApproachingRegionLabel ?: "наступний район"} (~$etaClock • ${target.nextApproachingEtaMinutes} хв)",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = ThreatUavAmber
+                                color = RadarCyan
                             )
                         }
                     }
@@ -439,10 +520,23 @@ fun CityDetailCard(
     onToggleWatchlist: () -> Unit,
     onClose: () -> Unit
 ) {
+    var nowMillis by remember(city.id) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(city.id) {
+        while (true) {
+            nowMillis = System.currentTimeMillis()
+            delay(1000L)
+        }
+    }
+
     val oblast = remember(city.oblastId) { OblastPolygonsData.findOblastById(city.oblastId) }
     val raion = remember(city.raionId) { RaionBoundariesData.findRaionById(city.raionId) }
     val kindLabel = if (city.tier == CityTier.VILLAGE) "Село" else "Населений пункт"
     val borderAccent = if (isHomeCity) RadarGreen else RadarCyan
+    val raionAlertState = raionStatus?.alertState ?: RegionAlertState.CLEAR
+    val isRaionAlerted = raionAlertState == RegionAlertState.CRITICAL || raionAlertState == RegionAlertState.WARNING
+    val raionDuration = if (isRaionAlerted && (raionStatus?.lastUpdateMillis ?: 0L) > 0L) {
+        formatDurationClock(nowMillis - (raionStatus?.lastUpdateMillis ?: nowMillis))
+    } else null
 
     Surface(
         color = TacticalPanelBg,
@@ -486,16 +580,10 @@ fun CityDetailCard(
                 }
             }
 
-            val etaText = if (targetsInCity.isEmpty() && raionStatus?.estimatedAlertStartMillis != null && raionStatus.etaMinutes != null) {
-                val etaClock = remember(raionStatus.estimatedAlertStartMillis) {
-                    formatTimeHm(raionStatus.estimatedAlertStartMillis)
-                }
-                " • Розрах. тривога в районі: ~$etaClock (${raionStatus.etaMinutes} хв)"
-            } else ""
-
             val statusAccent = when {
                 targetsInCity.isNotEmpty() -> ThreatBallisticRed
-                etaText.isNotEmpty() -> ThreatUavAmber
+                raionAlertState == RegionAlertState.CRITICAL -> ThreatBallisticRed
+                raionAlertState == RegionAlertState.WARNING -> ThreatUavAmber
                 else -> RadarGreen
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -507,16 +595,29 @@ fun CityDetailCard(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = if (targetsInCity.isEmpty()) {
-                        "Прямих цілей немає$etaText"
-                    } else {
-                        "Активні цілі у секторі: ${targetsInCity.sumOf { it.quantity }}"
+                    text = buildString {
+                        if (targetsInCity.isNotEmpty()) {
+                            append("Активні цілі у секторі: ${targetsInCity.sumOf { it.quantity }}")
+                        } else if (isRaionAlerted) {
+                            append("Район: ${raionAlertState.labelRu}")
+                        } else {
+                            append("Прямих цілей немає")
+                        }
+                        if (raionDuration != null) {
+                            append(" • триває $raionDuration")
+                        }
                     },
                     style = MaterialTheme.typography.labelMedium,
                     color = statusAccent,
                     fontWeight = FontWeight.SemiBold
                 )
             }
+
+            Text(
+                text = "WGS-84: ${formatCoordWgs84(city.center.lat, city.center.lon)} • Радіус зони ~${city.radiusKm.roundToInt()} км",
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                color = TextMuted
+            )
 
             ActionSectorButton(
                 icon = Icons.Default.LocationCity,
@@ -539,6 +640,14 @@ fun RaionDetailCard(
     onToggleWatchlist: () -> Unit,
     onClose: () -> Unit
 ) {
+    var nowMillis by remember(raion.id) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(raion.id) {
+        while (true) {
+            nowMillis = System.currentTimeMillis()
+            delay(1000L)
+        }
+    }
+
     val oblast = remember(raion.oblastId) { OblastPolygonsData.findOblastById(raion.oblastId) }
     val alertState = status?.alertState ?: RegionAlertState.CLEAR
     val targetsCount = status?.activeTargetsCount ?: 0
@@ -548,6 +657,10 @@ fun RaionDetailCard(
         RegionAlertState.WATCH -> RadarCyan
         RegionAlertState.CLEAR -> RadarGreen
     }
+    val ts = status?.lastUpdateMillis ?: 0L
+    val liveDuration = if ((alertState == RegionAlertState.CRITICAL || alertState == RegionAlertState.WARNING) && ts > 0L) {
+        formatDurationClock(nowMillis - ts)
+    } else null
 
     Surface(
         color = TacticalPanelBg,
@@ -599,17 +712,7 @@ fun RaionDetailCard(
                         .background(statusColor)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
-                val durationSuffix = remember(status?.lastUpdateMillis, alertState) {
-                    val ts = status?.lastUpdateMillis ?: 0L
-                    if ((alertState == RegionAlertState.CRITICAL || alertState == RegionAlertState.WARNING) && ts > 0L) {
-                        val mins = ((System.currentTimeMillis() - ts).coerceAtLeast(0L) / 60_000L)
-                            .toInt()
-                            .coerceAtLeast(1)
-                        " • триває $mins хв"
-                    } else {
-                        ""
-                    }
-                }
+                val durationSuffix = if (liveDuration != null) " • триває $liveDuration" else ""
                 Text(
                     text = "Тривога району: ${alertState.labelRu} • Цілей: $targetsCount$durationSuffix",
                     style = MaterialTheme.typography.labelMedium,
@@ -618,16 +721,12 @@ fun RaionDetailCard(
                 )
             }
 
-            if (status?.estimatedAlertStartMillis != null && status.etaMinutes != null) {
-                val etaClock = remember(status.estimatedAlertStartMillis) {
-                    formatTimeHm(status.estimatedAlertStartMillis)
-                }
-                Text(
-                    text = "Розрах. час початку тривоги: ~$etaClock (через ${status.etaMinutes} хв) — ${status.approachingThreat?.labelRu ?: "загроза"}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = ThreatUavAmber
-                )
-            }
+            val updatedHms = if (ts > 0L) " • Оновлено: ${formatTimeHms(ts)}" else ""
+            Text(
+                text = "WGS-84: ${formatCoordWgs84(raion.center.lat, raion.center.lon)}$updatedHms",
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                color = TextMuted
+            )
 
             ActionSectorButton(
                 icon = Icons.Default.Home,
@@ -650,6 +749,14 @@ fun OblastDetailCard(
     onToggleWatchlist: () -> Unit,
     onClose: () -> Unit
 ) {
+    var nowMillis by remember(oblast.id) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(oblast.id) {
+        while (true) {
+            nowMillis = System.currentTimeMillis()
+            delay(1000L)
+        }
+    }
+
     val alertState = status?.alertState ?: RegionAlertState.CLEAR
     val targetsCount = status?.activeTargetsCount ?: 0
     val statusColor = when (alertState) {
@@ -658,6 +765,10 @@ fun OblastDetailCard(
         RegionAlertState.WATCH -> RadarCyan
         RegionAlertState.CLEAR -> RadarGreen
     }
+    val ts = status?.lastUpdateMillis ?: 0L
+    val liveDuration = if ((alertState == RegionAlertState.CRITICAL || alertState == RegionAlertState.WARNING) && ts > 0L) {
+        formatDurationClock(nowMillis - ts)
+    } else null
 
     Surface(
         color = TacticalPanelBg,
@@ -707,17 +818,7 @@ fun OblastDetailCard(
                         .background(statusColor)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
-                val durationSuffix = remember(status?.lastUpdateMillis, alertState) {
-                    val ts = status?.lastUpdateMillis ?: 0L
-                    if ((alertState == RegionAlertState.CRITICAL || alertState == RegionAlertState.WARNING) && ts > 0L) {
-                        val mins = ((System.currentTimeMillis() - ts).coerceAtLeast(0L) / 60_000L)
-                            .toInt()
-                            .coerceAtLeast(1)
-                        " • триває $mins хв"
-                    } else {
-                        ""
-                    }
-                }
+                val durationSuffix = if (liveDuration != null) " • триває $liveDuration" else ""
                 Text(
                     text = "${alertState.labelRu} • Цілей: $targetsCount$durationSuffix",
                     style = MaterialTheme.typography.labelMedium,
@@ -726,16 +827,12 @@ fun OblastDetailCard(
                 )
             }
 
-            if (status?.estimatedAlertStartMillis != null && status.etaMinutes != null) {
-                val etaClock = remember(status.estimatedAlertStartMillis) {
-                    formatTimeHm(status.estimatedAlertStartMillis)
-                }
-                Text(
-                    text = "Розрах. час початку тривоги: ~$etaClock (через ${status.etaMinutes} хв)",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = ThreatUavAmber
-                )
-            }
+            val updatedHms = if (ts > 0L) " • Оновлено: ${formatTimeHms(ts)}" else ""
+            Text(
+                text = "WGS-84: ${formatCoordWgs84(oblast.center.lat, oblast.center.lon)}$updatedHms",
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                color = TextMuted
+            )
 
             ActionSectorButton(
                 icon = Icons.Default.Public,

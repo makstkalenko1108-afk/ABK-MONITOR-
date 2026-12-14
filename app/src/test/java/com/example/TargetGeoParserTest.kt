@@ -58,8 +58,10 @@ class TargetGeoParserTest {
         val target = fusion.targets.first()
         assertNotNull(target.nextApproachingEtaMinutes)
         assertNotNull(target.nextApproachingTimeMillis)
-        val watchOrAlertRaions = fusion.raionStatuses.values.count { it.etaMinutes != null }
-        assertTrue("Expected approaching raions to get ETA countdown", watchOrAlertRaions >= 1)
+        val clearRaionsWithEta = fusion.raionStatuses.values.count {
+            it.alertState == RegionAlertState.WATCH && it.etaMinutes != null
+        }
+        assertEquals("Estimated alert start WATCH predictions must be disabled", 0, clearRaionsWithEta)
     }
 
     @Test
@@ -715,6 +717,114 @@ class TargetGeoParserTest {
             alertAuthoritativeChannels = setOf("ukrainealarmsignal")
         )
         assertEquals(RegionAlertState.CLEAR, fusionCleared.oblastStatuses["sumy"]?.alertState)
+    }
+
+    @Test
+    fun ukraineAlarmSignalOblastsRaionsDeclensionsAndAllClearWithWeaponMentionsWork() {
+        val now = 1_700_000_000_000L
+
+        val chernihivAlert = TargetGeoParser.parseMessage(
+            id = "uas_cn_1",
+            channelUsername = "ukrainealarmsignal",
+            channelTitle = "UkraineAlarmSignal",
+            regionHint = null,
+            rawText = "🔴 Повітряна тривога в Чернігівській області (загроза БпЛА)",
+            timestampMillis = now - 120_000L
+        )
+        assertEquals(ThreatType.AIR_ALERT, chernihivAlert.threatType)
+        assertEquals("chernihiv", chernihivAlert.oblastId)
+
+        val ivanoFrankivskAlert = TargetGeoParser.parseMessage(
+            id = "uas_if_1",
+            channelUsername = "ukrainealarmsignal",
+            channelTitle = "UkraineAlarmSignal",
+            regionHint = null,
+            rawText = "🔴 Повітряна тривога!\n#Івано_Франківська_область",
+            timestampMillis = now - 110_000L
+        )
+        assertEquals(ThreatType.AIR_ALERT, ivanoFrankivskAlert.threatType)
+        assertEquals("ivano_frankivsk", ivanoFrankivskAlert.oblastId)
+
+        val nikopolAlert = TargetGeoParser.parseMessage(
+            id = "uas_nik_1",
+            channelUsername = "ukrainealarmsignal",
+            channelTitle = "UkraineAlarmSignal",
+            regionHint = null,
+            rawText = "🔴 Повітряна тривога: у Нікопольському районі",
+            timestampMillis = now - 100_000L
+        )
+        assertEquals(ThreatType.AIR_ALERT, nikopolAlert.threatType)
+        assertTrue(nikopolAlert.mentionedRaionIds.contains("r_dni_nikopol"))
+
+        val brovaryAlert = TargetGeoParser.parseMessage(
+            id = "uas_bro_1",
+            channelUsername = "ukrainealarmsignal",
+            channelTitle = "UkraineAlarmSignal",
+            regionHint = null,
+            rawText = "🔴 Загроза для Броварського району, Київська область",
+            timestampMillis = now - 90_000L
+        )
+        assertEquals(ThreatType.AIR_ALERT, brovaryAlert.threatType)
+        assertTrue(brovaryAlert.mentionedRaionIds.contains("r_kyiv_brovary"))
+
+        // Explicit all-clear mentioning weapon ("відбій загрози БпЛА") MUST be ALL_CLEAR, not UAV!
+        val chernihivClear = TargetGeoParser.parseMessage(
+            id = "uas_cn_clear",
+            channelUsername = "ukrainealarmsignal",
+            channelTitle = "UkraineAlarmSignal",
+            regionHint = null,
+            rawText = "🟢 Відбій загрози БпЛА в Чернігівській області",
+            timestampMillis = now - 10_000L
+        )
+        assertEquals(ThreatType.ALL_CLEAR, chernihivClear.threatType)
+
+        // Kyiv Oblast alert must NOT trigger Kyiv City and vice versa
+        val kyivOblastOnlyAlert = TargetGeoParser.parseMessage(
+            id = "uas_ko_1",
+            channelUsername = "ukrainealarmsignal",
+            channelTitle = "UkraineAlarmSignal",
+            regionHint = null,
+            rawText = "🔴 Повітряна тривога в Київській області!",
+            timestampMillis = now - 80_000L
+        )
+        assertEquals("kyiv_oblast", kyivOblastOnlyAlert.oblastId)
+
+        // Dnipro Oblast vs Kyiv City "Дніпровський район" disambiguation
+        val dniproOblastRaion = TargetGeoParser.parseMessage(
+            id = "uas_dni_dnipro_r",
+            channelUsername = "ukrainealarmsignal",
+            channelTitle = "UkraineAlarmSignal",
+            regionHint = null,
+            rawText = "🔴 Повітряна тривога: Дніпропетровська область, Дніпровський район",
+            timestampMillis = now - 70_000L
+        )
+        assertTrue(dniproOblastRaion.mentionedRaionIds.contains("r_dni_dnipro"))
+        org.junit.Assert.assertFalse(dniproOblastRaion.mentionedRaionIds.contains("r_kyiv_dniprovskyi"))
+
+        val fusion = TargetGeoParser.fuseTargets(
+            messages = listOf(
+                chernihivAlert,
+                chernihivClear,
+                ivanoFrankivskAlert,
+                nikopolAlert,
+                brovaryAlert,
+                kyivOblastOnlyAlert,
+                dniproOblastRaion
+            ),
+            channelWeights = mapOf("ukrainealarmsignal" to 2.5f),
+            nowMillis = now,
+            retentionMinutes = 35,
+            alertAuthoritativeChannels = setOf("ukrainealarmsignal")
+        )
+
+        assertEquals(RegionAlertState.CLEAR, fusion.oblastStatuses["chernihiv"]?.alertState)
+        assertEquals(RegionAlertState.CRITICAL, fusion.oblastStatuses["ivano_frankivsk"]?.alertState)
+        assertEquals(RegionAlertState.CRITICAL, fusion.raionStatuses["r_dni_nikopol"]?.alertState)
+        assertEquals(RegionAlertState.CRITICAL, fusion.raionStatuses["r_kyiv_brovary"]?.alertState)
+        assertEquals(RegionAlertState.CRITICAL, fusion.oblastStatuses["kyiv_oblast"]?.alertState)
+        assertEquals(RegionAlertState.CLEAR, fusion.oblastStatuses["kyiv_city"]?.alertState)
+        assertEquals(RegionAlertState.CRITICAL, fusion.raionStatuses["r_dni_dnipro"]?.alertState)
+        assertEquals(RegionAlertState.CLEAR, fusion.raionStatuses["r_kyiv_dniprovskyi"]?.alertState)
     }
 }
 

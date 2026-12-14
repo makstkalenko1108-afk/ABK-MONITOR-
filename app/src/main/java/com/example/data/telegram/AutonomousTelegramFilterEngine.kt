@@ -310,11 +310,13 @@ object AutonomousTelegramFilterEngine {
             }
         }
 
-        // Без загального заголовка об'єднуємо рядки-продовження (наприклад, "Курс на Київ") з попереднім пунктом
+        // Без загального заголовка об'єднуємо рядки-продовження та деталі типу загрози без географії з попереднім пунктом
         val merged = mutableListOf<String>()
         for (line in bodyLines) {
             val lLower = line.lowercase()
-            if (merged.isNotEmpty() && !hasThreatOrAlertToken(lLower)) {
+            val hasGeo = TargetGeoParser.containsAnyGeoEntity(line)
+            val isStandaloneAviation = lLower.contains("міг-31") || lLower.contains("ту-95") || lLower.contains("ту-22")
+            if (merged.isNotEmpty() && (!hasThreatOrAlertToken(lLower) || (!hasGeo && !isStandaloneAviation))) {
                 merged[merged.lastIndex] = "${merged.last()} $line"
             } else {
                 merged.add(line)

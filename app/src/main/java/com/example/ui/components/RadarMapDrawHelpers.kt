@@ -95,6 +95,33 @@ internal fun buildPolylinePath(pts: List<Offset>): Path {
     return path
 }
 
+internal fun buildSmoothRoutePath(pts: List<Offset>): Path {
+    val path = Path()
+    if (pts.isEmpty()) return path
+    if (pts.size < 3) return buildPolylinePath(pts)
+    path.moveTo(pts.first().x, pts.first().y)
+    val subSteps = 10
+    for (i in 0 until pts.lastIndex) {
+        val p0 = pts[(i - 1).coerceAtLeast(0)]
+        val p1 = pts[i]
+        val p2 = pts[i + 1]
+        val p3 = pts[(i + 2).coerceAtMost(pts.lastIndex)]
+        for (s in 1..subSteps) {
+            val t = s / subSteps.toFloat()
+            val t2 = t * t
+            val t3 = t2 * t
+            val x = 0.5f * ((2f * p1.x) + (-p0.x + p2.x) * t +
+                (2f * p0.x - 5f * p1.x + 4f * p2.x - p3.x) * t2 +
+                (-p0.x + 3f * p1.x - 3f * p2.x + p3.x) * t3)
+            val y = 0.5f * ((2f * p1.y) + (-p0.y + p2.y) * t +
+                (2f * p0.y - 5f * p1.y + 4f * p2.y - p3.y) * t2 +
+                (-p0.y + 3f * p1.y - 3f * p2.y + p3.y) * t3)
+            path.lineTo(x, y)
+        }
+    }
+    return path
+}
+
 internal data class CameraProjection(
     val totalScale: Float,
     val tx: Float,
@@ -136,63 +163,123 @@ internal fun computeCameraProjection(
     return CameraProjection(totalScale, tx, ty, viewport)
 }
 
-internal fun computeDisplayCoordinate(
+internal data class TargetMotionState(
+    val coord: LatLon,
+    val headingDeg: Float?,
+    val opacity: Float
+)
+
+private fun easeInOutCubic(t: Float): Float {
+    val c = t.coerceIn(0f, 1f)
+    return if (c < 0.5f) 4f * c * c * c else 1f - ((-2f * c + 2f).let { it * it * it } / 2f)
+}
+
+internal fun computeTargetMotionState(
     target: RadarTarget,
-    motionPhase: Float,
+    globalMotionPhase: Float,
     animate: Boolean
-): LatLon {
-    if (!animate) return target.coordinate
+): TargetMotionState {
+    if (!animate) {
+        return TargetMotionState(target.coordinate, target.headingDegrees, 1f)
+    }
+    val offset = ((target.id.hashCode() and 0xFFFF) / 65536f)
+    val cycle = (globalMotionPhase + offset) % 1f
+
+    // Smooth departure -> Catmull-Rom traverse -> end dwell -> gentle fade before wrap
+    val progress: Float
+    val opacity: Float
+    when {
+        cycle < 0.08f -> {
+            val u = cycle / 0.08f
+            progress = 0.03f * easeInOutCubic(u)
+            opacity = 0.25f + 0.75f * u
+        }
+        cycle < 0.85f -> {
+            val u = (cycle - 0.08f) / (0.85f - 0.08f)
+            progress = 0.03f + 0.97f * easeInOutCubic(u)
+            opacity = 1f
+        }
+        cycle < 0.93f -> {
+            progress = 1f
+            opacity = 1f
+        }
+        else -> {
+            val u = (cycle - 0.93f) / 0.07f
+            progress = 1f
+            opacity = (1f - u * 0.75f).coerceIn(0.25f, 1f)
+        }
+    }
+
     val pts = target.waypoints
     if (pts.size >= 2) {
         val segLengths = DoubleArray(pts.size - 1) { i ->
             GeoMath.distanceKm(pts[i], pts[i + 1]).coerceAtLeast(0.5)
         }
         val totalLen = segLengths.sum()
-        if (totalLen <= 0.1) return target.coordinate
-        val targetDist = motionPhase.toDouble().coerceIn(0.0, 1.0) * totalLen
+        if (totalLen <= 0.1) return TargetMotionState(target.coordinate, target.headingDegrees, opacity)
+        val targetDist = progress.toDouble().coerceIn(0.0, 1.0) * totalLen
         var acc = 0.0
         for (i in segLengths.indices) {
             val seg = segLengths[i]
             if (acc + seg >= targetDist || i == segLengths.lastIndex) {
-                val localT = ((targetDist - acc) / seg).coerceIn(0.0, 1.0)
-                return LatLon(
-                    lat = pts[i].lat + (pts[i + 1].lat - pts[i].lat) * localT,
-                    lon = pts[i].lon + (pts[i + 1].lon - pts[i].lon) * localT
-                )
+                val t = ((targetDist - acc) / seg).coerceIn(0.0, 1.0)
+                val p0 = pts[(i - 1).coerceAtLeast(0)]
+                val p1 = pts[i]
+                val p2 = pts[i + 1]
+                val p3 = pts[(i + 2).coerceAtMost(pts.lastIndex)]
+                val t2 = t * t
+                val t3 = t2 * t
+
+                val lat = 0.5 * ((2.0 * p1.lat) +
+                    (-p0.lat + p2.lat) * t +
+                    (2.0 * p0.lat - 5.0 * p1.lat + 4.0 * p2.lat - p3.lat) * t2 +
+                    (-p0.lat + 3.0 * p1.lat - 3.0 * p2.lat + p3.lat) * t3)
+                val lon = 0.5 * ((2.0 * p1.lon) +
+                    (-p0.lon + p2.lon) * t +
+                    (2.0 * p0.lon - 5.0 * p1.lon + 4.0 * p2.lon - p3.lon) * t2 +
+                    (-p0.lon + 3.0 * p1.lon - 3.0 * p2.lon + p3.lon) * t3)
+
+                // Analytical spline tangent derivative for fluid heading rotation around corners
+                val dLat = 0.5 * ((-p0.lat + p2.lat) +
+                    2.0 * (2.0 * p0.lat - 5.0 * p1.lat + 4.0 * p2.lat - p3.lat) * t +
+                    3.0 * (-p0.lat + 3.0 * p1.lat - 3.0 * p2.lat + p3.lat) * t2)
+                val dLon = 0.5 * ((-p0.lon + p2.lon) +
+                    2.0 * (2.0 * p0.lon - 5.0 * p1.lon + 4.0 * p2.lon - p3.lon) * t +
+                    3.0 * (-p0.lon + 3.0 * p1.lon - 3.0 * p2.lon + p3.lon) * t2)
+
+                val cosLat = cos(Math.toRadians(lat)).coerceAtLeast(0.25)
+                val tangentMag = hypot(dLat, dLon * cosLat)
+                val heading = if (tangentMag > 1e-6) {
+                    val deg = Math.toDegrees(atan2(dLon * cosLat, dLat)).toFloat()
+                    ((deg % 360f) + 360f) % 360f
+                } else {
+                    GeoMath.bearingDegrees(p1, p2)
+                }
+                return TargetMotionState(LatLon(lat, lon), heading, opacity)
             }
             acc += seg
         }
-        return pts.last()
+        return TargetMotionState(pts.last(), target.headingDegrees, opacity)
     }
 
-    val heading = target.headingDegrees ?: return target.coordinate
-    if (target.threatType.estimatedSpeedKmh <= 0) return target.coordinate
+    val heading = target.headingDegrees ?: return TargetMotionState(target.coordinate, null, 1f)
+    if (target.threatType.estimatedSpeedKmh <= 0) return TargetMotionState(target.coordinate, heading, 1f)
     val rad = Math.toRadians(heading.toDouble())
     val maxKm = if (target.threatType.estimatedSpeedKmh >= 700) 24.0 else 14.0
-    val travelKm = maxKm * motionPhase
+    val travelKm = maxKm * progress
     val dLat = (travelKm / 111.32) * cos(rad)
     val dLon = (travelKm / (111.32 * cos(Math.toRadians(target.coordinate.lat)).coerceAtLeast(0.3))) * sin(rad)
-    return LatLon(target.coordinate.lat + dLat, target.coordinate.lon + dLon)
+    return TargetMotionState(LatLon(target.coordinate.lat + dLat, target.coordinate.lon + dLon), heading, opacity)
 }
 
-internal fun computeSegmentHeading(target: RadarTarget, motionPhase: Float): Float? {
-    val pts = target.waypoints
-    if (pts.size < 2) return target.headingDegrees
-    val segLengths = DoubleArray(pts.size - 1) { i ->
-        GeoMath.distanceKm(pts[i], pts[i + 1]).coerceAtLeast(0.5)
-    }
-    val totalLen = segLengths.sum()
-    val targetDist = motionPhase.toDouble().coerceIn(0.0, 1.0) * totalLen
-    var acc = 0.0
-    for (i in segLengths.indices) {
-        val seg = segLengths[i]
-        if (acc + seg >= targetDist || i == segLengths.lastIndex) {
-            return GeoMath.bearingDegrees(pts[i], pts[i + 1])
-        }
-        acc += seg
-    }
-    return target.headingDegrees
-}
+internal fun computeDisplayCoordinate(
+    target: RadarTarget,
+    motionPhase: Float,
+    animate: Boolean
+): LatLon = computeTargetMotionState(target, motionPhase, animate).coord
+
+internal fun computeSegmentHeading(target: RadarTarget, motionPhase: Float): Float? =
+    computeTargetMotionState(target, motionPhase, animate = true).headingDeg
 
 internal class ScaleBarLayoutCache(textMeasurer: TextMeasurer) {
     val northLayout: TextLayoutResult = textMeasurer.measure(
@@ -629,18 +716,69 @@ internal fun DrawScope.drawForwardInterceptBeam(
 }
 
 /**
- * Draws crisp єТривога-style outlined target silhouettes (delta-wing Shahed drone,
- * swept-fin missile, CAB diamond) directly on the map without bulky ring backgrounds.
+ * Precision Swiss-watch optical targeting reticle around the tapped threat.
+ */
+internal fun DrawScope.drawSelectedTargetReticle(
+    center: Offset,
+    color: Color,
+    pulse: Float,
+    scale: Float = 1.0f
+) {
+    val r = (23f + sin(pulse * 6.28318f) * 2.2f) * scale.coerceIn(0.9f, 1.35f)
+    val tick = 5.5f
+    // Subtle dark backing ring + precision glowing reticle corners
+    drawCircle(
+        color = Color(0x660B0D12),
+        radius = r,
+        center = center,
+        style = Stroke(width = 3.2f)
+    )
+    drawCircle(
+        color = color.copy(alpha = 0.45f),
+        radius = r,
+        center = center,
+        style = Stroke(width = 1.1f)
+    )
+    val b = r * 0.92f
+    val seg = 7.5f
+    val c = color.copy(alpha = 0.96f)
+    // Top-Left corner bracket
+    drawLine(c, Offset(center.x - b, center.y - b + seg), Offset(center.x - b, center.y - b), strokeWidth = 2.0f, cap = StrokeCap.Round)
+    drawLine(c, Offset(center.x - b, center.y - b), Offset(center.x - b + seg, center.y - b), strokeWidth = 2.0f, cap = StrokeCap.Round)
+    // Top-Right
+    drawLine(c, Offset(center.x + b - seg, center.y - b), Offset(center.x + b, center.y - b), strokeWidth = 2.0f, cap = StrokeCap.Round)
+    drawLine(c, Offset(center.x + b, center.y - b), Offset(center.x + b, center.y - b + seg), strokeWidth = 2.0f, cap = StrokeCap.Round)
+    // Bottom-Left
+    drawLine(c, Offset(center.x - b, center.y + b - seg), Offset(center.x - b, center.y + b), strokeWidth = 2.0f, cap = StrokeCap.Round)
+    drawLine(c, Offset(center.x - b, center.y + b), Offset(center.x - b + seg, center.y + b), strokeWidth = 2.0f, cap = StrokeCap.Round)
+    // Bottom-Right
+    drawLine(c, Offset(center.x + b - seg, center.y + b), Offset(center.x + b, center.y + b), strokeWidth = 2.0f, cap = StrokeCap.Round)
+    drawLine(c, Offset(center.x + b, center.y + b), Offset(center.x + b, center.y + b - seg), strokeWidth = 2.0f, cap = StrokeCap.Round)
+    // Cardinal vernier ticks
+    drawLine(c.copy(alpha = 0.72f), Offset(center.x, center.y - r - 3f), Offset(center.x, center.y - r + tick), strokeWidth = 1.4f)
+    drawLine(c.copy(alpha = 0.72f), Offset(center.x, center.y + r - tick), Offset(center.x, center.y + r + 3f), strokeWidth = 1.4f)
+    drawLine(c.copy(alpha = 0.72f), Offset(center.x - r - 3f, center.y), Offset(center.x - r + tick, center.y), strokeWidth = 1.4f)
+    drawLine(c.copy(alpha = 0.72f), Offset(center.x + r - tick, center.y), Offset(center.x + r + 3f, center.y), strokeWidth = 1.4f)
+}
+
+/**
+ * Draws crisp outlined target silhouettes (delta-wing Shahed drone,
+ * swept-fin missile, CAB diamond) with optional light-map white contrast halo.
  */
 internal fun DrawScope.drawTargetGlyph(
     center: Offset,
     threatType: ThreatType,
     headingDeg: Float,
     color: Color,
-    scale: Float = 1.0f
+    scale: Float = 1.0f,
+    alpha: Float = 1.0f,
+    isLightMap: Boolean = false
 ) {
     val s = scale.coerceIn(0.85f, 1.85f)
-    val outlineColor = Color(0xFF0E0F13)
+    val a = alpha.coerceIn(0.15f, 1f)
+    val outlineColor = Color(0xFF0E0F13).copy(alpha = a)
+    val haloColor = Color(0xECFFFFFF).copy(alpha = a)
+    val fillColor = color.copy(alpha = a)
 
     rotate(degrees = headingDeg, pivot = center) {
         when (threatType) {
@@ -654,14 +792,21 @@ internal fun DrawScope.drawTargetGlyph(
                     lineTo(center.x - 10.5f * s, center.y + 6.5f * s)
                     close()
                 }
+                if (isLightMap) {
+                    drawPath(
+                        path = delta,
+                        color = haloColor,
+                        style = Stroke(width = 5.4f * s, join = StrokeJoin.Round, cap = StrokeCap.Round)
+                    )
+                }
                 drawPath(
                     path = delta,
                     color = outlineColor,
-                    style = Stroke(width = 3.4f * s, join = StrokeJoin.Round, cap = StrokeCap.Round)
+                    style = Stroke(width = 3.2f * s, join = StrokeJoin.Round, cap = StrokeCap.Round)
                 )
-                drawPath(path = delta, color = color)
+                drawPath(path = delta, color = fillColor)
                 drawLine(
-                    color = Color(0x8816171C),
+                    color = Color(0x8816171C).copy(alpha = a * 0.6f),
                     start = Offset(center.x, center.y - 7.5f * s),
                     end = Offset(center.x, center.y + 5.0f * s),
                     strokeWidth = 1.2f * s,
@@ -683,21 +828,27 @@ internal fun DrawScope.drawTargetGlyph(
                     lineTo(center.x - 3.2f * s, center.y - 6.0f * s)
                     close()
                 }
+                if (isLightMap) {
+                    drawPath(
+                        path = missile,
+                        color = haloColor,
+                        style = Stroke(width = 5.6f * s, join = StrokeJoin.Round, cap = StrokeCap.Round)
+                    )
+                }
                 drawPath(
                     path = missile,
                     color = outlineColor,
-                    style = Stroke(width = 3.6f * s, join = StrokeJoin.Round, cap = StrokeCap.Round)
+                    style = Stroke(width = 3.4f * s, join = StrokeJoin.Round, cap = StrokeCap.Round)
                 )
-                drawPath(path = missile, color = color)
-                // White accent band like єТривога missile badge
+                drawPath(path = missile, color = fillColor)
                 drawLine(
-                    color = Color(0xDDFFFFFF),
+                    color = Color(0xDDFFFFFF).copy(alpha = a * 0.9f),
                     start = Offset(center.x - 2.4f * s, center.y + 1.8f * s),
                     end = Offset(center.x + 2.4f * s, center.y + 1.8f * s),
                     strokeWidth = 1.5f * s
                 )
                 drawLine(
-                    color = Color(0x99FFFFFF),
+                    color = Color(0x99FFFFFF).copy(alpha = a * 0.7f),
                     start = Offset(center.x - 2.0f * s, center.y - 2.5f * s),
                     end = Offset(center.x + 2.0f * s, center.y - 2.5f * s),
                     strokeWidth = 1.1f * s
@@ -711,16 +862,26 @@ internal fun DrawScope.drawTargetGlyph(
                     lineTo(center.x - 8.5f * s, center.y)
                     close()
                 }
+                if (isLightMap) {
+                    drawPath(
+                        path = cab,
+                        color = haloColor,
+                        style = Stroke(width = 5.0f * s, join = StrokeJoin.Round)
+                    )
+                }
                 drawPath(
                     path = cab,
                     color = outlineColor,
                     style = Stroke(width = 3.2f * s, join = StrokeJoin.Round)
                 )
-                drawPath(path = cab, color = color)
+                drawPath(path = cab, color = fillColor)
             }
             else -> {
+                if (isLightMap) {
+                    drawCircle(color = haloColor, radius = 9.0f * s, center = center)
+                }
                 drawCircle(color = outlineColor, radius = 7.4f * s, center = center)
-                drawCircle(color = color, radius = 5.6f * s, center = center)
+                drawCircle(color = fillColor, radius = 5.6f * s, center = center)
             }
         }
     }

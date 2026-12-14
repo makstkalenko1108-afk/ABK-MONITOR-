@@ -94,6 +94,7 @@ data class ParsedTelegramMessage(
     val launchOriginCoord: LatLon? = null,
     val isReactiveUav: Boolean = false,
     val isHighSpeed: Boolean = false,
+    val isAirAlertNotice: Boolean = false,
     val isSimulated: Boolean = false
 )
 
@@ -163,7 +164,6 @@ data class RegionStatus(
     val alertState: RegionAlertState,
     val activeTargetsCount: Int,
     val highestThreat: ThreatType?,
-    val estimatedAlertStartMillis: Long? = null,
     val etaMinutes: Int? = null,
     val approachingThreat: ThreatType? = null,
     val lastUpdateMillis: Long = 0L
@@ -175,7 +175,6 @@ data class RaionStatus(
     val alertState: RegionAlertState,
     val activeTargetsCount: Int,
     val highestThreat: ThreatType?,
-    val estimatedAlertStartMillis: Long? = null,
     val etaMinutes: Int? = null,
     val approachingThreat: ThreatType? = null,
     val approachingFromLabel: String? = null,
@@ -193,7 +192,7 @@ data class MapLayersConfig(
     val showTrajectoryVectors: Boolean = true,
     val showAlertFills: Boolean = true,
     val showPredictionCones: Boolean = true,
-    val isLightMapTheme: Boolean = false
+    val isLightMapTheme: Boolean = true
 )
 
 enum class AlertSoundProfile(val labelRu: String) {

@@ -581,7 +581,7 @@ object OblastPolygonsData {
             capitalName = "Луцьк",
             center = p(51.08, 24.82),
             polygon = stitch(oVolBlr, eVolRiv, eVolLviv, oVolPol),
-            aliases = listOf("волын", "волин", "volyn", "луцк", "луцьк")
+            aliases = listOf("волын", "волин", "волинськ", "volyn", "луцк", "луцьк")
         ),
         OblastBoundary(
             id = "rivne",
@@ -591,7 +591,7 @@ object OblastPolygonsData {
             capitalName = "Рівне",
             center = p(51.05, 26.35),
             polygon = stitch(oRivBlr, eRivZhy, eRivKhm, eRivTer, eRivLviv, rev(eVolRiv)),
-            aliases = listOf("ровен", "рівнен", "ровно", "рівне", "rivne")
+            aliases = listOf("ровен", "рівнен", "рівненщ", "ровно", "рівне", "rivne")
         ),
         OblastBoundary(
             id = "zhytomyr",
@@ -601,7 +601,7 @@ object OblastPolygonsData {
             capitalName = "Житомир",
             center = p(50.65, 28.45),
             polygon = stitch(oZhyBlr, eZhyKyv, eZhyVin, rev(eZhyKhm), rev(eRivZhy)),
-            aliases = listOf("житомир", "zhytomyr", "житомиру")
+            aliases = listOf("житомир", "житомирщ", "zhytomyr", "житомиру")
         ),
         OblastBoundary(
             id = "kyiv_oblast",
@@ -611,7 +611,7 @@ object OblastPolygonsData {
             capitalName = "Київ",
             center = p(50.22, 30.48),
             polygon = stitch(oKyvBlr, eKyvChn, eKyvPol, eKyvChk, eKyvVin, rev(eZhyKyv)),
-            aliases = listOf("киевск", "київськ", "kyiv oblast", "київщина", "киевщина")
+            aliases = listOf("киевск", "київськ", "київській", "київської", "київську", "kyiv oblast", "київщина", "киевщина")
         ),
         OblastBoundary(
             id = "kyiv_city",
@@ -627,7 +627,7 @@ object OblastPolygonsData {
                 p(50.395, 30.352), p(50.438, 30.242), p(50.478, 30.282), p(50.505, 30.335),
                 p(50.558, 30.332), p(50.582, 30.415)
             ),
-            aliases = listOf("м. київ", "г. киев", "киев", "київ", "киева", "києва", "киеву", "києву", "киеве", "києві", "kyiv", "kiev")
+            aliases = listOf("м. київ", "м київ", "місті київ", "місто київ", "г. киев", "киев", "київ", "киева", "києва", "киеву", "києву", "киеве", "києві", "kyiv", "kiev")
         ),
         OblastBoundary(
             id = "chernihiv",
@@ -637,7 +637,7 @@ object OblastPolygonsData {
             capitalName = "Чернігів",
             center = p(51.35, 31.88),
             polygon = stitch(oChnNorth, eChnSum, eChnPol, rev(eKyvChn)),
-            aliases = listOf("чернигов", "чернігів", "chernihiv", "чернігівщин")
+            aliases = listOf("чернигов", "чернігів", "чернігова", "чернігові", "chernihiv", "чернігівщин")
         ),
         OblastBoundary(
             id = "sumy",
@@ -647,7 +647,7 @@ object OblastPolygonsData {
             capitalName = "Суми",
             center = p(51.05, 34.18),
             polygon = stitch(oSumEast, rev(eSumKha), rev(eSumPol), rev(eChnSum)),
-            aliases = listOf("сумск", "сумськ", "сумы", "суми", "sumy", "сумщин")
+            aliases = listOf("сумск", "сумськ", "сумы", "суми", "сумах", "sumy", "сумщин")
         ),
         OblastBoundary(
             id = "lviv",
@@ -657,7 +657,7 @@ object OblastPolygonsData {
             capitalName = "Львів",
             center = p(49.72, 23.85),
             polygon = stitch(rev(eVolLviv), rev(eRivLviv), eLvivTer, eLvivIfr, eLvivZak, oLvivPol),
-            aliases = listOf("львов", "львів", "lviv", "львівщин")
+            aliases = listOf("львов", "львів", "львова", "львові", "lviv", "львівщин")
         ),
         OblastBoundary(
             id = "zakarpattia",
@@ -667,7 +667,7 @@ object OblastPolygonsData {
             capitalName = "Ужгород",
             center = p(48.42, 23.22),
             polygon = stitch(rev(eLvivZak), eZakIfr, oZakWest),
-            aliases = listOf("закарпат", "zakarpattia")
+            aliases = listOf("закарпат", "закарпатськ", "zakarpattia")
         ),
         OblastBoundary(
             id = "ivano_frankivsk",
@@ -677,7 +677,7 @@ object OblastPolygonsData {
             capitalName = "Івано-Франківськ",
             center = p(48.72, 24.58),
             polygon = stitch(rev(eLvivIfr), eIfrTer, eIfrChv, oIfrRom, rev(eZakIfr)),
-            aliases = listOf("ивано-франков", "івано-франків", "прикарпат")
+            aliases = listOf("ивано-франков", "івано-франків", "івано франків", "франківщ", "прикарпат")
         ),
         OblastBoundary(
             id = "ternopil",
@@ -687,7 +687,7 @@ object OblastPolygonsData {
             capitalName = "Тернопіль",
             center = p(49.42, 25.62),
             polygon = stitch(rev(eRivTer), eTerKhm, eTerChv, rev(eIfrTer), rev(eLvivTer)),
-            aliases = listOf("тернопол", "тернопіль", "ternopil")
+            aliases = listOf("тернопол", "тернопіль", "тернопільщ", "ternopil")
         ),
         OblastBoundary(
             id = "khmelnytskyi",
@@ -697,7 +697,7 @@ object OblastPolygonsData {
             capitalName = "Хмельницький",
             center = p(49.48, 26.95),
             polygon = stitch(rev(eRivKhm), eZhyKhm, eKhmVin, rev(eKhmChv), rev(eTerKhm)),
-            aliases = listOf("хмельниц", "хмельниць")
+            aliases = listOf("хмельниц", "хмельниць", "хмельнич", "khmelnytskyi")
         ),
         OblastBoundary(
             id = "chernivtsi",
@@ -707,7 +707,7 @@ object OblastPolygonsData {
             capitalName = "Чернівці",
             center = p(48.26, 25.95),
             polygon = stitch(rev(eTerChv), eKhmChv, eChvVinShort, oChvWest, rev(eIfrChv)),
-            aliases = listOf("черновиц", "чернівець", "буковин")
+            aliases = listOf("черновиц", "чернівець", "чернівц", "буковин", "chernivtsi")
         ),
         OblastBoundary(
             id = "vinnytsia",
@@ -727,7 +727,7 @@ object OblastPolygonsData {
             capitalName = "Черкаси",
             center = p(49.28, 31.35),
             polygon = stitch(rev(eKyvChk), eChkPol, eChkKir, rev(eVinChk)),
-            aliases = listOf("черкас", "черкасс", "cherkasy", "черкащин")
+            aliases = listOf("черкас", "черкасс", "черкаськ", "cherkasy", "черкащин")
         ),
         OblastBoundary(
             id = "poltava",
@@ -737,7 +737,7 @@ object OblastPolygonsData {
             capitalName = "Полтава",
             center = p(49.68, 33.78),
             polygon = stitch(rev(eChnPol), eSumPol, ePolKha, ePolDni, ePolKir, rev(eChkPol), rev(eKyvPol)),
-            aliases = listOf("полтав", "poltava", "полтавщин")
+            aliases = listOf("полтав", "полтавськ", "poltava", "полтавщин")
         ),
         OblastBoundary(
             id = "kharkiv",
@@ -747,7 +747,7 @@ object OblastPolygonsData {
             capitalName = "Харків",
             center = p(49.65, 36.45),
             polygon = stitch(oKhaEast, eKhaLuh, eKhaDon, eKhaDni, rev(ePolKha), eSumKha),
-            aliases = listOf("харьков", "харків", "kharkiv", "харківщин")
+            aliases = listOf("харьков", "харків", "харкова", "харкові", "kharkiv", "харківщин")
         ),
         OblastBoundary(
             id = "luhansk",
@@ -757,7 +757,7 @@ object OblastPolygonsData {
             capitalName = "Луганськ",
             center = p(49.02, 38.95),
             polygon = stitch(oLuhEast, rev(eLuhDon), rev(eKhaLuh)),
-            aliases = listOf("луган", "luhansk", "луганщин")
+            aliases = listOf("луган", "луганськ", "luhansk", "луганщин")
         ),
         OblastBoundary(
             id = "donetsk",
@@ -777,7 +777,7 @@ object OblastPolygonsData {
             capitalName = "Дніпро",
             center = p(48.42, 34.85),
             polygon = stitch(rev(ePolDni), rev(eKhaDni), eDniDon, eDniZap, eDniKhe, eDniMyk, eDniKir),
-            aliases = listOf("днепропетров", "дніпропетров", "днепр", "дніпр", "дніпропетровщин")
+            aliases = listOf("днепропетров", "дніпропетров", "днепр", "дніпр", "дніпропетровщин", "січеслав")
         ),
         OblastBoundary(
             id = "kirovohrad",
@@ -787,7 +787,7 @@ object OblastPolygonsData {
             capitalName = "Кропивницький",
             center = p(48.52, 31.85),
             polygon = stitch(rev(eChkKir), rev(ePolKir), rev(eDniKir), eKirMyk, eKirOde, rev(eVinKir)),
-            aliases = listOf("кировоград", "кіровоград", "кропивниц", "кіровоградщин")
+            aliases = listOf("кировоград", "кіровоград", "кропивниц", "кіровоградщин", "кропивнич")
         ),
         OblastBoundary(
             id = "odesa",
@@ -807,7 +807,7 @@ object OblastPolygonsData {
             capitalName = "Миколаїв",
             center = p(47.48, 31.78),
             polygon = stitch(rev(eKirMyk), rev(eDniMyk), eMykKhe, oMykCoast, rev(eOdeMyk)),
-            aliases = listOf("николаев", "миколаїв", "mykolaiv", "миколаївщин")
+            aliases = listOf("николаев", "миколаїв", "миколаєв", "mykolaiv", "миколаївщин")
         ),
         OblastBoundary(
             id = "kherson",
@@ -817,7 +817,7 @@ object OblastPolygonsData {
             capitalName = "Херсон",
             center = p(46.68, 33.48),
             polygon = stitch(rev(eDniKhe), rev(eZapKhe), oKheAzovCoast, eKheCrm, oKheBlackCoast, rev(eMykKhe)),
-            aliases = listOf("херсон", "kherson", "херсонщин")
+            aliases = listOf("херсон", "херсонськ", "kherson", "херсонщин")
         ),
         OblastBoundary(
             id = "zaporizhzhia",

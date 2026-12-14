@@ -62,6 +62,7 @@ class RadarRepository(context: Context) {
 
     suspend fun ensureInitialized() {
         channelDao.insertAllIgnore(DefaultChannelsCatalog.builtInChannels)
+        settingsStore.ensureOsmCartoDefaultMigration()
         if (!sourcePrefs.getBoolean("ukraine_alarm_signal_only_v1", false)) {
             channelDao.setEnabled("ukrainealarmsignal", true)
             channelDao.setEnabled("air_alert_ua", false)
@@ -72,10 +73,17 @@ class RadarRepository(context: Context) {
                 ?.let { channelDao.upsert(it) }
             sourcePrefs.edit().putBoolean("ukraine_alarm_signal_only_v1", true).apply()
         }
-        if (persistedAlertDao.countAll() == 0) {
+        val needsRebuild = !sourcePrefs.getBoolean("persisted_alerts_rebuilt_v2", false)
+        if (needsRebuild || persistedAlertDao.countAll() == 0) {
+            if (needsRebuild) {
+                persistedAlertDao.clearAll()
+            }
             val cachedAuth = postDao.getByChannelChronological("ukrainealarmsignal")
             if (cachedAuth.isNotEmpty()) {
                 foldPersistedRegionAlerts(cachedAuth, System.currentTimeMillis())
+            }
+            if (needsRebuild) {
+                sourcePrefs.edit().putBoolean("persisted_alerts_rebuilt_v2", true).apply()
             }
         }
     }
@@ -128,8 +136,8 @@ class RadarRepository(context: Context) {
         if (authPosts.isNotEmpty()) {
             foldPersistedRegionAlerts(authPosts, now)
         }
-        // Keep last 24h of cached posts while active region alerts persist until explicit all-clear
-        postDao.pruneOlderThan(now - 24 * 60 * 60_000L)
+        // Keep last 36h of cached posts while active region alerts persist until explicit all-clear
+        postDao.pruneOlderThan(now - 36 * 60 * 60_000L)
         val activeAlertsCount = persistedAlertDao.getActiveOnce().size
 
         SyncSummary(
@@ -157,19 +165,25 @@ class RadarRepository(context: Context) {
                 timestampMillis = post.timestampMillis
             )
             val ts = parsed.timestampMillis
-            if (parsed.threatType == ThreatType.AIR_ALERT) {
+            val isRegionalAlert = parsed.threatType == ThreatType.AIR_ALERT || parsed.isAirAlertNotice
+            if (isRegionalAlert) {
+                val effectiveThreat = if (parsed.threatType == ThreatType.INFO || parsed.threatType == ThreatType.ALL_CLEAR) {
+                    ThreatType.AIR_ALERT
+                } else {
+                    parsed.threatType
+                }
                 if (parsed.mentionedRaionIds.isNotEmpty()) {
                     for (rid in parsed.mentionedRaionIds) {
                         val raion = RaionBoundariesData.findRaionById(rid) ?: continue
                         val key = "raion:$rid"
                         val existing = stateMap[key]
-                        if (existing == null || ts > existing.lastEventMillis) {
+                        if (existing == null || ts >= existing.lastEventMillis) {
                             stateMap[key] = PersistedAlertEntity(
                                 key = key,
                                 raionId = rid,
                                 oblastId = raion.oblastId,
                                 regionName = raion.nameUk,
-                                threatType = ThreatType.AIR_ALERT.name,
+                                threatType = effectiveThreat.name,
                                 isActive = true,
                                 startedAtMillis = if (existing?.isActive == true) existing.startedAtMillis else ts,
                                 lastEventMillis = ts
@@ -181,13 +195,13 @@ class RadarRepository(context: Context) {
                         val oblast = OblastPolygonsData.findOblastById(oid) ?: continue
                         val key = "oblast:$oid"
                         val existing = stateMap[key]
-                        if (existing == null || ts > existing.lastEventMillis) {
+                        if (existing == null || ts >= existing.lastEventMillis) {
                             stateMap[key] = PersistedAlertEntity(
                                 key = key,
                                 raionId = null,
                                 oblastId = oid,
                                 regionName = oblast.nameUk,
-                                threatType = ThreatType.AIR_ALERT.name,
+                                threatType = effectiveThreat.name,
                                 isActive = true,
                                 startedAtMillis = if (existing?.isActive == true) existing.startedAtMillis else ts,
                                 lastEventMillis = ts
@@ -268,8 +282,8 @@ class RadarRepository(context: Context) {
         if (stateMap.isNotEmpty()) {
             persistedAlertDao.upsertAll(stateMap.values.toList())
         }
-        // Safety bound: only prune events older than 72 hours
-        persistedAlertDao.pruneOlderThan(nowMillis - 72 * 60 * 60_000L)
+        // Safety bound: only prune events older than 7 days
+        persistedAlertDao.pruneOlderThan(nowMillis - 7L * 24 * 60 * 60_000L)
     }
 
     private fun PersistedAlertEntity.toLiveRegionAlert(): LiveRegionAlert {

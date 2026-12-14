@@ -17,6 +17,89 @@ object RaionBoundariesData {
         val aliases: List<String>
     )
 
+    private fun ukStemVariants(token: String): List<String> {
+        val clean = token.lowercase().replace('’', '\'').trim()
+        if (clean.length < 4) return listOf(clean)
+        val out = LinkedHashSet<String>()
+        out.add(clean)
+        if (clean.contains('-')) out.add(clean.replace('-', ' '))
+
+        val variants = when {
+            clean.endsWith("ський") -> {
+                val base = clean.removeSuffix("ський")
+                listOf(
+                    "${base}ський", "${base}ського", "${base}ському", "${base}ським", "${base}ськім",
+                    "${base}ськ район", "${base}ськ р-н", "${base}ськ р-ні", "${base}ськ р-ну"
+                )
+            }
+            clean.endsWith("цький") -> {
+                val base = clean.removeSuffix("цький")
+                listOf(
+                    "${base}цький", "${base}цького", "${base}цькому", "${base}цьким", "${base}цькім",
+                    "${base}цьк район", "${base}цьк р-н", "${base}цьк р-ні", "${base}цьк р-ну"
+                )
+            }
+            clean.endsWith("зький") -> {
+                val base = clean.removeSuffix("зький")
+                listOf(
+                    "${base}зький", "${base}зького", "${base}зькому", "${base}зьким", "${base}зькім",
+                    "${base}зьк район", "${base}зьк р-н", "${base}зьк р-ні", "${base}зьк р-ну"
+                )
+            }
+            clean.endsWith("кий") -> {
+                val base = clean.removeSuffix("кий")
+                listOf(
+                    "${base}кий", "${base}кого", "${base}кому", "${base}ким", "${base}кім",
+                    "${base}к район", "${base}к р-н"
+                )
+            }
+            clean.endsWith("ний") -> {
+                val base = clean.removeSuffix("ний")
+                listOf(
+                    "${base}ний", "${base}ного", "${base}ному", "${base}ним", "${base}нім",
+                    "${base}н район", "${base}н р-н"
+                )
+            }
+            clean.endsWith("ский") -> {
+                val base = clean.removeSuffix("ский")
+                listOf(
+                    "${base}ский", "${base}ского", "${base}скому", "${base}ским", "${base}ском",
+                    "${base}ск район", "${base}ск р-н"
+                )
+            }
+            clean.endsWith("цкий") -> {
+                val base = clean.removeSuffix("цкий")
+                listOf(
+                    "${base}цкий", "${base}цкого", "${base}цкому", "${base}цким", "${base}цком",
+                    "${base}цк район", "${base}цк р-н"
+                )
+            }
+            clean.endsWith("зкий") -> {
+                val base = clean.removeSuffix("зкий")
+                listOf(
+                    "${base}зкий", "${base}зкого", "${base}зкому", "${base}зким", "${base}зком",
+                    "${base}зк район", "${base}зк р-н"
+                )
+            }
+            clean.endsWith("ий") -> {
+                val base = clean.removeSuffix("ий")
+                listOf("${base}ий", "${base}ого", "${base}ому", "${base}им", "${base}ім")
+            }
+            clean.endsWith("ой") -> {
+                val base = clean.removeSuffix("ой")
+                listOf("${base}ой", "${base}ого", "${base}ому", "${base}ым", "${base}ом")
+            }
+            else -> emptyList()
+        }
+        for (v in variants) {
+            if (v.length >= 4) {
+                out.add(v)
+                if (v.contains('-')) out.add(v.replace('-', ' '))
+            }
+        }
+        return out.toList()
+    }
+
     private fun r(
         id: String,
         nameRu: String,
@@ -25,22 +108,28 @@ object RaionBoundariesData {
         lat: Double,
         lon: Double,
         vararg extraAliases: String
-    ) = RaionSeed(
-        id = id,
-        nameRu = nameRu,
-        nameUk = nameUk,
-        oblastId = oblastId,
-        lat = lat,
-        lon = lon,
-        aliases = (listOf(
-            nameRu.lowercase(),
-            nameUk.lowercase(),
-            nameRu.replace(" р-н", " район").lowercase(),
-            nameUk.replace(" р-н", " район").lowercase(),
-            nameRu.substringBefore(" ").lowercase(),
-            nameUk.substringBefore(" ").lowercase()
-        ) + extraAliases.toList()).distinct()
-    )
+    ): RaionSeed {
+        val ruBase = nameRu.substringBefore(" (").substringBefore(" р-н").lowercase()
+        val ukBase = nameUk.substringBefore(" (").substringBefore(" р-н").lowercase()
+        val generated = buildList {
+            add(nameRu.lowercase())
+            add(nameUk.lowercase())
+            add(nameRu.replace(" р-н", " район").lowercase())
+            add(nameUk.replace(" р-н", " район").lowercase())
+            addAll(ukStemVariants(ruBase))
+            addAll(ukStemVariants(ukBase))
+            addAll(extraAliases.toList().map { it.lowercase() })
+        }.filter { it.length >= 3 }.distinct()
+        return RaionSeed(
+            id = id,
+            nameRu = nameRu,
+            nameUk = nameUk,
+            oblastId = oblastId,
+            lat = lat,
+            lon = lon,
+            aliases = generated
+        )
+    }
 
     private val seeds: List<RaionSeed> = listOf(
         // Kyiv City — 10 Official Administrative Districts

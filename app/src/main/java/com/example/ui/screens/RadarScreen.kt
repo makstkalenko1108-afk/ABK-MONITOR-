@@ -118,6 +118,8 @@ import com.example.ui.theme.ThreatBallisticRed
 import com.example.ui.theme.ThreatCabBlue
 import com.example.ui.theme.ThreatMissileOrange
 import com.example.ui.theme.ThreatUavAmber
+import com.example.ui.util.formatDurationClock
+import com.example.ui.util.formatTimeHms
 import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -285,16 +287,20 @@ fun RadarScreen(
                         }
                         Spacer(modifier = Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
                                 Text(
                                     text = uiState.settings.radarTitle,
                                     style = MaterialTheme.typography.titleLarge,
                                     color = TextPrimary,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
+                                PrecisionClockBadge()
                                 if (uiState.settings.isDemoMode) {
-                                    Spacer(modifier = Modifier.width(6.dp))
                                     Surface(
                                         color = RadarAmber.copy(alpha = 0.14f),
                                         shape = RoundedCornerShape(6.dp),
@@ -340,7 +346,11 @@ fun RadarScreen(
                                             .testTag("auto_sync_status_badge")
                                     )
                                 }
-                                SyncAgeChip(lastSyncMillis = uiState.lastSyncMillis)
+                                SyncAgeChip(
+                                    lastSyncMillis = uiState.lastSyncMillis,
+                                    intervalSeconds = uiState.settings.refreshIntervalSeconds,
+                                    isAutoActive = uiState.autoSyncHealth == AutoSyncHealth.ACTIVE
+                                )
                                 Text(
                                     text = "Цілі: ${uiState.totalTargetUnits} • Тривог: ${uiState.activeAlertRaionsCount}",
                                     style = MaterialTheme.typography.labelMedium,
@@ -490,6 +500,9 @@ fun RadarScreen(
                             }
                         }
                     }
+
+                    HorizontalDivider(color = RadarBorderSubtle.copy(alpha = 0.45f), thickness = 1.dp)
+                    TelemetryBreakdownStrip(uiState = uiState)
                 }
             }
 
@@ -960,7 +973,7 @@ fun RadarScreen(
                 LayerSwitchRow("Заливка зон тривоги", layers.showAlertFills) { checked ->
                     onUpdateLayers { it.copy(showAlertFills = checked) }
                 }
-                LayerSwitchRow("Маршрути, вектори та пускові БР", layers.showTrajectoryVectors) { checked ->
+                LayerSwitchRow("Маршрути (при натисканні) та БР", layers.showTrajectoryVectors) { checked ->
                     onUpdateLayers { it.copy(showTrajectoryVectors = checked) }
                 }
                 LayerSwitchRow("Конус та проєкція траєкторії попереду", layers.showPredictionCones) { checked ->
@@ -972,7 +985,106 @@ fun RadarScreen(
 }
 
 @Composable
-private fun SyncAgeChip(lastSyncMillis: Long) {
+private fun PrecisionClockBadge() {
+    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            nowMillis = System.currentTimeMillis()
+            delay(1000L)
+        }
+    }
+    Surface(
+        color = RadarSurfaceHighlight.copy(alpha = 0.85f),
+        shape = RoundedCornerShape(6.dp),
+        border = BorderStroke(1.dp, RadarCyan.copy(alpha = 0.42f))
+    ) {
+        Text(
+            text = formatTimeHms(nowMillis),
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = JetBrainsMonoFontFamily
+            ),
+            fontWeight = FontWeight.SemiBold,
+            color = RadarCyan,
+            modifier = Modifier
+                .padding(horizontal = 6.dp, vertical = 1.dp)
+                .testTag("precision_clock_badge")
+        )
+    }
+}
+
+@Composable
+private fun TelemetryBreakdownStrip(uiState: RadarUiState) {
+    val breakdown = remember(uiState.allTargets) {
+        listOf(
+            ThreatType.BALLISTIC,
+            ThreatType.CRUISE_MISSILE,
+            ThreatType.CAB_GLIDE_BOMB,
+            ThreatType.AVIATION,
+            ThreatType.UAV,
+            ThreatType.RECON_DRONE
+        ).mapNotNull { type ->
+            val sum = uiState.allTargets.filter { it.threatType == type }.sumOf { it.quantity }
+            if (sum > 0) type to sum else null
+        }
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(
+            color = RadarSurfaceHighlight.copy(alpha = 0.68f),
+            shape = RoundedCornerShape(6.dp),
+            border = BorderStroke(1.dp, RadarBorderSubtle)
+        ) {
+            Text(
+                text = "Обл: ${uiState.activeAlertRegionsCount} • Р-н: ${uiState.activeAlertRaionsCount}",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = JetBrainsMonoFontFamily
+                ),
+                color = if (uiState.activeAlertRaionsCount > 0) ThreatUavAmber else RadarGreen,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+        }
+        if (breakdown.isEmpty()) {
+            Text(
+                text = "ПОВІТРЯНИЙ ПРОСТІР • МОНІТОРИНГ 24/7",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = JetBrainsMonoFontFamily
+                ),
+                color = TextSecondary
+            )
+        } else {
+            breakdown.forEach { (type, units) ->
+                Surface(
+                    color = type.color.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(6.dp),
+                    border = BorderStroke(1.dp, type.color.copy(alpha = 0.45f))
+                ) {
+                    Text(
+                        text = "${type.shortCode} $units",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = JetBrainsMonoFontFamily
+                        ),
+                        fontWeight = FontWeight.Bold,
+                        color = type.color,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SyncAgeChip(
+    lastSyncMillis: Long,
+    intervalSeconds: Int,
+    isAutoActive: Boolean
+) {
     var nowMillis by remember(lastSyncMillis) { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(lastSyncMillis) {
         if (lastSyncMillis <= 0L) return@LaunchedEffect
@@ -986,7 +1098,10 @@ private fun SyncAgeChip(lastSyncMillis: Long) {
     } else {
         val elapsedSec = ((nowMillis - lastSyncMillis).coerceAtLeast(0L) / 1000L).toInt()
         when {
-            elapsedSec < 5 -> "щойно"
+            isAutoActive && elapsedSec < intervalSeconds -> {
+                val remain = (intervalSeconds - elapsedSec).coerceAtLeast(0)
+                "${elapsedSec}с • -${remain}с"
+            }
             elapsedSec < 60 -> "${elapsedSec}с"
             else -> "${elapsedSec / 60}хв"
         }
@@ -1104,19 +1219,27 @@ private fun HomeSectorDockCard(
     }
     val alertUpdatedMs = uiState.homeRaionStatus?.lastUpdateMillis?.takeIf { it > 0L }
         ?: uiState.homeOblastStatus?.lastUpdateMillis?.takeIf { it > 0L }
-    val elapsedAlertMinutes = remember(alertUpdatedMs, uiState.lastSyncMillis, sectorState) {
+    var nowSecMillis by remember(alertUpdatedMs, sectorState) {
+        mutableLongStateOf(System.currentTimeMillis())
+    }
+    LaunchedEffect(alertUpdatedMs, sectorState) {
         if (home.isConfigured &&
             (sectorState == RegionAlertState.CRITICAL || sectorState == RegionAlertState.WARNING) &&
             alertUpdatedMs != null
         ) {
-            ((System.currentTimeMillis() - alertUpdatedMs).coerceAtLeast(0L) / 60_000L)
-                .toInt()
-                .coerceAtLeast(1)
-        } else {
-            null
+            while (true) {
+                nowSecMillis = System.currentTimeMillis()
+                delay(1000L)
+            }
         }
     }
-    val durationSuffix = if (elapsedAlertMinutes != null) " • триває $elapsedAlertMinutes хв" else ""
+    val elapsedClock = if (home.isConfigured &&
+        (sectorState == RegionAlertState.CRITICAL || sectorState == RegionAlertState.WARNING) &&
+        alertUpdatedMs != null
+    ) {
+        formatDurationClock(nowSecMillis - alertUpdatedMs)
+    } else null
+    val durationSuffix = if (elapsedClock != null) " • $elapsedClock" else ""
 
     val accent = when {
         !home.isConfigured && uiState.activeAlertRaionsCount > 0 -> ThreatBallisticRed

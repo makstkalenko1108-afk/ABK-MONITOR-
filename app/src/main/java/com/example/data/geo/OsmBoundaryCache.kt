@@ -30,58 +30,62 @@ class OsmBoundaryCache private constructor(context: Context) {
 
     private val appContext = context.applicationContext
     private val cacheDir = File(appContext.filesDir, "geo_cache").apply { mkdirs() }
-    private val adm1File = File(cacheDir, "ukr_adm1_v1.geojson")
-    private val adm2File = File(cacheDir, "ukr_adm2_v1.geojson")
+    private val adm1File = File(cacheDir, "ukr_adm1_v2.geojson")
+    private val adm2File = File(cacheDir, "ukr_adm2_v2.geojson")
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
+        .readTimeout(28, TimeUnit.SECONDS)
         .build()
 
     private val _snapshotFlow = MutableStateFlow(OsmAdminGeometrySnapshot())
     val snapshotFlow: StateFlow<OsmAdminGeometrySnapshot> = _snapshotFlow.asStateFlow()
 
     @Volatile
-    private var started = false
+    private var isLoading = false
 
     fun ensureLoaded() {
-        if (started) return
-        started = true
+        if (_snapshotFlow.value.isFromOsmGeoBoundaries || isLoading) return
+        isLoading = true
         scope.launch {
-            val now = System.currentTimeMillis()
-            val maxAgeMs = 14L * 24 * 60 * 60_000L
+            try {
+                val now = System.currentTimeMillis()
+                val maxAgeMs = 14L * 24 * 60 * 60_000L
 
-            // 1. Emit cached disk files immediately if available
-            val cachedAdm1 = readValidFile(adm1File)
-            val cachedAdm2 = readValidFile(adm2File)
-            if (cachedAdm1 != null || cachedAdm2 != null) {
-                parseAndEmit(cachedAdm1, cachedAdm2)
-            }
+                // 1. Emit cached disk files immediately if available
+                val cachedAdm1 = readValidFile(adm1File)
+                val cachedAdm2 = readValidFile(adm2File)
+                if (cachedAdm1 != null || cachedAdm2 != null) {
+                    parseAndEmit(cachedAdm1, cachedAdm2)
+                }
 
-            // 2. Refresh from geoBoundaries if missing or older than 14 days
-            val adm1Fresh = if (cachedAdm1 != null && (now - adm1File.lastModified()) < maxAgeMs) {
-                cachedAdm1
-            } else {
-                downloadGeoJson(
-                    primaryUrl = "https://github.com/wmgeolab/geoBoundaries/raw/main/releaseData/gbOpen/UKR/ADM1/geoBoundaries-UKR-ADM1_simplified.geojson",
-                    apiMetaUrl = "https://www.geoboundaries.org/api/current/gbOpen/UKR/ADM1/",
-                    targetFile = adm1File
-                ) ?: cachedAdm1
-            }
+                // 2. Refresh from geoBoundaries if missing or older than 14 days
+                val adm1Fresh = if (cachedAdm1 != null && (now - adm1File.lastModified()) < maxAgeMs) {
+                    cachedAdm1
+                } else {
+                    downloadGeoJson(
+                        primaryUrl = "https://github.com/wmgeolab/geoBoundaries/raw/main/releaseData/gbOpen/UKR/ADM1/geoBoundaries-UKR-ADM1_simplified.geojson",
+                        apiMetaUrl = "https://www.geoboundaries.org/api/current/gbOpen/UKR/ADM1/",
+                        targetFile = adm1File
+                    ) ?: cachedAdm1
+                }
 
-            val adm2Fresh = if (cachedAdm2 != null && (now - adm2File.lastModified()) < maxAgeMs) {
-                cachedAdm2
-            } else {
-                downloadGeoJson(
-                    primaryUrl = "https://github.com/wmgeolab/geoBoundaries/raw/main/releaseData/gbOpen/UKR/ADM2/geoBoundaries-UKR-ADM2_simplified.geojson",
-                    apiMetaUrl = "https://www.geoboundaries.org/api/current/gbOpen/UKR/ADM2/",
-                    targetFile = adm2File
-                ) ?: cachedAdm2
-            }
+                val adm2Fresh = if (cachedAdm2 != null && (now - adm2File.lastModified()) < maxAgeMs) {
+                    cachedAdm2
+                } else {
+                    downloadGeoJson(
+                        primaryUrl = "https://github.com/wmgeolab/geoBoundaries/raw/main/releaseData/gbOpen/UKR/ADM2/geoBoundaries-UKR-ADM2_simplified.geojson",
+                        apiMetaUrl = "https://www.geoboundaries.org/api/current/gbOpen/UKR/ADM2/",
+                        targetFile = adm2File
+                    ) ?: cachedAdm2
+                }
 
-            if (adm1Fresh != null || adm2Fresh != null) {
-                parseAndEmit(adm1Fresh, adm2Fresh)
+                if (adm1Fresh != null || adm2Fresh != null) {
+                    parseAndEmit(adm1Fresh, adm2Fresh)
+                }
+            } finally {
+                isLoading = false
             }
         }
     }
@@ -121,7 +125,28 @@ class OsmBoundaryCache private constructor(context: Context) {
 
     private fun parseAndEmit(adm1Raw: String?, adm2Raw: String?) {
         val oblastMap = if (adm1Raw != null) parseAdm1Oblasts(adm1Raw) else emptyMap()
-        val raionMap = if (adm2Raw != null) parseAdm2Raions(adm2Raw, oblastMap) else emptyMap()
+        val raionMap = if (adm2Raw != null) {
+            parseAdm2Raions(adm2Raw, oblastMap).toMutableMap()
+        } else {
+            mutableMapOf()
+        }
+        // Clip any unmatched non-Kyiv-district raions against fresh ADM1 oblast borders so there are zero missing districts
+        if (oblastMap.isNotEmpty()) {
+            val missingByOblast = RaionBoundariesData.raions
+                .filter { it.oblastId != "kyiv_city" && !raionMap.containsKey(it.id) }
+                .groupBy { it.oblastId }
+            missingByOblast.forEach { (oblastId, missingList) ->
+                val parentPoly = oblastMap[oblastId]?.maxByOrNull { it.size } ?: return@forEach
+                val peers = RaionBoundariesData.raions.filter { it.oblastId == oblastId }
+                for (r in missingList) {
+                    val others = peers.filter { it.id != r.id }.map { it.center }
+                    val clipped = if (others.isEmpty()) parentPoly else GeoMath.clipVoronoiToPolygon(parentPoly, r.center, others)
+                    if (clipped.size >= 3) {
+                        raionMap[r.id] = listOf(clipped)
+                    }
+                }
+            }
+        }
         if (oblastMap.isNotEmpty() || raionMap.isNotEmpty()) {
             _snapshotFlow.value = OsmAdminGeometrySnapshot(
                 oblastPolygons = oblastMap,
@@ -139,7 +164,7 @@ class OsmBoundaryCache private constructor(context: Context) {
             val props = feat.optJSONObject("properties") ?: continue
             val geom = feat.optJSONObject("geometry") ?: continue
             val shapeName = props.optString("shapeName", "")
-            val rings = extractOuterRings(geom, minSpacingDeg = 0.0045)
+            val rings = extractOuterRings(geom, minSpacingDeg = 0.0012)
             if (rings.isEmpty()) continue
             val center = largestRingCentroid(rings) ?: continue
 
@@ -163,7 +188,7 @@ class OsmBoundaryCache private constructor(context: Context) {
             val props = feat.optJSONObject("properties") ?: continue
             val geom = feat.optJSONObject("geometry") ?: continue
             val shapeName = props.optString("shapeName", "")
-            val rings = extractOuterRings(geom, minSpacingDeg = 0.0032)
+            val rings = extractOuterRings(geom, minSpacingDeg = 0.0010)
             if (rings.isEmpty()) continue
             val center = largestRingCentroid(rings) ?: continue
 
@@ -187,12 +212,18 @@ class OsmBoundaryCache private constructor(context: Context) {
     }
 
     private fun matchOblastId(shapeName: String, center: LatLon): String? {
+        val rawLower = shapeName.lowercase().trim()
+        val mentionsKyiv = rawLower.contains("kyiv") || rawLower.contains("kiev") || rawLower.contains("київ")
+        if (mentionsKyiv) {
+            val isExplicitOblast = rawLower.contains("oblast") || rawLower.contains("област") ||
+                rawLower.contains("kyivsk") || rawLower.contains("київськ") ||
+                GeoMath.distanceKm(center, LatLon(50.450, 30.523)) > 35.0
+            return if (isExplicitOblast) "kyiv_oblast" else "kyiv_city"
+        }
+
         val norm = normalizeToken(shapeName)
         oblastNameRules.forEach { (id, keys) ->
             if (keys.any { norm.contains(it) }) {
-                if (id == "kyiv_oblast" && (norm == "kyiv" || norm.contains("kyivcity") || norm.contains("gorodkyiv"))) {
-                    return "kyiv_city"
-                }
                 return id
             }
         }
@@ -261,7 +292,7 @@ class OsmBoundaryCache private constructor(context: Context) {
         fun parseRing(arr: JSONArray): List<LatLon> {
             val len = arr.length()
             if (len < 3) return emptyList()
-            val out = ArrayList<LatLon>(minOf(len, 450))
+            val out = ArrayList<LatLon>(minOf(len, 900))
             var lastLat = Double.NaN
             var lastLon = Double.NaN
             for (k in 0 until len) {
@@ -296,8 +327,8 @@ class OsmBoundaryCache private constructor(context: Context) {
                 val parsed = parseRing(outer)
                 if (parsed.size >= 3) allParsed.add(parsed)
             }
-            // Keep major landmass rings (drop tiny islets < 4 vertices)
-            allParsed.sortedByDescending { it.size }.take(4).forEach { r ->
+            // Keep major landmass & archipelago rings
+            allParsed.sortedByDescending { it.size }.take(8).forEach { r ->
                 if (r.size >= 4 || allParsed.size == 1) rings.add(r)
             }
         }
@@ -330,28 +361,28 @@ class OsmBoundaryCache private constructor(context: Context) {
             "kyiv_city" to listOf("kyivcity", "mkyiv", "київ"),
             "kyiv_oblast" to listOf("kyiv", "kyivsk", "київська"),
             "volyn" to listOf("volyn", "волин"),
-            "rivne" to listOf("rivne", "рівнен"),
-            "zhytomyr" to listOf("zhytomyr", "житомир"),
-            "chernihiv" to listOf("chernihiv", "чернігів"),
-            "sumy" to listOf("sumy", "сумськ"),
-            "lviv" to listOf("lviv", "львів"),
-            "zakarpattia" to listOf("zakarpattia", "transcarpathia", "закарпат"),
-            "ivano_frankivsk" to listOf("ivanofrankivsk", "іванофранків"),
-            "ternopil" to listOf("ternopil", "тернопіль"),
-            "khmelnytskyi" to listOf("khmelnytskyi", "khmelnitsk", "хмельниц"),
-            "chernivtsi" to listOf("chernivtsi", "чернівец"),
-            "vinnytsia" to listOf("vinnytsia", "vinnits", "вінниц"),
-            "cherkasy" to listOf("cherkasy", "черкас"),
-            "poltava" to listOf("poltava", "полтав"),
-            "kharkiv" to listOf("kharkiv", "харків"),
+            "rivne" to listOf("rivne", "rivnens", "рівнен"),
+            "zhytomyr" to listOf("zhytomyr", "zhytomyrsk", "житомир"),
+            "chernihiv" to listOf("chernihiv", "chernihivsk", "чернігів"),
+            "sumy" to listOf("sumy", "sumsk", "сумськ"),
+            "lviv" to listOf("lviv", "lvivsk", "львів"),
+            "zakarpattia" to listOf("zakarpattia", "zakarpatsk", "transcarpathia", "закарпат"),
+            "ivano_frankivsk" to listOf("ivanofrankiv", "іванофранків"),
+            "ternopil" to listOf("ternopil", "ternopilsk", "тернопіль"),
+            "khmelnytskyi" to listOf("khmelnyts", "khmelnits", "хмельниц"),
+            "chernivtsi" to listOf("chernivts", "chernivets", "чернівец"),
+            "vinnytsia" to listOf("vinnyts", "vinnits", "вінниц"),
+            "cherkasy" to listOf("cherkasy", "cherkask", "черкас"),
+            "poltava" to listOf("poltava", "poltavsk", "полтав"),
+            "kharkiv" to listOf("kharkiv", "kharkivsk", "харків"),
             "luhansk" to listOf("luhansk", "луган"),
             "donetsk" to listOf("donetsk", "донец"),
-            "dnipro" to listOf("dnipropetrovsk", "dnipro", "дніпропетров"),
-            "kirovohrad" to listOf("kirovohrad", "kropyvnytskyi", "кіровоград"),
-            "odesa" to listOf("odesa", "odessa", "одес"),
+            "dnipro" to listOf("dnipropetrov", "dnipro", "дніпропетров"),
+            "kirovohrad" to listOf("kirovohrad", "kropyvnyts", "кіровоград"),
+            "odesa" to listOf("odesa", "odessa", "odesk", "одес"),
             "mykolaiv" to listOf("mykolaiv", "nikolaev", "миколаїв"),
             "kherson" to listOf("kherson", "херсон"),
-            "zaporizhzhia" to listOf("zaporizhzhia", "zaporizhia", "запоріз"),
+            "zaporizhzhia" to listOf("zaporizh", "zaporiz", "запоріз"),
             "crimea" to listOf("crimea", "krym", "sevastopol", "крим", "севастопол")
         )
 

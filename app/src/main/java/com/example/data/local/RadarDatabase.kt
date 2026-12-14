@@ -180,6 +180,9 @@ interface PersistedAlertDao {
 
     @Query("DELETE FROM persisted_region_alerts WHERE lastEventMillis < :cutoffMillis")
     suspend fun pruneOlderThan(cutoffMillis: Long)
+
+    @Query("DELETE FROM persisted_region_alerts")
+    suspend fun clearAll()
 }
 
 @Database(

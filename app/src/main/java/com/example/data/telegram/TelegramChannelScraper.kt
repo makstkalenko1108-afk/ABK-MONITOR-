@@ -62,75 +62,66 @@ class TelegramChannelScraper {
             }.map { it.await() }
         }
 
+    private data class ParsedHtmlPage(
+        val channelTitle: String,
+        val status: ChannelSyncStatus,
+        val posts: List<ScrapedPost>,
+        val minNumericId: Long?
+    )
+
     suspend fun scrapeSingle(channel: TelegramChannelInfo): ChannelScrapeResult =
         withContext(Dispatchers.IO) {
             val start = System.currentTimeMillis()
             val cleanUser = channel.username.lowercase().removePrefix("@").trim()
-            val url = "https://t.me/s/$cleanUser"
+            val baseUrl = "https://t.me/s/$cleanUser"
             try {
-                val request = Request.Builder()
-                    .url(url)
-                    .header(
-                        "User-Agent",
-                        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
-                    )
-                    .header("Accept-Language", "uk-UA,uk;q=0.9,ru-RU;q=0.8,en;q=0.7")
-                    .header("Cache-Control", "no-cache, no-store")
-                    .header("Pragma", "no-cache")
-                    .build()
-
-                client.newCall(request).execute().use { response ->
-                    val latency = System.currentTimeMillis() - start
-                    if (!response.isSuccessful) {
-                        return@withContext ChannelScrapeResult(
-                            username = cleanUser,
-                            status = ChannelSyncStatus.ERROR,
-                            posts = emptyList(),
-                            latencyMs = latency
-                        )
-                    }
-                    val html = response.body?.string().orEmpty()
-                    if (html.isBlank() || !html.contains("tgme_widget_message")) {
-                        val isChannelPage = html.contains("tgme_channel_info") || html.contains("tgme_page_title")
-                        return@withContext ChannelScrapeResult(
-                            username = cleanUser,
-                            status = if (isChannelPage) ChannelSyncStatus.QUIET else ChannelSyncStatus.ERROR,
-                            posts = emptyList(),
-                            latencyMs = latency
-                        )
-                    }
-
-                    val parsedTitle = titleRegex.find(html)?.groupValues?.getOrNull(1)
-                        ?.let { cleanHtml(it) }
-                        ?.takeIf { it.isNotBlank() }
-                        ?: channel.title
-
-                    // Isolate each Telegram message wrapper block so missing text/nested tags never bleed across posts
-                    val chunks = html.split("""<div class="tgme_widget_message_wrap""")
-                    val maxPosts = if (cleanUser == "ukrainealarmsignal") 45 else 20
-                    val posts = chunks.drop(1).mapNotNull { chunk ->
-                        val postId = postAttrRegex.find(chunk)?.groupValues?.getOrNull(1) ?: return@mapNotNull null
-                        val rawHtml = extractMessageTextHtml(chunk) ?: return@mapNotNull null
-                        val isoDate = datetimeRegex.find(chunk)?.groupValues?.getOrNull(1) ?: return@mapNotNull null
-                        val text = cleanHtml(rawHtml)
-                        val ts = parseIsoTimestamp(isoDate)
-                        if (text.isBlank() || ts <= 0L) null
-                        else ScrapedPost(
-                            id = postId,
-                            channelUsername = cleanUser,
-                            channelTitle = parsedTitle,
-                            text = text,
-                            timestampMillis = ts
-                        )
-                    }.takeLast(maxPosts)
-
-                    ChannelScrapeResult(
+                val firstPage = fetchAndParsePage(baseUrl, cleanUser, channel.title)
+                if (firstPage.status == ChannelSyncStatus.ERROR) {
+                    return@withContext ChannelScrapeResult(
                         username = cleanUser,
-                        status = if (posts.isNotEmpty()) ChannelSyncStatus.ONLINE else ChannelSyncStatus.QUIET,
-                        posts = posts,
-                        latencyMs = latency
+                        status = ChannelSyncStatus.ERROR,
+                        posts = emptyList(),
+                        latencyMs = System.currentTimeMillis() - start
                     )
                 }
+
+                val combinedById = LinkedHashMap<String, ScrapedPost>()
+                firstPage.posts.forEach { combinedById[it.id] = it }
+
+                // Paginate older messages for authoritative @UkraineAlarmSignal so long-running oblast/raion alerts are never missed
+                if (cleanUser == "ukrainealarmsignal") {
+                    var beforeId = firstPage.minNumericId
+                    val cutoff24h = System.currentTimeMillis() - 24 * 60 * 60_000L
+                    var page = 1
+                    while (beforeId != null && beforeId > 1L && page < 4) {
+                        val oldestSoFar = combinedById.values.minOfOrNull { it.timestampMillis } ?: Long.MAX_VALUE
+                        if (oldestSoFar < cutoff24h) break
+                        val older = fetchAndParsePage("$baseUrl?before=$beforeId", cleanUser, firstPage.channelTitle)
+                        if (older.posts.isEmpty()) break
+                        var addedAny = false
+                        for (p in older.posts) {
+                            if (!combinedById.containsKey(p.id)) {
+                                combinedById[p.id] = p
+                                addedAny = true
+                            }
+                        }
+                        if (!addedAny || older.minNumericId == null || older.minNumericId >= beforeId) break
+                        beforeId = older.minNumericId
+                        page++
+                    }
+                }
+
+                val maxPosts = if (cleanUser == "ukrainealarmsignal") 95 else 24
+                val finalPosts = combinedById.values
+                    .sortedBy { it.timestampMillis }
+                    .takeLast(maxPosts)
+
+                ChannelScrapeResult(
+                    username = cleanUser,
+                    status = if (finalPosts.isNotEmpty()) ChannelSyncStatus.ONLINE else firstPage.status,
+                    posts = finalPosts,
+                    latencyMs = System.currentTimeMillis() - start
+                )
             } catch (_: Exception) {
                 ChannelScrapeResult(
                     username = cleanUser,
@@ -140,6 +131,72 @@ class TelegramChannelScraper {
                 )
             }
         }
+
+    private fun fetchAndParsePage(
+        url: String,
+        cleanUser: String,
+        fallbackTitle: String
+    ): ParsedHtmlPage {
+        val request = Request.Builder()
+            .url(url)
+            .header(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+            )
+            .header("Accept-Language", "uk-UA,uk;q=0.9,ru-RU;q=0.8,en;q=0.7")
+            .header("Cache-Control", "no-cache, no-store")
+            .header("Pragma", "no-cache")
+            .build()
+
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                return ParsedHtmlPage(fallbackTitle, ChannelSyncStatus.ERROR, emptyList(), null)
+            }
+            val html = response.body?.string().orEmpty()
+            if (html.isBlank() || !html.contains("tgme_widget_message")) {
+                val isChannelPage = html.contains("tgme_channel_info") || html.contains("tgme_page_title")
+                return ParsedHtmlPage(
+                    channelTitle = fallbackTitle,
+                    status = if (isChannelPage) ChannelSyncStatus.QUIET else ChannelSyncStatus.ERROR,
+                    posts = emptyList(),
+                    minNumericId = null
+                )
+            }
+
+            val parsedTitle = titleRegex.find(html)?.groupValues?.getOrNull(1)
+                ?.let { cleanHtml(it) }
+                ?.takeIf { it.isNotBlank() }
+                ?: fallbackTitle
+
+            val chunks = html.split("""<div class="tgme_widget_message_wrap""")
+            var minId: Long? = null
+            val posts = chunks.drop(1).mapNotNull { chunk ->
+                val postId = postAttrRegex.find(chunk)?.groupValues?.getOrNull(1) ?: return@mapNotNull null
+                val numId = postId.substringAfterLast('/').toLongOrNull()
+                if (numId != null && (minId == null || numId < minId!!)) {
+                    minId = numId
+                }
+                val rawHtml = extractMessageTextHtml(chunk) ?: return@mapNotNull null
+                val isoDate = datetimeRegex.find(chunk)?.groupValues?.getOrNull(1) ?: return@mapNotNull null
+                val text = cleanHtml(rawHtml)
+                val ts = parseIsoTimestamp(isoDate)
+                if (text.isBlank() || ts <= 0L) null
+                else ScrapedPost(
+                    id = postId,
+                    channelUsername = cleanUser,
+                    channelTitle = parsedTitle,
+                    text = text,
+                    timestampMillis = ts
+                )
+            }
+            return ParsedHtmlPage(
+                channelTitle = parsedTitle,
+                status = if (posts.isNotEmpty()) ChannelSyncStatus.ONLINE else ChannelSyncStatus.QUIET,
+                posts = posts,
+                minNumericId = minId
+            )
+        }
+    }
 
     private fun extractMessageTextHtml(chunk: String): String? {
         val startMatch = textDivStartRegex.find(chunk) ?: return null
