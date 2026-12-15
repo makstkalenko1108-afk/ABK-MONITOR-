@@ -63,15 +63,21 @@ import com.example.data.geo.OblastPolygonsData
 import com.example.data.geo.OsmBoundaryCache
 import com.example.data.geo.RaionBoundariesData
 import com.example.data.geo.RaionBoundary
+import com.example.data.model.HeatmapPoint
 import com.example.data.model.HomeLocation
 import com.example.data.model.HomeRelevance
 import com.example.data.model.MapLayersConfig
+import com.example.data.model.MotionCue
 import com.example.data.model.RadarTarget
 import com.example.data.model.RaionStatus
 import com.example.data.model.RegionAlertState
 import com.example.data.model.RegionStatus
+import com.example.data.model.TacticalEventMarker
 import com.example.data.telegram.TargetGeoParser
 import com.example.ui.MapFocusRequest
+import java.text.SimpleDateFormat
+import java.util.Date
+import kotlin.math.abs
 import com.example.ui.theme.InterFontFamily
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LightMapAlertFill
@@ -209,6 +215,10 @@ fun RadarMapCanvas(
     rulerPointA: LatLon? = null,
     rulerPointB: LatLon? = null,
     onRulerTap: ((LatLon) -> Unit)? = null,
+    tacticalEvents: List<TacticalEventMarker> = emptyList(),
+    heatmapPoints: List<HeatmapPoint> = emptyList(),
+    followedTargetId: String? = null,
+    onBreakFollowMode: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -227,10 +237,12 @@ fun RadarMapCanvas(
 
     val textMeasurer = rememberTextMeasurer()
 
-    // Smooth coordinate glide state across target updates + zero-allocation clustering buffers
+    // Smooth coordinate + heading glide state across target updates + zero-allocation clustering buffers
     val glideAnim = remember { Animatable(1f) }
     val prevCoordByTrack = remember { mutableStateMapOf<String, LatLon>() }
     val currentCoordSnapshot = remember { mutableMapOf<String, LatLon>() }
+    val prevHeadingByTrack = remember { mutableStateMapOf<String, Float>() }
+    val currentHeadingSnapshot = remember { mutableMapOf<String, Float>() }
     val clusterScreenX = remember { FloatArray(128) }
     val clusterScreenY = remember { FloatArray(128) }
     val clusterUnits = remember { IntArray(128) }
@@ -457,18 +469,29 @@ fun RadarMapCanvas(
                 compact
             }
             val trackNo = String.format(Locale.US, "Ц-%02d", idx + 1)
+            val sourceTag = "[${target.sourceKind.badgeShort}]"
             val speedKmh = target.calculatedSpeedKmh
-            val downedPrefix = if (target.isDowned) "ЗБИТО? " else ""
+            val downedPrefix = when {
+                target.isDowned -> "ЗБИТО? "
+                target.isFalling -> "ПАДАЄ! "
+                else -> ""
+            }
+            val altM = target.effectiveAltitudeMeters
+            val altShort = if (altM >= 1000) {
+                "${String.format(Locale.US, "%.1f", altM / 1000f)}км"
+            } else {
+                "${altM}м"
+            }
             val hdgText = target.headingDegrees?.let { deg ->
                 val norm = ((deg.roundToInt() % 360) + 360) % 360
                 " ${String.format(Locale.US, "%03d°", norm)}"
             } ?: target.headingLabel?.take(5)?.let { " $it" }.orEmpty()
             val line2 = if (speedKmh > 0) {
-                "$downedPrefix${speedKmh}км/г$hdgText"
+                "$downedPrefix${speedKmh}км/г$hdgText • $altShort"
             } else {
-                "$downedPrefix${target.locationLabel.take(12)}"
+                "$downedPrefix${target.locationLabel.take(11)} • $altShort"
             }
-            val formulaText = "$trackNo $qtyPrefix\n$line2"
+            val formulaText = "$trackNo $qtyPrefix $sourceTag\n$line2"
             val formulaLayout = textMeasurer.measure(formulaText, formulaStyle)
 
             val nowPrep = System.currentTimeMillis()
@@ -490,32 +513,90 @@ fun RadarMapCanvas(
         }
     }
 
+    val preparedEvents = remember(tacticalEvents, textMeasurer) {
+        val evtStyle = TextStyle(
+            fontFamily = JetBrainsMonoFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 8.sp,
+            color = TextPrimary
+        )
+        val timeFmt = SimpleDateFormat("HH:mm", Locale.US)
+        tacticalEvents.map { evt ->
+            val shortKind = when (evt.kind) {
+                com.example.data.model.TacticalEventKind.DOWNED -> "ЗБИТО"
+                com.example.data.model.TacticalEventKind.AIR_DEFENSE_WORK -> "ППО"
+                com.example.data.model.TacticalEventKind.EXPLOSION_IMPACT -> "ПРИЛІТ"
+                com.example.data.model.TacticalEventKind.FALLING_IMPACT -> "ПАДІННЯ"
+            }
+            val timeStr = timeFmt.format(Date(evt.timestampMillis))
+            val lbl = "$timeStr • $shortKind"
+            Triple(evt, toPlanarOffset(evt.coordinate.lat, evt.coordinate.lon), textMeasurer.measure(lbl, evtStyle))
+        }
+    }
+
+    val preparedHeatmap = remember(heatmapPoints) {
+        heatmapPoints.map { hp -> toPlanarOffset(hp.coordinate.lat, hp.coordinate.lon) to hp }
+    }
+
     LaunchedEffect(preparedTargets) {
         var anyMoved = false
         val nextSnapshot = HashMap<String, LatLon>(preparedTargets.size)
+        val nextHeadings = HashMap<String, Float>(preparedTargets.size)
         for (pt in preparedTargets) {
             val newCoord = pt.target.coordinate
             nextSnapshot[pt.stableTrackKey] = newCoord
             val oldCoord = currentCoordSnapshot[pt.stableTrackKey]
-            if (oldCoord != null && GeoMath.distanceKm(oldCoord, newCoord) > 0.25) {
+            val segBearing = if (oldCoord != null && GeoMath.distanceKm(oldCoord, newCoord) > 0.25) {
                 prevCoordByTrack[pt.stableTrackKey] = oldCoord
                 anyMoved = true
+                GeoMath.bearingDegrees(oldCoord, newCoord)
             } else {
                 prevCoordByTrack.remove(pt.stableTrackKey)
+                null
+            }
+
+            val oldHdg = currentHeadingSnapshot[pt.stableTrackKey]
+            val targetHdg = pt.target.headingDegrees ?: segBearing
+            if (targetHdg != null) {
+                nextHeadings[pt.stableTrackKey] = targetHdg
+                if (oldHdg != null && abs(oldHdg - targetHdg) > 2f) {
+                    prevHeadingByTrack[pt.stableTrackKey] = oldHdg
+                } else {
+                    prevHeadingByTrack.remove(pt.stableTrackKey)
+                }
             }
         }
         prevCoordByTrack.keys.retainAll(nextSnapshot.keys)
+        prevHeadingByTrack.keys.retainAll(nextSnapshot.keys)
         currentCoordSnapshot.clear()
         currentCoordSnapshot.putAll(nextSnapshot)
+        currentHeadingSnapshot.clear()
+        currentHeadingSnapshot.putAll(nextHeadings)
 
         if (anyMoved) {
             glideAnim.snapTo(0f)
             glideAnim.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 950, easing = FastOutSlowInEasing)
+                animationSpec = tween(durationMillis = 1050, easing = FastOutSlowInEasing)
             )
         } else if (glideAnim.value < 1f) {
             glideAnim.snapTo(1f)
+        }
+    }
+
+    LaunchedEffect(followedTargetId, preparedTargets, canvasSize) {
+        if (followedTargetId != null && canvasSize.width > 0 && canvasSize.height > 0) {
+            val followed = preparedTargets.firstOrNull { it.target.id == followedTargetId } ?: return@LaunchedEffect
+            val targetZoom = zoomState.floatValue.coerceAtLeast(2.4f).coerceIn(MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM)
+            val baseScale = min(canvasSize.width.toFloat(), canvasSize.height.toFloat() * 1.18f)
+            val mapH = baseScale * MERCATOR_HEIGHT_RATIO
+            val mapOriginX = (canvasSize.width - baseScale) / 2f
+            val mapOriginY = (canvasSize.height - mapH) / 2f
+            val planar = toPlanarOffset(followed.target.coordinate.lat, followed.target.coordinate.lon)
+            val basePoint = Offset(mapOriginX + planar.x * baseScale, mapOriginY + planar.y * baseScale)
+            val centerScreen = Offset(canvasSize.width / 2f, canvasSize.height / 2f)
+            val targetPan = centerScreen - (basePoint - centerScreen) * targetZoom - centerScreen
+            animateCameraTo(targetZoom, targetPan)
         }
     }
 
@@ -650,6 +731,7 @@ fun RadarMapCanvas(
     val currentOnZoomChanged by rememberUpdatedState(onZoomChanged)
     val currentIsRulerActive by rememberUpdatedState(isRulerActive)
     val currentOnRulerTap by rememberUpdatedState(onRulerTap)
+    val currentOnBreakFollowMode by rememberUpdatedState(onBreakFollowMode)
 
     // Pre-created PathEffects
     val dashSelection = remember { PathEffect.dashPathEffect(floatArrayOf(6f, 4f)) }
@@ -668,6 +750,9 @@ fun RadarMapCanvas(
             .onSizeChanged { canvasSize = it }
             .pointerInput(Unit) {
                 detectTransformGestures { centroid, pan, gestureZoom, _ ->
+                    if (abs(pan.x) > 4f || abs(pan.y) > 4f) {
+                        currentOnBreakFollowMode()
+                    }
                     val oldZoom = zoomState.floatValue
                     val newZoom = (oldZoom * gestureZoom).coerceIn(MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM)
                     val center = Offset(size.width / 2f, size.height / 2f)
@@ -1006,6 +1091,11 @@ fun RadarMapCanvas(
                     }
                 }
 
+                // 7b. Weekly 7-Day Threat Heatmap Layer (when enabled in Analytics/Layers)
+                if (layers.showWeeklyHeatmap && preparedHeatmap.isNotEmpty()) {
+                    drawHeatmapOverlay(planarPoints = preparedHeatmap, invScale = invScale)
+                }
+
                 // 8. Oblast Borders (draw kyiv_city after kyiv_oblast so enclave border stays sharp)
                 if (layers.showOblastBorders || (layers.showNationalBorder && staticGeo.hasOsmOblastPolygons)) {
                     val orderedOblasts = staticGeo.oblasts.sortedBy { if (it.oblast.id == "kyiv_city") 1 else 0 }
@@ -1327,6 +1417,7 @@ fun RadarMapCanvas(
                     }
 
                     // Screen-space clustering at overview zoom (z < 1.85f) to avoid overlapping target stacks
+                    val nowDrawMillis = System.currentTimeMillis()
                     val clusterThresholdPx = 34.dp.toPx()
                     val shouldCluster = z < 1.85f
                     var clusterCount = 0
@@ -1339,10 +1430,26 @@ fun RadarMapCanvas(
                         val motionState = computeTargetMotionState(target, activeMotion, animateTargetMotion)
                         val rawDisplay = motionState.coord
                         val prevCoord = prevCoordByTrack[pt.stableTrackKey]
-                        val smoothCoord = if (glideT < 0.999f && prevCoord != null) {
+
+                        // Curved Bezier interpolation between prevCoord & newCoord + MotionCue timing
+                        val flyProgress = when (target.motionCue) {
+                            MotionCue.NEXT_CITY_FLY_FIRST -> easeOutCubic((glideT / 0.80f).coerceIn(0f, 1f))
+                            MotionCue.TOWARD_ARROW_FIRST -> easeOutCubic(((glideT - 0.30f) / 0.70f).coerceIn(0f, 1f))
+                            else -> glideT
+                        }
+                        val smoothCoord = if (flyProgress < 0.999f && prevCoord != null) {
+                            val midLat = (prevCoord.lat + rawDisplay.lat) * 0.5
+                            val midLon = (prevCoord.lon + rawDisplay.lon) * 0.5
+                            val dLat = rawDisplay.lat - prevCoord.lat
+                            val dLon = rawDisplay.lon - prevCoord.lon
+                            val sign = if (i % 2 == 0) 0.14 else -0.14
+                            val ctrlLat = midLat - dLon * sign
+                            val ctrlLon = midLon + dLat * sign
+                            val omt = 1.0 - flyProgress
+                            val t = flyProgress.toDouble()
                             LatLon(
-                                lat = prevCoord.lat + (rawDisplay.lat - prevCoord.lat) * glideT,
-                                lon = prevCoord.lon + (rawDisplay.lon - prevCoord.lon) * glideT
+                                lat = omt * omt * prevCoord.lat + 2.0 * omt * t * ctrlLat + t * t * rawDisplay.lat,
+                                lon = omt * omt * prevCoord.lon + 2.0 * omt * t * ctrlLon + t * t * rawDisplay.lon
                             )
                         } else {
                             rawDisplay
@@ -1407,27 +1514,78 @@ fun RadarMapCanvas(
                         }
                     }
 
-                    val tagScale = 0.85f + 0.14f * scaleFactor
                     var selectedScreenPos: Offset? = null
                     for (c in 0 until clusterCount) {
                         val idx = clusterLeadIdx[c]
                         val pt = preparedTargets[idx]
                         val target = pt.target
-                        val pos = Offset(clusterScreenX[c], clusterScreenY[c])
+                        val rawPos = Offset(clusterScreenX[c], clusterScreenY[c])
+                        val isFalling = target.isFalling || target.motionCue == MotionCue.FALLING
+                        val pos = if (isFalling) {
+                            rawPos + Offset(0f, sin(pulse * 6.28318f) * 3.5f + 2.5f)
+                        } else {
+                            rawPos
+                        }
                         val groupedUnits = clusterUnits[c]
                         val isSelected = target.id == selectedTargetId
                         if (isSelected) {
                             selectedScreenPos = pos
                         }
                         val threatColor = target.threatType.color
+                        val trailColor = speedToTrailColor(target.calculatedSpeedKmh, threatColor)
                         val highlightTarget = pt.relevance?.isRelevant == true
-                        val motionState = computeTargetMotionState(target, activeMotion, animateTargetMotion)
                         val blinkWave = if (target.isDowned) {
                             0.18f + 0.82f * (0.5f + 0.5f * sin(pulse * 6.28318f * 2.0f))
                         } else {
                             1f
                         }
-                        val glyphAlpha = (if (isSelected) 1f else motionState.opacity) * blinkWave
+                        val ageMin = ((nowDrawMillis - target.lastSeenMillis).coerceAtLeast(0L)) / 60_000f
+                        val stalenessAlpha = if (!target.isDowned && !isSelected) {
+                            (1f - ((ageMin - 3f).coerceAtLeast(0f) / 22f) * 0.62f).coerceIn(0.38f, 1f)
+                        } else {
+                            1f
+                        }
+                        val glyphAlpha = stalenessAlpha * blinkWave
+
+                        // Dashed line between previous reported point and latest point (even without selection)
+                        if (pt.waypointPlanar.size >= 2) {
+                            val prevScreenPt = proj.toScreen(pt.waypointPlanar[pt.waypointPlanar.lastIndex - 1])
+                            drawDashedLastSegment(
+                                prevPoint = prevScreenPt,
+                                latestPoint = pos,
+                                color = trailColor,
+                                alpha = (if (isSelected) 0.92f else 0.54f) * glyphAlpha
+                            )
+                        }
+
+                        // Pulsing ring on latest point
+                        if (!target.isDowned) {
+                            drawLatestPointPulseRing(
+                                center = pos,
+                                color = threatColor,
+                                pulse = pulse,
+                                scale = scaleFactor,
+                                alpha = if (pt.isFresh || isSelected) glyphAlpha else glyphAlpha * 0.55f
+                            )
+                        }
+
+                        // Destination dot pop reveal after flight when MotionCue.NEXT_CITY_FLY_FIRST
+                        if (target.motionCue == MotionCue.NEXT_CITY_FLY_FIRST && glideT >= 0.78f) {
+                            val destRevealT = ((glideT - 0.78f) / 0.22f).coerceIn(0f, 1f)
+                            val destScreen = pt.waypointPlanar.lastOrNull()?.let { proj.toScreen(it) } ?: pos
+                            drawDestinationArrivalPulse(destScreen, threatColor, destRevealT)
+                        }
+
+                        // Group / Cluster double tactical halo for quantity > 1 or grouped stack
+                        if (groupedUnits > 1) {
+                            drawGroupHalo(
+                                center = pos,
+                                color = threatColor,
+                                scale = scaleFactor,
+                                pulse = pulse,
+                                alpha = glyphAlpha
+                            )
+                        }
 
                         if (isSelected) {
                             drawSelectedTargetReticle(
@@ -1450,59 +1608,78 @@ fun RadarMapCanvas(
                                 center = pos,
                                 style = Stroke(width = 1.8f, pathEffect = dashSelection)
                             )
-                        } else {
-                            val ringAlpha = (if (pt.isFresh) (1f - pulse) * 0.46f else (1f - pulse) * 0.24f) * glyphAlpha
-                            val ringRadius = (if (pt.isFresh) 14f + pulse * 19f else 13f + pulse * 14f) * scaleFactor.coerceAtMost(1.35f)
-                            drawCircle(
-                                color = threatColor.copy(alpha = ringAlpha),
-                                radius = ringRadius,
-                                center = pos,
-                                style = Stroke(width = if (pt.isFresh) 1.7f else 1.3f)
-                            )
                         }
 
-                        val liveHeading = motionState.headingDeg ?: target.headingDegrees
+                        // Smoothly interpolated heading + nose-dive tilt when falling
+                        val targetHeading = target.headingDegrees
+                        val prevHdg = prevHeadingByTrack[pt.stableTrackKey]
+                        val smoothHeading = if (targetHeading != null && prevHdg != null && glideT < 0.999f) {
+                            lerpAngleDegrees(prevHdg, targetHeading, glideT)
+                        } else {
+                            targetHeading
+                        }
+                        val renderHeading = if (isFalling) {
+                            ((smoothHeading ?: 45f) + 52f + sin(pulse * 12.566f) * 8f)
+                        } else {
+                            smoothHeading
+                        }
 
-                        // Curved directional chevron wake + forward intercept beam ONLY when selected (tap target)
-                        if (isSelected && layers.showTrajectoryVectors && liveHeading != null) {
-                            val trailLen = (64f + target.threatType.priority * 10f) *
+                        // MotionCue.TOWARD_ARROW_FIRST: extend projected forward arrow FIRST (0f..0.48f), then move target
+                        if (target.motionCue == MotionCue.TOWARD_ARROW_FIRST && smoothHeading != null && layers.showTrajectoryVectors) {
+                            val arrowGrow = easeOutCubic((glideT / 0.48f).coerceIn(0f, 1f))
+                            val cueLen = 58f * arrowGrow * scaleFactor.coerceIn(0.85f, 1.25f)
+                            if (cueLen > 4f) {
+                                drawTrajectoryVector(
+                                    origin = pos,
+                                    headingDeg = smoothHeading,
+                                    color = trailColor,
+                                    lengthPx = cueLen
+                                )
+                            }
+                        }
+
+                        // Speed-colored curved contrail behind moving targets (richer + forward beam on selection)
+                        if (layers.showTrajectoryVectors && smoothHeading != null) {
+                            val trailLen = (if (isSelected) 64f else 36f) *
                                 z.coerceIn(0.85f, 1.70f) *
                                 scaleFactor.coerceIn(0.85f, 1.25f)
                             drawCurvedChevronTrail(
                                 head = pos,
-                                headingDeg = liveHeading,
-                                color = threatColor,
+                                headingDeg = smoothHeading,
+                                color = trailColor.copy(alpha = (if (isSelected) 0.95f else 0.56f) * glyphAlpha),
                                 lengthPx = trailLen,
                                 curveBendSign = if (idx % 2 == 0) 1f else -1f,
                                 wavePhase = pulse
                             )
                             val isFast = target.calculatedSpeedKmh >= 650 || target.isHighSpeed || target.isReactiveUav
-                            if (layers.showPredictionCones && target.calculatedSpeedKmh > 0) {
+                            if (layers.showPredictionCones && target.calculatedSpeedKmh > 0 && isSelected) {
                                 val beamLen = (if (isFast) 94f else 62f) *
                                     z.coerceIn(0.90f, 1.65f) *
                                     scaleFactor.coerceIn(0.90f, 1.25f)
                                 drawForwardInterceptBeam(
                                     origin = pos,
-                                    headingDeg = liveHeading,
-                                    color = threatColor,
+                                    headingDeg = smoothHeading,
+                                    color = trailColor,
                                     beamLenPx = beamLen,
                                     isFastThreat = isFast,
                                     pulse = pulse
                                 )
-                            } else {
-                                drawTrajectoryVector(
-                                    origin = pos,
-                                    headingDeg = liveHeading,
-                                    color = threatColor,
-                                    lengthPx = trailLen * 0.48f
-                                )
                             }
+                        }
+
+                        if (isFalling) {
+                            drawFallingEmberEffect(
+                                center = pos,
+                                pulse = pulse,
+                                scale = scaleFactor,
+                                alpha = glyphAlpha
+                            )
                         }
 
                         drawTargetGlyph(
                             center = pos,
                             threatType = target.threatType,
-                            headingDeg = liveHeading ?: 45f,
+                            headingDeg = renderHeading ?: 45f,
                             color = threatColor,
                             scale = scaleFactor * 0.92f,
                             alpha = glyphAlpha,
@@ -1517,7 +1694,7 @@ fun RadarMapCanvas(
                             drawLine(xColor, Offset(pos.x + cr, pos.y - cr), Offset(pos.x - cr, pos.y + cr), strokeWidth = 2.0f, cap = StrokeCap.Round)
                         }
 
-                        // Dark circular count badge ("5") for multi-unit or clustered threats (icons only — tap target for info)
+                        // Dark circular count badge ("5") for multi-unit or clustered threats
                         if (groupedUnits > 1 && !isSelected) {
                             drawClusterBadge(
                                 center = pos + Offset(11.5f * scaleFactor.coerceAtMost(1.35f), 11.5f * scaleFactor.coerceAtMost(1.35f)),
@@ -1526,7 +1703,7 @@ fun RadarMapCanvas(
                             )
                         }
 
-                        // Compact track formula callout ("Ц-01 БпЛА / 210км/г 245°")
+                        // Compact track formula callout ("Ц-01 БпЛА [ОПЕР] / 210км/г 245° • 280м")
                         if (layers.showVirazhFormulas && !isSelected && z >= 0.85f) {
                             pt.formulaLayout?.let { fLayout ->
                                 drawVirazhTargetFormula(
@@ -1539,6 +1716,21 @@ fun RadarMapCanvas(
                                 )
                             }
                         }
+                    }
+
+                    // Draw timestamped Tactical Events (Falling, Downed, Air Defense Work, Explosion/Impact)
+                    for ((evt, planarEvt, evtLabelLayout) in preparedEvents) {
+                        val evtPos = proj.toScreen(planarEvt)
+                        if (!isInsideCanvas(evtPos, size, margin = 80f)) continue
+                        val ttl = (evt.expiresAtMillis - evt.timestampMillis).coerceAtLeast(1L).toFloat()
+                        val lifeRatio = ((evt.expiresAtMillis - nowDrawMillis).coerceAtLeast(0L) / ttl).coerceIn(0.08f, 1f)
+                        drawTacticalEventMarkerOnMap(
+                            center = evtPos,
+                            kind = evt.kind,
+                            lifeRatio = lifeRatio,
+                            pulse = pulse,
+                            labelLayout = if (z >= 1.15f) evtLabelLayout else null
+                        )
                     }
 
                     // Selected target-to-home dashed tactical range tether & distance pill

@@ -21,17 +21,22 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.Height
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocationCity
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Navigation
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Straighten
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -69,6 +74,8 @@ import com.example.data.model.RadarTarget
 import com.example.data.model.RaionStatus
 import com.example.data.model.RegionAlertState
 import com.example.data.model.RegionStatus
+import com.example.data.model.TargetSourceKind
+import com.example.data.model.TargetTurnTrend
 import com.example.data.telegram.TargetGeoParser
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.RadarAmber
@@ -94,6 +101,9 @@ import kotlin.math.roundToInt
 fun TargetDetailCard(
     target: RadarTarget,
     homeLocation: HomeLocation,
+    isFollowed: Boolean = false,
+    onToggleFollow: (RadarTarget) -> Unit = {},
+    onEditTarget: (RadarTarget) -> Unit = {},
     onShareToChat: (RadarTarget) -> Unit,
     onClose: () -> Unit
 ) {
@@ -206,32 +216,32 @@ fun TargetDetailCard(
                         }
                     }
 
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val sourceAccent = if (target.sourceKind == TargetSourceKind.OPERATOR_HUMAN) RadarGreen else RadarCyan
                         Surface(
-                            color = RadarCyan.copy(alpha = 0.14f),
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, RadarCyan.copy(alpha = 0.55f)),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { onShareToChat(target) }
-                                .testTag("share_target_to_chat_button")
+                            color = sourceAccent.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, sourceAccent.copy(alpha = 0.45f))
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Forum,
-                                    contentDescription = "Обговорити в чаті",
-                                    tint = RadarCyan,
-                                    modifier = Modifier.size(14.dp)
+                                    imageVector = if (target.sourceKind == TargetSourceKind.OPERATOR_HUMAN) Icons.Default.Person else Icons.Default.SmartToy,
+                                    contentDescription = target.sourceKind.labelUk,
+                                    tint = sourceAccent,
+                                    modifier = Modifier.size(12.dp)
                                 )
-                                Spacer(modifier = Modifier.width(4.dp))
                                 Text(
-                                    text = "У чат",
+                                    text = target.sourceKind.labelUk,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = RadarCyan
+                                    color = sourceAccent
                                 )
                             }
                         }
@@ -248,7 +258,122 @@ fun TargetDetailCard(
                     }
                 }
 
-                // Downed / Takedown Warning Banner
+                // Quick Tactical Actions Bar: Follow Target / Share to Chat / Edit in Operator Console
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val followAccent = if (isFollowed) RadarGreen else RadarAmber
+                    Surface(
+                        color = followAccent.copy(alpha = if (isFollowed) 0.22f else 0.12f),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, followAccent.copy(alpha = 0.60f)),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onToggleFollow(target) }
+                            .testTag("follow_target_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MyLocation,
+                                contentDescription = "Слідкувати за ціллю",
+                                tint = followAccent,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = if (isFollowed) "Стеження активне" else "Слідкувати",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = followAccent
+                            )
+                        }
+                    }
+
+                    Surface(
+                        color = RadarCyan.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, RadarCyan.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onShareToChat(target) }
+                            .testTag("share_target_to_chat_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Forum,
+                                contentDescription = "Обговорити в чаті",
+                                tint = RadarCyan,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "У чат",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = RadarCyan
+                            )
+                        }
+                    }
+
+                    Surface(
+                        color = RadarSurfaceHighlight.copy(alpha = 0.72f),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, RadarBorderSubtle),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onEditTarget(target) }
+                            .testTag("edit_target_operator_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Edit,
+                                contentDescription = "Правити в адмінці",
+                                tint = TextPrimary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Правити",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TextPrimary
+                            )
+                        }
+                    }
+                }
+
+                // Falling / Downed Warning Banner
+                if (target.isFalling) {
+                    Surface(
+                        color = ThreatUavAmber.copy(alpha = 0.20f),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, ThreatUavAmber.copy(alpha = 0.72f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("target_falling_banner")
+                    ) {
+                        Text(
+                            text = "Ціль падає / втрачає висоту — можливе падіння уламків!",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = ThreatUavAmber,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                }
                 if (target.isDowned) {
                     Surface(
                         color = ThreatBallisticRed.copy(alpha = 0.18f),
@@ -376,10 +501,47 @@ fun TargetDetailCard(
                             mono = true
                         )
                     }
+                    // Altitude chip
+                    val altMeters = target.effectiveAltitudeMeters
+                    val altText = if (altMeters >= 1000) {
+                        "Висота ${String.format(java.util.Locale.US, "%.1f", altMeters / 1000f)} км"
+                    } else {
+                        "Висота $altMeters м"
+                    }
+                    TelemetryChip(
+                        icon = Icons.Default.Height,
+                        text = altText,
+                        accent = RadarCyan,
+                        mono = true
+                    )
+                    // Time on map chip
+                    val firstHm = remember(target.firstSeenMillis) { formatTimeHm(target.firstSeenMillis) }
+                    val mapClock = formatDurationClock(nowMillis - target.firstSeenMillis)
                     TelemetryChip(
                         icon = Icons.Default.Schedule,
-                        text = "Фікс $timeStrHms • вік $ageClock • $confPct%",
+                        text = "На мапі: $mapClock (з $firstHm)",
+                        accent = RadarAmber,
+                        mono = true
+                    )
+                    // Turn Trend chip
+                    if (target.turnTrend == TargetTurnTrend.TURNING_TOWARD || target.turnTrend == TargetTurnTrend.MOVING_AWAY) {
+                        val trendColor = if (target.turnTrend == TargetTurnTrend.TURNING_TOWARD) ThreatBallisticRed else RadarGreen
+                        TelemetryChip(
+                            icon = null,
+                            text = target.turnTrend.labelUk,
+                            accent = trendColor
+                        )
+                    }
+                    TelemetryChip(
+                        icon = Icons.Default.Verified,
+                        text = "Підтв.: ${target.corroboratingChannels.size.coerceAtLeast(1)} кан. ($confPct%)",
                         accent = RadarGreen,
+                        mono = true
+                    )
+                    TelemetryChip(
+                        icon = Icons.Default.Schedule,
+                        text = "Фікс $timeStrHms • вік $ageClock",
+                        accent = TextSecondary,
                         mono = true
                     )
                 }
@@ -396,28 +558,42 @@ fun TargetDetailCard(
                     )
                 }
 
-                if (target.waypointLabels.size >= 2) {
+                if (target.waypointLabels.isNotEmpty()) {
                     Surface(
                         color = RadarSurfaceHighlight.copy(alpha = 0.55f),
                         shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(1.dp, RadarCyan.copy(alpha = 0.45f))
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Navigation,
-                                contentDescription = null,
-                                tint = RadarCyan,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Default.Navigation,
+                                    contentDescription = null,
+                                    tint = RadarCyan,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Історія маршруту (${target.waypointLabels.size})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = RadarCyan
+                                )
+                            }
+                            val trailWithTimes = target.waypointLabels.mapIndexed { idx, lbl ->
+                                val ts = target.waypointTimestampsMillis.getOrNull(idx)
+                                if (ts != null && ts > 0L) "${formatTimeHm(ts)} $lbl" else lbl
+                            }.joinToString(" → ")
                             Text(
-                                text = "Маршрут: ${target.waypointLabels.joinToString(" → ")}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = RadarCyan,
-                                maxLines = 2,
+                                text = trailWithTimes,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                color = TextPrimary,
+                                maxLines = 3,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }

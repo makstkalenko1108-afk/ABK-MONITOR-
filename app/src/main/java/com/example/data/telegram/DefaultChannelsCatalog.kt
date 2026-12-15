@@ -54,6 +54,7 @@ object DefaultChannelsCatalog {
         ch("truexanewsua", "Труха Україна", ChannelCategory.NATIONAL, null, 1.05f),
 
         // === РЕГІОНАЛЬНІ СЕКТОРИ ===
+        ch("chyste_nebo_kyiv", "Чисте небо Київська область", ChannelCategory.REGIONAL, "kyiv_oblast", 1.70f, enabled = true),
         ch("kyiv_operativ", "Київ Оперативний", ChannelCategory.REGIONAL, "kyiv_city", 1.15f),
         ch("kyiv_radar_monitor", "Радар Київ / Область", ChannelCategory.REGIONAL, "kyiv_oblast", 1.2f),
         ch("kharkiv_life", "Харків Life", ChannelCategory.REGIONAL, "kharkiv", 1.15f),

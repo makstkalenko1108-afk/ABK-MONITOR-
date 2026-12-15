@@ -343,7 +343,31 @@ fun ActiveThreatsDrawerSheet(
                                                     )
                                                 }
                                             }
-                                            if (target.isDowned) {
+                                            val srcColor = if (target.sourceKind == com.example.data.model.TargetSourceKind.OPERATOR_HUMAN) RadarGreen else RadarCyan
+                                            Surface(
+                                                color = srcColor.copy(alpha = 0.14f),
+                                                shape = RoundedCornerShape(6.dp),
+                                                border = BorderStroke(1.dp, srcColor.copy(alpha = 0.42f))
+                                            ) {
+                                                Text(
+                                                    text = target.sourceKind.badgeShort,
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontFamily = JetBrainsMonoFontFamily
+                                                    ),
+                                                    color = srcColor,
+                                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                            if (target.isFalling) {
+                                                Text(
+                                                    text = "• ПАДАЄ!",
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontFamily = JetBrainsMonoFontFamily
+                                                    ),
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = ThreatUavAmber
+                                                )
+                                            } else if (target.isDowned) {
                                                 Text(
                                                     text = "• ЗБИТО?",
                                                     style = MaterialTheme.typography.labelSmall.copy(
@@ -353,15 +377,17 @@ fun ActiveThreatsDrawerSheet(
                                                     color = ThreatBallisticRed
                                                 )
                                             }
-                                            if (target.calculatedSpeedKmh > 0) {
-                                                Text(
-                                                    text = "~${target.calculatedSpeedKmh} км/г",
-                                                    style = MaterialTheme.typography.labelSmall.copy(
-                                                        fontFamily = JetBrainsMonoFontFamily
-                                                    ),
-                                                    color = TextMuted
-                                                )
-                                            }
+                                            val altMeters = target.effectiveAltitudeMeters
+                                            val altShort = if (altMeters >= 1000) "${altMeters / 1000}км" else "${altMeters}м"
+                                            Text(
+                                                text = if (target.calculatedSpeedKmh > 0) {
+                                                    "~${target.calculatedSpeedKmh} км/г • $altShort"
+                                                } else altShort,
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontFamily = JetBrainsMonoFontFamily
+                                                ),
+                                                color = TextMuted
+                                            )
                                         }
                                         Text(
                                             text = buildString {

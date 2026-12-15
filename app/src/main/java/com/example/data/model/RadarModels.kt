@@ -17,17 +17,50 @@ enum class ThreatType(
     val shortCode: String,
     val estimatedSpeedKmh: Int,
     val color: Color,
-    val priority: Int
+    val priority: Int,
+    val defaultAltitudeMeters: Int
 ) {
-    BALLISTIC("Балістика", "БЛС", 3200, ThreatBallisticRed, 6),
-    CRUISE_MISSILE("Крилата ракета", "КР", 850, ThreatMissileOrange, 5),
-    AVIATION("Бойова авіація", "АВЦ", 1100, ThreatAviationPurple, 4),
-    AIR_ALERT("Повітряна тривога", "ТРВ", 0, ThreatBallisticRed, 3),
-    CAB_GLIDE_BOMB("КАБ / УМПБ", "КАБ", 650, ThreatCabBlue, 3),
-    UAV("Ударний БпЛА", "БпЛА", 185, ThreatUavAmber, 2),
-    RECON_DRONE("Розвід-БпЛА", "РЗВ", 120, ThreatReconTeal, 1),
-    ALL_CLEAR("Відбій / Чисто", "ЧСТ", 0, RadarGreen, 0),
-    INFO("Зведення", "ІНФ", 0, TextSecondary, 0)
+    BALLISTIC("Балістика", "БЛС", 3200, ThreatBallisticRed, 6, 42000),
+    CRUISE_MISSILE("Крилата ракета", "КР", 850, ThreatMissileOrange, 5, 140),
+    AVIATION("Бойова авіація", "АВЦ", 1100, ThreatAviationPurple, 4, 11000),
+    AIR_ALERT("Повітряна тривога", "ТРВ", 0, ThreatBallisticRed, 3, 0),
+    CAB_GLIDE_BOMB("КАБ / УМПБ", "КАБ", 650, ThreatCabBlue, 3, 8500),
+    UAV("Ударний БпЛА", "БпЛА", 185, ThreatUavAmber, 2, 280),
+    RECON_DRONE("Розвід-БпЛА", "РЗВ", 120, ThreatReconTeal, 1, 1800),
+    ALL_CLEAR("Відбій / Чисто", "ЧСТ", 0, RadarGreen, 0, 0),
+    INFO("Зведення", "ІНФ", 0, TextSecondary, 0, 0)
+}
+
+enum class TargetSourceKind(val labelUk: String, val badgeShort: String) {
+    AUTO_ROBOT("Робот", "АВТО"),
+    OPERATOR_HUMAN("Оператор", "ОПЕР")
+}
+
+enum class MotionCue {
+    STATIC,
+    NEXT_CITY_FLY_FIRST,
+    TOWARD_ARROW_FIRST,
+    FALLING
+}
+
+enum class TargetTurnTrend(val labelUk: String) {
+    TURNING_TOWARD("Повернула до вас"),
+    MOVING_AWAY("Віддаляється"),
+    STEADY("Стійкий курс")
+}
+
+enum class TacticalEventKind(val labelUk: String) {
+    FALLING_IMPACT("Падіння / Уламки"),
+    DOWNED("Ціль збито"),
+    AIR_DEFENSE_WORK("Працює ППО"),
+    EXPLOSION_IMPACT("Вибух / Приліт")
+}
+
+enum class DisputeResolutionStatus {
+    PENDING,
+    APPROVED_A,
+    APPROVED_B,
+    DISMISSED
 }
 
 enum class ChannelCategory(val labelRu: String) {
@@ -97,7 +130,13 @@ data class ParsedTelegramMessage(
     val isAirAlertNotice: Boolean = false,
     val isSimulated: Boolean = false,
     val replyToPostId: String? = null,
-    val isTakedownNotice: Boolean = false
+    val isTakedownNotice: Boolean = false,
+    val isFallingNotice: Boolean = false,
+    val isAirDefenseActive: Boolean = false,
+    val isExplosionOrImpact: Boolean = false,
+    val parsedAltitudeMeters: Int? = null,
+    val sourceKind: TargetSourceKind = TargetSourceKind.AUTO_ROBOT,
+    val motionCue: MotionCue = MotionCue.STATIC
 )
 
 data class LiveRegionAlert(
@@ -123,6 +162,8 @@ data class RadarTarget(
     val headingLabel: String?,
     val waypoints: List<LatLon> = emptyList(),
     val waypointLabels: List<String> = emptyList(),
+    val waypointTimestampsMillis: List<Long> = emptyList(),
+    val firstSeenMillis: Long = System.currentTimeMillis(),
     val lastSeenMillis: Long,
     val confidence: Float,
     val corroboratingChannels: List<String>,
@@ -139,7 +180,105 @@ data class RadarTarget(
     val isDowned: Boolean = false,
     val downedAtMillis: Long? = null,
     val calculatedSpeedKmh: Int = threatType.estimatedSpeedKmh,
-    val messageIds: List<String> = emptyList()
+    val messageIds: List<String> = emptyList(),
+    val sourceKind: TargetSourceKind = TargetSourceKind.AUTO_ROBOT,
+    val altitudeMeters: Int? = null,
+    val isFalling: Boolean = false,
+    val fallingAtMillis: Long? = null,
+    val motionCue: MotionCue = MotionCue.STATIC,
+    val turnTrend: TargetTurnTrend? = null,
+    val previousHeadingDegrees: Float? = null
+) {
+    val effectiveAltitudeMeters: Int
+        get() = altitudeMeters ?: when {
+            isReactiveUav -> 1250
+            threatType == ThreatType.UAV -> 280
+            else -> threatType.defaultAltitudeMeters
+        }
+}
+
+data class TacticalEventMarker(
+    val id: String,
+    val kind: TacticalEventKind,
+    val coordinate: LatLon,
+    val locationLabel: String,
+    val raionId: String?,
+    val oblastId: String?,
+    val timestampMillis: Long,
+    val expiresAtMillis: Long,
+    val summary: String,
+    val sourceChannel: String,
+    val sourceKind: TargetSourceKind = TargetSourceKind.AUTO_ROBOT
+)
+
+data class DisputedMessageItem(
+    val id: String,
+    val primaryMessageId: String,
+    val conflictingMessageId: String,
+    val channelA: String,
+    val channelB: String,
+    val threatTypeA: ThreatType,
+    val threatTypeB: ThreatType,
+    val cityNameA: String,
+    val cityNameB: String,
+    val summaryA: String,
+    val summaryB: String,
+    val oblastId: String?,
+    val raionId: String?,
+    val coordinate: LatLon?,
+    val timestampMillis: Long,
+    val status: DisputeResolutionStatus = DisputeResolutionStatus.PENDING
+)
+
+data class FlashEffectEvent(
+    val id: String,
+    val kind: TacticalEventKind,
+    val coordinate: LatLon,
+    val locationLabel: String,
+    val timestampMillis: Long
+)
+
+data class HeatmapPoint(
+    val coordinate: LatLon,
+    val intensity: Float,
+    val count: Int,
+    val label: String
+)
+
+data class RaionHitStat(
+    val raionId: String,
+    val raionName: String,
+    val oblastName: String,
+    val totalHits: Int,
+    val explosionCount: Int,
+    val ballisticCount: Int,
+    val uavCount: Int,
+    val center: LatLon
+)
+
+data class CorridorStat(
+    val sectorLabel: String,
+    val azimuthDegrees: Float,
+    val count: Int,
+    val sharePercent: Int
+)
+
+data class EndOfDaySummary(
+    val totalDetections: Int = 0,
+    val countsByType: Map<ThreatType, Int> = emptyMap(),
+    val topOblasts: List<Pair<String, Int>> = emptyList(),
+    val downedCount: Int = 0,
+    val pvoWorkCount: Int = 0,
+    val explosionCount: Int = 0,
+    val peakHour: Int? = null
+)
+
+data class AnalyticsSnapshot(
+    val heatmapPoints: List<HeatmapPoint> = emptyList(),
+    val topRaions: List<RaionHitStat> = emptyList(),
+    val kyivApproachCorridors: List<CorridorStat> = emptyList(),
+    val dailySummary: EndOfDaySummary = EndOfDaySummary(),
+    val timelineEventsCount24h: Int = 0
 )
 
 enum class AutoSyncHealth(val labelUk: String) {
@@ -200,7 +339,8 @@ data class MapLayersConfig(
     val showPredictionCones: Boolean = true,
     val isLightMapTheme: Boolean = false,
     val isVirazhMode: Boolean = true,
-    val showVirazhFormulas: Boolean = true
+    val showVirazhFormulas: Boolean = true,
+    val showWeeklyHeatmap: Boolean = false
 )
 
 enum class AlertSoundProfile(val labelRu: String) {

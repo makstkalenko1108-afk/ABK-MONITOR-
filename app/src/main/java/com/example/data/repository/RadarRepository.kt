@@ -1,10 +1,14 @@
 package com.example.data.repository
 
 import android.content.Context
+import com.example.data.geo.LatLon
 import com.example.data.geo.OblastPolygonsData
 import com.example.data.geo.RaionBoundariesData
 import com.example.data.local.CachedPostEntity
 import com.example.data.local.ChannelSyncStatUpdate
+import com.example.data.local.DisputedMessageEntity
+import com.example.data.local.HistoricalEventEntity
+import com.example.data.local.ManualTargetEntity
 import com.example.data.local.PersistedAlertEntity
 import com.example.data.local.RadarDatabase
 import com.example.data.local.RadarSettingsStore
@@ -13,10 +17,17 @@ import com.example.data.local.WatchlistEntity
 import com.example.data.model.ChannelCategory
 import com.example.data.model.ChannelExportDto
 import com.example.data.model.ChannelSyncStatus
+import com.example.data.model.DisputeResolutionStatus
+import com.example.data.model.DisputedMessageItem
 import com.example.data.model.LiveRegionAlert
 import com.example.data.model.MapLayersConfig
+import com.example.data.model.MotionCue
 import com.example.data.model.ParsedTelegramMessage
 import com.example.data.model.RadarSettings
+import com.example.data.model.RadarTarget
+import com.example.data.model.TacticalEventKind
+import com.example.data.model.TacticalEventMarker
+import com.example.data.model.TargetSourceKind
 import com.example.data.model.TelegramChannelInfo
 import com.example.data.model.ThreatType
 import com.example.data.telegram.AutonomousFilterBatchResult
@@ -37,6 +48,9 @@ class RadarRepository(context: Context) {
     private val watchlistDao = db.watchlistDao()
     private val postDao = db.cachedPostDao()
     private val persistedAlertDao = db.persistedAlertDao()
+    private val manualTargetDao = db.manualTargetDao()
+    private val disputedMessageDao = db.disputedMessageDao()
+    private val historicalEventDao = db.historicalEventDao()
     private val sourcePrefs = context.applicationContext.getSharedPreferences("abk_source_prefs", Context.MODE_PRIVATE)
     private val scraper = TelegramChannelScraper()
     private val settingsStore = RadarSettingsStore(context)
@@ -60,9 +74,37 @@ class RadarRepository(context: Context) {
 
     val cachedPostsFlow: Flow<List<CachedPostEntity>> = postDao.observeRecent()
 
+    val manualTargetsFlow: Flow<List<RadarTarget>> = manualTargetDao.observeActive().map { rows ->
+        rows.map { it.toRadarTarget() }
+    }
+
+    val disputedMessagesFlow: Flow<List<DisputedMessageItem>> = disputedMessageDao.observeAll().map { rows ->
+        rows.map { it.toDomain() }
+    }
+
+    val historicalEvents7dFlow: Flow<List<HistoricalEventEntity>> =
+        historicalEventDao.observeSince(0L)
+
+    suspend fun getManualTargetsOnce(): List<RadarTarget> {
+        return manualTargetDao.getActiveOnce().map { it.toRadarTarget() }
+    }
+
+    suspend fun getResolvedDisputesOnce(): Map<String, DisputeResolutionStatus> {
+        return disputedMessageDao.getResolvedOnce().associate {
+            it.id to runCatching { DisputeResolutionStatus.valueOf(it.status) }.getOrDefault(DisputeResolutionStatus.PENDING)
+        }
+    }
+
     suspend fun ensureInitialized() {
         channelDao.insertAllIgnore(DefaultChannelsCatalog.builtInChannels)
         settingsStore.ensureOsmCartoDefaultMigration()
+        if (!sourcePrefs.getBoolean("chyste_nebo_kyiv_v1", false)) {
+            DefaultChannelsCatalog.builtInChannels
+                .firstOrNull { it.username == "chyste_nebo_kyiv" }
+                ?.let { channelDao.upsert(it) }
+            channelDao.setEnabled("chyste_nebo_kyiv", true)
+            sourcePrefs.edit().putBoolean("chyste_nebo_kyiv_v1", true).apply()
+        }
         if (!sourcePrefs.getBoolean("ukraine_alarm_signal_only_v1", false)) {
             channelDao.setEnabled("ukrainealarmsignal", true)
             channelDao.setEnabled("air_alert_ua", false)
@@ -428,6 +470,300 @@ class RadarRepository(context: Context) {
         }
     }
 
+    suspend fun saveManualTarget(
+        target: RadarTarget,
+        notes: String = "",
+        isExplosion: Boolean = false,
+        isAirDefense: Boolean = false,
+        operatorName: String = "Оператор"
+    ) {
+        val now = System.currentTimeMillis()
+        val existing = manualTargetDao.getById(target.id)
+        val mergedWaypoints = if (existing != null) {
+            val prevWps = decodeWaypoints(existing.waypointsEncoded).toMutableList()
+            val last = prevWps.lastOrNull()?.first
+            if (last == null || com.example.data.geo.GeoMath.distanceKm(last, target.coordinate) >= 0.8) {
+                prevWps.add(Triple(target.coordinate, target.locationLabel, now))
+            }
+            prevWps
+        } else if (target.waypoints.isNotEmpty()) {
+            target.waypoints.mapIndexed { idx, pt ->
+                Triple(
+                    pt,
+                    target.waypointLabels.getOrNull(idx) ?: target.locationLabel,
+                    target.waypointTimestampsMillis.getOrNull(idx) ?: now
+                )
+            }
+        } else {
+            listOf(Triple(target.coordinate, target.locationLabel, now))
+        }
+
+        val entity = ManualTargetEntity(
+            id = target.id,
+            threatType = target.threatType.name,
+            quantity = target.quantity.coerceIn(1, 50),
+            cityId = target.cityId,
+            raionId = target.raionId,
+            oblastId = target.oblastId,
+            locationLabel = target.locationLabel,
+            lat = target.coordinate.lat,
+            lon = target.coordinate.lon,
+            destinationCityId = target.targetCityId,
+            destinationLabel = target.destinationLabel,
+            headingDegrees = target.headingDegrees,
+            altitudeMeters = target.altitudeMeters,
+            speedKmh = target.calculatedSpeedKmh,
+            notes = notes.ifBlank { target.latestSummary },
+            isDowned = target.isDowned,
+            isFalling = target.isFalling,
+            isExplosion = isExplosion,
+            isAirDefense = isAirDefense,
+            motionCue = target.motionCue.name,
+            waypointsEncoded = encodeWaypoints(mergedWaypoints),
+            operatorName = operatorName,
+            createdAtMillis = existing?.createdAtMillis ?: target.firstSeenMillis,
+            updatedAtMillis = now,
+            isActive = true
+        )
+        manualTargetDao.upsert(entity)
+
+        // Immediately persist tactical event / track into history too
+        val histRows = mutableListOf(
+            HistoricalEventEntity(
+                id = "op_trk_${entity.id}_$now",
+                trackId = entity.id,
+                threatType = entity.threatType,
+                eventKind = "TRACK",
+                quantity = entity.quantity,
+                lat = entity.lat,
+                lon = entity.lon,
+                headingDegrees = entity.headingDegrees,
+                speedKmh = entity.speedKmh,
+                altitudeMeters = entity.altitudeMeters ?: target.effectiveAltitudeMeters,
+                oblastId = entity.oblastId,
+                raionId = entity.raionId,
+                cityId = entity.cityId,
+                locationLabel = entity.locationLabel,
+                destinationLabel = entity.destinationLabel,
+                sourceChannel = operatorName,
+                sourceKind = TargetSourceKind.OPERATOR_HUMAN.name,
+                summary = entity.notes,
+                timestampMillis = now
+            )
+        )
+        val specialKind = when {
+            isExplosion -> TacticalEventKind.EXPLOSION_IMPACT
+            isAirDefense -> TacticalEventKind.AIR_DEFENSE_WORK
+            target.isFalling -> TacticalEventKind.FALLING_IMPACT
+            target.isDowned -> TacticalEventKind.DOWNED
+            else -> null
+        }
+        if (specialKind != null) {
+            histRows.add(
+                HistoricalEventEntity(
+                    id = "op_evt_${specialKind.name}_${entity.id}_$now",
+                    trackId = entity.id,
+                    threatType = entity.threatType,
+                    eventKind = specialKind.name,
+                    quantity = entity.quantity,
+                    lat = entity.lat,
+                    lon = entity.lon,
+                    headingDegrees = entity.headingDegrees,
+                    speedKmh = entity.speedKmh,
+                    altitudeMeters = entity.altitudeMeters ?: target.effectiveAltitudeMeters,
+                    oblastId = entity.oblastId,
+                    raionId = entity.raionId,
+                    cityId = entity.cityId,
+                    locationLabel = entity.locationLabel,
+                    destinationLabel = entity.destinationLabel,
+                    sourceChannel = operatorName,
+                    sourceKind = TargetSourceKind.OPERATOR_HUMAN.name,
+                    summary = "${specialKind.labelUk} • ${entity.locationLabel}",
+                    timestampMillis = now
+                )
+            )
+        }
+        historicalEventDao.insertIgnore(histRows)
+    }
+
+    suspend fun deleteManualTarget(id: String) {
+        manualTargetDao.deactivate(id, System.currentTimeMillis())
+    }
+
+    suspend fun resolveDispute(disputeId: String, status: DisputeResolutionStatus) {
+        disputedMessageDao.updateStatus(disputeId, status.name)
+    }
+
+    suspend fun recordFusionHistoryAndDisputes(
+        targets: List<RadarTarget>,
+        events: List<TacticalEventMarker>,
+        disputes: List<DisputedMessageItem>,
+        nowMillis: Long
+    ) {
+        val histRows = mutableListOf<HistoricalEventEntity>()
+        targets.filter { !it.isSimulated }.forEach { t ->
+            val bucket = t.lastSeenMillis / 60_000L
+            histRows.add(
+                HistoricalEventEntity(
+                    id = "trk_${t.id}_$bucket",
+                    trackId = t.id,
+                    threatType = t.threatType.name,
+                    eventKind = "TRACK",
+                    quantity = t.quantity,
+                    lat = t.coordinate.lat,
+                    lon = t.coordinate.lon,
+                    headingDegrees = t.headingDegrees,
+                    speedKmh = t.calculatedSpeedKmh,
+                    altitudeMeters = t.effectiveAltitudeMeters,
+                    oblastId = t.oblastId,
+                    raionId = t.raionId,
+                    cityId = t.cityId,
+                    locationLabel = t.locationLabel,
+                    destinationLabel = t.destinationLabel,
+                    sourceChannel = t.corroboratingChannels.firstOrNull() ?: "abk_monitor",
+                    sourceKind = t.sourceKind.name,
+                    summary = t.latestSummary,
+                    timestampMillis = t.lastSeenMillis
+                )
+            )
+        }
+        events.forEach { ev ->
+            histRows.add(
+                HistoricalEventEntity(
+                    id = ev.id,
+                    trackId = ev.id,
+                    threatType = ThreatType.UAV.name,
+                    eventKind = ev.kind.name,
+                    quantity = 1,
+                    lat = ev.coordinate.lat,
+                    lon = ev.coordinate.lon,
+                    headingDegrees = null,
+                    speedKmh = 0,
+                    altitudeMeters = 0,
+                    oblastId = ev.oblastId,
+                    raionId = ev.raionId,
+                    cityId = null,
+                    locationLabel = ev.locationLabel,
+                    destinationLabel = null,
+                    sourceChannel = ev.sourceChannel,
+                    sourceKind = ev.sourceKind.name,
+                    summary = ev.summary,
+                    timestampMillis = ev.timestampMillis
+                )
+            )
+        }
+        if (histRows.isNotEmpty()) {
+            historicalEventDao.insertIgnore(histRows)
+        }
+        if (disputes.isNotEmpty()) {
+            disputedMessageDao.insertIgnore(
+                disputes.map { d ->
+                    DisputedMessageEntity(
+                        id = d.id,
+                        primaryMessageId = d.primaryMessageId,
+                        conflictingMessageId = d.conflictingMessageId,
+                        channelA = d.channelA,
+                        channelB = d.channelB,
+                        threatTypeA = d.threatTypeA.name,
+                        threatTypeB = d.threatTypeB.name,
+                        cityNameA = d.cityNameA,
+                        cityNameB = d.cityNameB,
+                        summaryA = d.summaryA,
+                        summaryB = d.summaryB,
+                        oblastId = d.oblastId,
+                        raionId = d.raionId,
+                        lat = d.coordinate?.lat,
+                        lon = d.coordinate?.lon,
+                        timestampMillis = d.timestampMillis,
+                        status = d.status.name
+                    )
+                }
+            )
+        }
+        val sevenDaysAgo = nowMillis - 7L * 24 * 60 * 60_000L
+        historicalEventDao.pruneOlderThan(sevenDaysAgo)
+        disputedMessageDao.pruneOlderThan(nowMillis - 24L * 60 * 60_000L)
+        manualTargetDao.pruneInactiveOlderThan(nowMillis - 48L * 60 * 60_000L)
+    }
+
+    private fun encodeWaypoints(list: List<Triple<LatLon, String, Long>>): String {
+        return list.joinToString("|") { (pt, lbl, ts) ->
+            "${pt.lat},${pt.lon},${lbl.replace("|", " ").replace(",", " ")},$ts"
+        }
+    }
+
+    private fun decodeWaypoints(encoded: String): List<Triple<LatLon, String, Long>> {
+        if (encoded.isBlank()) return emptyList()
+        return encoded.split('|').mapNotNull { seg ->
+            val p = seg.split(',')
+            if (p.size < 4) return@mapNotNull null
+            val lat = p[0].toDoubleOrNull() ?: return@mapNotNull null
+            val lon = p[1].toDoubleOrNull() ?: return@mapNotNull null
+            val lbl = p[2]
+            val ts = p[3].toLongOrNull() ?: 0L
+            Triple(LatLon(lat, lon), lbl, ts)
+        }
+    }
+
+    private fun ManualTargetEntity.toRadarTarget(): RadarTarget {
+        val threat = runCatching { ThreatType.valueOf(threatType) }.getOrDefault(ThreatType.UAV)
+        val cue = runCatching { MotionCue.valueOf(motionCue) }.getOrDefault(
+            if (isFalling) MotionCue.FALLING else MotionCue.STATIC
+        )
+        val wps = decodeWaypoints(waypointsEncoded)
+        return RadarTarget(
+            id = id,
+            threatType = threat,
+            quantity = quantity,
+            coordinate = LatLon(lat, lon),
+            oblastId = oblastId,
+            raionId = raionId,
+            cityId = cityId,
+            targetCityId = destinationCityId,
+            locationLabel = locationLabel,
+            destinationLabel = destinationLabel,
+            headingDegrees = headingDegrees,
+            headingLabel = destinationLabel?.let { "→ $it" },
+            waypoints = wps.map { it.first }.ifEmpty { listOf(LatLon(lat, lon)) },
+            waypointLabels = wps.map { it.second }.filter { it.isNotBlank() }.distinct(),
+            waypointTimestampsMillis = wps.map { it.third },
+            firstSeenMillis = createdAtMillis,
+            lastSeenMillis = updatedAtMillis,
+            confidence = 0.99f,
+            corroboratingChannels = listOf(operatorName),
+            latestSummary = notes.ifBlank { "Внесено оператором ($locationLabel)" },
+            isDowned = isDowned,
+            downedAtMillis = if (isDowned) updatedAtMillis else null,
+            calculatedSpeedKmh = speedKmh,
+            sourceKind = TargetSourceKind.OPERATOR_HUMAN,
+            altitudeMeters = altitudeMeters,
+            isFalling = isFalling,
+            fallingAtMillis = if (isFalling) updatedAtMillis else null,
+            motionCue = cue
+        )
+    }
+
+    private fun DisputedMessageEntity.toDomain(): DisputedMessageItem {
+        return DisputedMessageItem(
+            id = id,
+            primaryMessageId = primaryMessageId,
+            conflictingMessageId = conflictingMessageId,
+            channelA = channelA,
+            channelB = channelB,
+            threatTypeA = runCatching { ThreatType.valueOf(threatTypeA) }.getOrDefault(ThreatType.UAV),
+            threatTypeB = runCatching { ThreatType.valueOf(threatTypeB) }.getOrDefault(ThreatType.UAV),
+            cityNameA = cityNameA,
+            cityNameB = cityNameB,
+            summaryA = summaryA,
+            summaryB = summaryB,
+            oblastId = oblastId,
+            raionId = raionId,
+            coordinate = if (lat != null && lon != null) LatLon(lat, lon) else null,
+            timestampMillis = timestampMillis,
+            status = runCatching { DisputeResolutionStatus.valueOf(status) }.getOrDefault(DisputeResolutionStatus.PENDING)
+        )
+    }
+
     suspend fun updateTitle(title: String) = settingsStore.updateTitle(title)
     suspend fun updateChatNickname(nickname: String) = settingsStore.updateChatNickname(nickname)
     suspend fun updateRefreshInterval(sec: Int) = settingsStore.updateRefreshInterval(sec)
@@ -439,6 +775,8 @@ class RadarRepository(context: Context) {
     suspend fun updateHomeLocation(home: com.example.data.model.HomeLocation, autoScope: Boolean = true) =
         settingsStore.updateHomeLocation(home, autoScope)
     suspend fun updateLayers(transform: (MapLayersConfig) -> MapLayersConfig) = settingsStore.updateLayers(transform)
+    suspend fun updateShowWeeklyHeatmap(enabled: Boolean) =
+        settingsStore.updateLayers { it.copy(showWeeklyHeatmap = enabled) }
     suspend fun updateAlertSettings(transform: (com.example.data.model.AlertSettings) -> com.example.data.model.AlertSettings) =
         settingsStore.updateAlertSettings(transform)
 

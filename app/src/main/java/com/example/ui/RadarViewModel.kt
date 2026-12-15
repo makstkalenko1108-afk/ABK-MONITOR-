@@ -14,27 +14,40 @@ import com.example.data.geo.OblastBoundary
 import com.example.data.geo.OblastPolygonsData
 import com.example.data.geo.RaionBoundariesData
 import com.example.data.geo.RaionBoundary
+import com.example.data.local.HistoricalEventEntity
 import com.example.data.local.WatchlistEntity
 import com.example.data.model.AlertScopeMode
 import com.example.data.model.AlertSettings
+import com.example.data.model.AnalyticsSnapshot
 import com.example.data.model.AutoSyncHealth
 import com.example.data.model.AutonomousFilterStats
+import com.example.data.model.DisputeResolutionStatus
+import com.example.data.model.DisputedMessageItem
+import com.example.data.model.FlashEffectEvent
+import com.example.data.model.HeatmapPoint
 import com.example.data.model.HomeLocation
+import com.example.data.model.LiveRegionAlert
 import com.example.data.model.MapLayersConfig
+import com.example.data.model.MotionCue
 import com.example.data.model.ParsedTelegramMessage
 import com.example.data.model.RadarSettings
 import com.example.data.model.RadarTarget
 import com.example.data.model.RaionStatus
 import com.example.data.model.RegionAlertState
 import com.example.data.model.RegionStatus
+import com.example.data.model.TacticalEventKind
+import com.example.data.model.TacticalEventMarker
+import com.example.data.model.TargetSourceKind
 import com.example.data.model.TelegramChannelInfo
 import com.example.data.model.ThreatType
+import com.example.data.repository.AnalyticsEngine
 import com.example.data.repository.SyncSummary
 import com.example.data.telegram.TargetGeoParser
 import com.example.service.RadarMonitorService
 import com.example.service.RadarSyncCoordinator
 import com.example.service.SyncUiMeta
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -46,6 +59,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -53,6 +67,15 @@ data class MapFocusRequest(
     val coordinate: LatLon,
     val zoom: Float,
     val nonce: Long = System.currentTimeMillis()
+)
+
+data class TimelinePlaybackState(
+    val isActive: Boolean = false,
+    val isPlaying: Boolean = false,
+    val timestampMillis: Long = System.currentTimeMillis(),
+    val windowStartMillis: Long = System.currentTimeMillis() - 24L * 60 * 60_000L,
+    val windowEndMillis: Long = System.currentTimeMillis(),
+    val speedMultiplier: Int = 5
 )
 
 data class RadarUiState(
@@ -68,6 +91,11 @@ data class RadarUiState(
     val parsedMessages: List<ParsedTelegramMessage> = emptyList(),
     val allTargets: List<RadarTarget> = emptyList(),
     val filteredTargets: List<RadarTarget> = emptyList(),
+    val tacticalEvents: List<TacticalEventMarker> = emptyList(),
+    val disputedMessages: List<DisputedMessageItem> = emptyList(),
+    val manualTargets: List<RadarTarget> = emptyList(),
+    val analyticsSnapshot: AnalyticsSnapshot = AnalyticsSnapshot(),
+    val heatmapPoints: List<HeatmapPoint> = emptyList(),
     val targetCountsByType: Map<ThreatType, Int> = emptyMap(),
     val cityTargetCounts: Map<String, Int> = emptyMap(),
     val regionStatuses: Map<String, RegionStatus> = emptyMap(),
@@ -83,8 +111,12 @@ data class RadarUiState(
     val selectedCity: CityBoundary? = null,
     val selectedRaion: RaionBoundary? = null,
     val selectedOblast: OblastBoundary? = null,
+    val followedTargetId: String? = null,
+    val flashEvent: FlashEffectEvent? = null,
+    val timelineState: TimelinePlaybackState = TimelinePlaybackState(),
     val focusRequest: MapFocusRequest? = null,
-    val statusBanner: String? = null
+    val statusBanner: String? = null,
+    val isOperatorUnlocked: Boolean = false
 ) {
     val homeLocation: HomeLocation
         get() = settings.homeLocation
@@ -94,6 +126,9 @@ data class RadarUiState(
 
     val homeOblastStatus: RegionStatus?
         get() = settings.homeLocation.oblastId?.let { regionStatuses[it] }
+
+    val pendingDisputesCount: Int
+        get() = disputedMessages.count { it.status == DisputeResolutionStatus.PENDING }
 }
 
 class RadarViewModel(application: Application) : AndroidViewModel(application) {
@@ -103,18 +138,41 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     private val alertEngine = coordinator.alertEngine
 
     private val syncState = coordinator.syncState
+    private val flashFlow = coordinator.latestFlashEvent
     private val filterState = MutableStateFlow<ThreatType?>(null)
     private val selectionState = MutableStateFlow(MapSelection())
+    private val followTargetState = MutableStateFlow<String?>(null)
+    private val timelineFlow = MutableStateFlow(TimelinePlaybackState())
     private val focusState = MutableStateFlow<MapFocusRequest?>(null)
     private val bannerState = MutableStateFlow<String?>(null)
+    private val operatorUnlockedState = MutableStateFlow(false)
+
+    companion object {
+        const val OPERATOR_ACCESS_CODE = "abk4308_tyv"
+    }
 
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var timelineTickerJob: Job? = null
 
     private data class MapSelection(
         val targetId: String? = null,
         val cityId: String? = null,
         val raionId: String? = null,
         val oblastId: String? = null
+    )
+
+    private data class SourcesBundle(
+        val settings: RadarSettings,
+        val channels: List<TelegramChannelInfo>,
+        val watchlist: List<WatchlistEntity>,
+        val cachedPosts: List<com.example.data.local.CachedPostEntity>,
+        val liveAlerts: List<LiveRegionAlert>
+    )
+
+    private data class OperatorAndHistoryBundle(
+        val manualTargets: List<RadarTarget>,
+        val disputes: List<DisputedMessageItem>,
+        val historical7d: List<HistoricalEventEntity>
     )
 
     private data class CoreSnapshot(
@@ -125,6 +183,11 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         val parsedMessages: List<ParsedTelegramMessage>,
         val filterStats: AutonomousFilterStats,
         val targets: List<RadarTarget>,
+        val tacticalEvents: List<TacticalEventMarker>,
+        val disputedMessages: List<DisputedMessageItem>,
+        val manualTargets: List<RadarTarget>,
+        val effectiveHistory7d: List<HistoricalEventEntity>,
+        val analyticsSnapshot: AnalyticsSnapshot,
         val targetCountsByType: Map<ThreatType, Int>,
         val cityTargetCounts: Map<String, Int>,
         val regionStatuses: Map<String, RegionStatus>,
@@ -137,15 +200,33 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         val nextThreatToHomeEtaMinutes: Int?
     )
 
-    private val coreSnapshotFlow = combine(
+    private val sourcesBundleFlow = combine(
         repository.settingsFlow,
         repository.channelsFlow,
         repository.watchlistFlow,
         repository.cachedPostsFlow,
         repository.liveAlertsFlow
     ) { settings, channels, watchlist, cachedPosts, liveAlerts ->
+        SourcesBundle(settings, channels, watchlist, cachedPosts, liveAlerts)
+    }
+
+    private val operatorBundleFlow = combine(
+        repository.manualTargetsFlow,
+        repository.disputedMessagesFlow,
+        repository.historicalEvents7dFlow
+    ) { manualTargets, disputes, historical7d ->
+        OperatorAndHistoryBundle(manualTargets, disputes, historical7d)
+    }
+
+    private val coreSnapshotFlow = combine(
+        sourcesBundleFlow,
+        operatorBundleFlow
+    ) { src, op ->
+        val settings = src.settings
+        val channels = src.channels
+        val watchlist = src.watchlist
         val now = System.currentTimeMillis()
-        val filterResult = repository.filterCachedPosts(cachedPosts, channels)
+        val filterResult = repository.filterCachedPosts(src.cachedPosts, channels)
         val liveMessages = filterResult.parsedMessages
         val combinedMessages = if (settings.isDemoMode) {
             (TargetGeoParser.generateShowcaseMessages(now) + liveMessages)
@@ -154,13 +235,34 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             liveMessages
         }
         val weights = channels.associate { it.username to it.reliabilityWeight }
+        val resolvedDisputes = op.disputes
+            .filter { it.status != DisputeResolutionStatus.PENDING }
+            .associate { it.id to it.status }
+
         val fusion = TargetGeoParser.fuseTargets(
             messages = combinedMessages,
             channelWeights = weights,
             nowMillis = now,
             retentionMinutes = settings.targetRetentionMinutes,
-            liveAlerts = liveAlerts,
-            alertAuthoritativeChannels = setOf("ukrainealarmsignal")
+            liveAlerts = src.liveAlerts,
+            alertAuthoritativeChannels = setOf("ukrainealarmsignal"),
+            manualTargets = op.manualTargets,
+            resolvedDisputes = resolvedDisputes,
+            homeLocation = settings.homeLocation
+        )
+
+        val mergedDisputes = (op.disputes + fusion.disputedMessages)
+            .distinctBy { it.id }
+            .sortedByDescending { it.timestampMillis }
+
+        val effectiveHistory = if (op.historical7d.isEmpty() && settings.isDemoMode) {
+            AnalyticsEngine.generateDemoHistoricalEvents(now)
+        } else {
+            op.historical7d
+        }
+        val analyticsSnapshot = AnalyticsEngine.computeAnalyticsSnapshot(
+            rawEvents = effectiveHistory,
+            nowMillis = now
         )
 
         val home = settings.homeLocation
@@ -227,6 +329,11 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             parsedMessages = combinedMessages,
             filterStats = filterResult.stats,
             targets = fusion.targets,
+            tacticalEvents = fusion.tacticalEvents,
+            disputedMessages = mergedDisputes,
+            manualTargets = op.manualTargets,
+            effectiveHistory7d = effectiveHistory,
+            analyticsSnapshot = analyticsSnapshot,
             targetCountsByType = countsByType,
             cityTargetCounts = cityCounts,
             regionStatuses = fusion.oblastStatuses,
@@ -240,17 +347,27 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         )
     }.flowOn(Dispatchers.Default).conflate()
 
-    private val uiExtrasFlow = combine(
+    private val extrasBaseFlow = combine(
         syncState,
         filterState,
         selectionState,
         focusState,
         bannerState
     ) { sync, filter, selection, focus, banner ->
-        ExtrasSnapshot(sync, filter, selection, focus, banner)
+        ExtrasBase(sync, filter, selection, focus, banner)
     }
 
-    private data class ExtrasSnapshot(
+    private val extrasFlow = combine(
+        extrasBaseFlow,
+        followTargetState,
+        timelineFlow,
+        flashFlow,
+        operatorUnlockedState
+    ) { base, followedId, timeline, flash, unlocked ->
+        ExtrasSnapshot(base, followedId, timeline, flash, unlocked)
+    }
+
+    private data class ExtrasBase(
         val sync: SyncUiMeta,
         val filter: ThreatType?,
         val selection: MapSelection,
@@ -258,31 +375,63 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         val banner: String?
     )
 
-    val uiState: StateFlow<RadarUiState> = combine(coreSnapshotFlow, uiExtrasFlow) { core, extras ->
-        val filtered = if (extras.filter == null) {
-            core.targets
+    private data class ExtrasSnapshot(
+        val base: ExtrasBase,
+        val followedTargetId: String?,
+        val timeline: TimelinePlaybackState,
+        val flash: FlashEffectEvent?,
+        val isOperatorUnlocked: Boolean
+    )
+
+    val uiState: StateFlow<RadarUiState> = combine(coreSnapshotFlow, extrasFlow) { core, extras ->
+        val (displayTargets, displayEvents) = if (extras.timeline.isActive) {
+            val events24h = core.effectiveHistory7d.filter {
+                it.timestampMillis >= extras.timeline.windowStartMillis
+            }
+            AnalyticsEngine.reconstructTimelineAt(events24h, extras.timeline.timestampMillis)
         } else {
-            core.targets.filter { it.threatType == extras.filter }
+            core.targets to core.tacticalEvents
         }
 
-        val resolvedTarget = extras.selection.targetId?.let { id ->
-            core.targets.find { it.id == id }
+        val filtered = if (extras.base.filter == null) {
+            displayTargets
+        } else {
+            displayTargets.filter { it.threatType == extras.base.filter }
         }
-        val resolvedCity = extras.selection.cityId?.let { CityGazetteerData.findCityById(it) }
-        val resolvedRaion = extras.selection.raionId?.let { RaionBoundariesData.findRaionById(it) }
-        val resolvedOblast = extras.selection.oblastId?.let { OblastPolygonsData.findOblastById(it) }
+
+        val resolvedTarget = extras.base.selection.targetId?.let { id ->
+            displayTargets.find { it.id == id }
+        }
+        val resolvedCity = extras.base.selection.cityId?.let { CityGazetteerData.findCityById(it) }
+        val resolvedRaion = extras.base.selection.raionId?.let { RaionBoundariesData.findRaionById(it) }
+        val resolvedOblast = extras.base.selection.oblastId?.let { OblastPolygonsData.findOblastById(it) }
+
+        val activeFollowId = extras.followedTargetId?.takeIf { fid ->
+            displayTargets.any { it.id == fid }
+        }
 
         val health = when {
-            extras.sync.isSyncing -> AutoSyncHealth.SYNCING
+            extras.base.sync.isSyncing -> AutoSyncHealth.SYNCING
             core.settings.refreshIntervalSeconds <= 0 -> AutoSyncHealth.MANUAL
-            extras.sync.hadSyncError -> AutoSyncHealth.RETRYING
+            extras.base.sync.hadSyncError -> AutoSyncHealth.RETRYING
             else -> AutoSyncHealth.ACTIVE
         }
 
+        val activeCountsByType = if (extras.timeline.isActive) {
+            displayTargets.groupingBy { it.threatType }.eachCount()
+        } else {
+            core.targetCountsByType
+        }
+        val activeUnits = if (extras.timeline.isActive) {
+            displayTargets.sumOf { it.quantity }
+        } else {
+            core.totalTargetUnits
+        }
+
         RadarUiState(
-            isSyncing = extras.sync.isSyncing,
-            lastSyncMillis = extras.sync.lastSyncMillis,
-            syncSummary = extras.sync.summary,
+            isSyncing = extras.base.sync.isSyncing,
+            lastSyncMillis = extras.base.sync.lastSyncMillis,
+            syncSummary = extras.base.sync.summary,
             autoSyncHealth = health,
             filterStats = core.filterStats,
             settings = core.settings,
@@ -290,25 +439,34 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             watchlist = core.watchlist,
             watchlistKeys = core.watchlistKeys,
             parsedMessages = core.parsedMessages,
-            allTargets = core.targets,
+            allTargets = displayTargets,
             filteredTargets = filtered,
-            targetCountsByType = core.targetCountsByType,
+            tacticalEvents = displayEvents,
+            disputedMessages = core.disputedMessages,
+            manualTargets = core.manualTargets,
+            analyticsSnapshot = core.analyticsSnapshot,
+            heatmapPoints = core.analyticsSnapshot.heatmapPoints,
+            targetCountsByType = activeCountsByType,
             cityTargetCounts = core.cityTargetCounts,
             regionStatuses = core.regionStatuses,
             raionStatuses = core.raionStatuses,
             activeAlertRegionsCount = core.activeAlertRegionsCount,
             activeAlertRaionsCount = core.activeAlertRaionsCount,
-            totalTargetUnits = core.totalTargetUnits,
+            totalTargetUnits = activeUnits,
             homeRelevantTargets = core.homeRelevantTargets,
             homeSectorAlertState = core.homeSectorAlertState,
             nextThreatToHomeEtaMinutes = core.nextThreatToHomeEtaMinutes,
-            activeThreatFilter = extras.filter,
+            activeThreatFilter = extras.base.filter,
             selectedTarget = resolvedTarget,
             selectedCity = resolvedCity,
             selectedRaion = resolvedRaion,
             selectedOblast = resolvedOblast,
-            focusRequest = extras.focus,
-            statusBanner = extras.banner
+            followedTargetId = activeFollowId,
+            flashEvent = extras.flash,
+            timelineState = extras.timeline,
+            focusRequest = extras.base.focus,
+            statusBanner = extras.base.banner,
+            isOperatorUnlocked = extras.isOperatorUnlocked
         )
     }.stateIn(
         scope = viewModelScope,
@@ -373,6 +531,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        timelineTickerJob?.cancel()
         val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         networkCallback?.let { cb ->
             runCatching { cm?.unregisterNetworkCallback(cb) }
@@ -432,6 +591,180 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearSelection() {
         selectionState.value = MapSelection()
+    }
+
+    fun toggleFollowTarget(targetId: String?) {
+        if (targetId == null || followTargetState.value == targetId) {
+            followTargetState.value = null
+            if (targetId != null) showBanner("Режим стеження за ціллю вимкнено")
+        } else {
+            followTargetState.value = targetId
+            val tgt = uiState.value.allTargets.firstOrNull { it.id == targetId }
+            if (tgt != null) {
+                selectionState.value = MapSelection(targetId = tgt.id)
+                showBanner("Стеження за ціллю: ${tgt.threatType.labelRu} • ${tgt.locationLabel}")
+            }
+        }
+    }
+
+    fun breakFollowMode() {
+        if (followTargetState.value != null) {
+            followTargetState.value = null
+        }
+    }
+
+    fun verifyAndUnlockOperator(code: String): Boolean {
+        val ok = code.trim() == OPERATOR_ACCESS_CODE
+        if (ok) {
+            operatorUnlockedState.value = true
+            showBanner("Панель оператора активовано")
+        }
+        return ok
+    }
+
+    fun lockOperator() {
+        operatorUnlockedState.value = false
+        showBanner("Панель оператора заблоковано")
+    }
+
+    // Operator Console CRUD & Moderation actions
+    fun saveManualTarget(
+        target: RadarTarget,
+        notes: String = "",
+        isExplosion: Boolean = false,
+        isAirDefense: Boolean = false
+    ) {
+        viewModelScope.launch {
+            val operatorName = uiState.value.settings.chatNickname.ifBlank { "Оператор" }
+            repository.saveManualTarget(
+                target = target,
+                notes = notes,
+                isExplosion = isExplosion,
+                isAirDefense = isAirDefense,
+                operatorName = operatorName
+            )
+            if (isExplosion || target.isFalling) {
+                val kind = if (isExplosion) TacticalEventKind.EXPLOSION_IMPACT else TacticalEventKind.FALLING_IMPACT
+                coordinator.emitManualFlash(
+                    FlashEffectEvent(
+                        id = "op_flash_${target.id}_${System.currentTimeMillis()}",
+                        kind = kind,
+                        coordinate = target.coordinate,
+                        locationLabel = target.locationLabel,
+                        timestampMillis = System.currentTimeMillis()
+                    )
+                )
+            }
+            coordinator.evaluateAlertsFromLatestDb()
+            showBanner("Оператор додав/оновив ціль: ${target.threatType.labelRu} (${target.locationLabel})")
+        }
+    }
+
+    fun deleteManualTarget(id: String) {
+        viewModelScope.launch {
+            repository.deleteManualTarget(id)
+            coordinator.evaluateAlertsFromLatestDb()
+            showBanner("Ручну ціль знято з планшета")
+        }
+    }
+
+    fun resolveDispute(disputeId: String, status: DisputeResolutionStatus) {
+        viewModelScope.launch {
+            repository.resolveDispute(disputeId, status)
+            coordinator.evaluateAlertsFromLatestDb()
+            val label = when (status) {
+                DisputeResolutionStatus.APPROVED_A -> "Прийнято версію каналу А"
+                DisputeResolutionStatus.APPROVED_B -> "Прийнято версію каналу Б"
+                DisputeResolutionStatus.DISMISSED -> "Спір відхилено"
+                DisputeResolutionStatus.PENDING -> "Оновлено"
+            }
+            showBanner("Модерація: $label")
+        }
+    }
+
+    // 7-day Heatmap + 24h Timeline Playback controls
+    fun toggleWeeklyHeatmap(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.updateShowWeeklyHeatmap(enabled)
+            if (enabled && !uiState.value.settings.isDemoMode && uiState.value.heatmapPoints.isEmpty()) {
+                showBanner("Теплову карту увімкнено (накопичується за 7 днів)")
+            } else {
+                showBanner(if (enabled) "Теплова карта за 7 днів увімкнена" else "Теплову карту вимкнено")
+            }
+        }
+    }
+
+    fun startTimelinePlayback() {
+        val now = System.currentTimeMillis()
+        val windowStart = now - 24L * 60 * 60_000L
+        val startCursor = now - 6L * 60 * 60_000L
+        timelineFlow.value = TimelinePlaybackState(
+            isActive = true,
+            isPlaying = true,
+            timestampMillis = startCursor,
+            windowStartMillis = windowStart,
+            windowEndMillis = now,
+            speedMultiplier = 5
+        )
+        restartTimelineTicker()
+    }
+
+    fun toggleTimelinePlaying() {
+        val cur = timelineFlow.value
+        if (!cur.isActive) {
+            startTimelinePlayback()
+            return
+        }
+        val nextPlaying = !cur.isPlaying
+        val resetCursor = if (nextPlaying && cur.timestampMillis >= cur.windowEndMillis) {
+            cur.windowStartMillis
+        } else {
+            cur.timestampMillis
+        }
+        timelineFlow.update { it.copy(isPlaying = nextPlaying, timestampMillis = resetCursor) }
+        if (nextPlaying) restartTimelineTicker() else timelineTickerJob?.cancel()
+    }
+
+    fun seekTimeline(timestampMillis: Long) {
+        timelineFlow.update { st ->
+            st.copy(timestampMillis = timestampMillis.coerceIn(st.windowStartMillis, st.windowEndMillis))
+        }
+    }
+
+    fun cycleTimelineSpeed() {
+        timelineFlow.update { st ->
+            val next = when (st.speedMultiplier) {
+                1 -> 5
+                5 -> 15
+                else -> 1
+            }
+            st.copy(speedMultiplier = next)
+        }
+    }
+
+    fun stopTimelinePlayback() {
+        timelineTickerJob?.cancel()
+        timelineTickerJob = null
+        timelineFlow.update { it.copy(isActive = false, isPlaying = false) }
+    }
+
+    private fun restartTimelineTicker() {
+        timelineTickerJob?.cancel()
+        timelineTickerJob = viewModelScope.launch {
+            while (isActive) {
+                delay(250L)
+                val st = timelineFlow.value
+                if (!st.isActive || !st.isPlaying) break
+                val stepMs = st.speedMultiplier * 90_000L
+                val nextTs = st.timestampMillis + stepMs
+                if (nextTs >= st.windowEndMillis) {
+                    timelineFlow.update { it.copy(timestampMillis = it.windowEndMillis, isPlaying = false) }
+                    break
+                } else {
+                    timelineFlow.update { it.copy(timestampMillis = nextTs) }
+                }
+            }
+        }
     }
 
     fun focusOnCoordinate(coord: LatLon, zoom: Float = 2.6f) {
@@ -708,3 +1041,4 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         bannerState.value = message
     }
 }
+

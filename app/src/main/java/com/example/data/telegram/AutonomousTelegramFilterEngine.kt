@@ -59,7 +59,20 @@ object AutonomousTelegramFilterEngine {
     private val liveTakedownTokens = listOf(
         "збили", "збито", "сбили", "сбито", "мінус", "минус",
         "знищено", "уничтожено", "подавлено реб", "приземлили",
-        "відпрацювала ппо", "відпрацювало ппо", "робота ппо", "локаційно втрачен", "локационно потерян"
+        "локаційно втрачен", "локационно потерян"
+    )
+
+    private val liveFallingTokens = listOf(
+        "падає", "падает", "падають", "падают", "знижується", "снижается"
+    )
+
+    private val livePvoTokens = listOf(
+        "працює ппо", "работает пво", "відпрацювала ппо", "відпрацювало ппо", "робота ппо"
+    )
+
+    private val liveExplosionTokens = listOf(
+        "вибух", "вибухи", "взрыв", "взрывы", "приліт", "прильот", "прильоти", "прилет",
+        "влучання", "попадание"
     )
 
     private val liveThreatActionTokens = listOf(
@@ -90,6 +103,7 @@ object AutonomousTelegramFilterEngine {
     val popularChannelUsernames: Set<String> = setOf(
         "ukrainealarmsignal",
         "abk_monitor",
+        "chyste_nebo_kyiv",
         "kpszsu",
         "vanek_nikolaev",
         "war_monitor",
@@ -118,6 +132,13 @@ object AutonomousTelegramFilterEngine {
     fun isLiveTakedownText(lower: String): Boolean {
         if (isBatchRetrospectiveSummary(lower)) return false
         return liveTakedownTokens.any { lower.contains(it) }
+    }
+
+    fun isLiveTacticalSignalText(lower: String): Boolean {
+        if (isBatchRetrospectiveSummary(lower)) return false
+        return liveFallingTokens.any { lower.contains(it) } ||
+            livePvoTokens.any { lower.contains(it) } ||
+            liveExplosionTokens.any { lower.contains(it) }
     }
 
     fun processBatch(
@@ -149,11 +170,12 @@ object AutonomousTelegramFilterEngine {
             val previewLower = cleanedPreview.lowercase()
             val isExplicitClear = previewLower.contains("відбій") || previewLower.contains("отбой")
             val isTakedown = isLiveTakedownText(previewLower)
+            val isTacticalSignal = isLiveTacticalSignalText(previewLower)
             val recentSameChannel = latestActiveThreatByChannel[chKey]?.takeIf { prev ->
                 (post.timestampMillis - prev.timestampMillis) in 0L..360_000L
             }
 
-            // Logical non-reply continuation: e.g. "Київ РБпЛА" followed shortly by "Троєщина" or "Збили"
+            // Logical non-reply continuation: e.g. "Київ РБпЛА" followed shortly by "Троєщина", "Падає" or "Збили"
             val logicalFollowUp = if (
                 replyParent == null &&
                 recentSameChannel != null &&
@@ -161,7 +183,7 @@ object AutonomousTelegramFilterEngine {
                 !promoTokens.any { previewLower.contains(it) } &&
                 !isBatchRetrospectiveSummary(previewLower) &&
                 cleanedPreview.length <= 72 &&
-                (isTakedown || TargetGeoParser.containsAnyGeoEntity(cleanedPreview))
+                (isTakedown || isTacticalSignal || TargetGeoParser.containsAnyGeoEntity(cleanedPreview))
             ) {
                 recentSameChannel
             } else {
@@ -260,7 +282,8 @@ object AutonomousTelegramFilterEngine {
 
         // 1. Відсіюємо збори, рекламу та промо без ознак активної повітряної загрози
         val hasLiveAction = liveThreatActionTokens.any { lowerFull.contains(it) } ||
-            isLiveTakedownText(lowerFull)
+            isLiveTakedownText(lowerFull) ||
+            isLiveTacticalSignalText(lowerFull)
         val isPromo = promoTokens.any { lowerFull.contains(it) }
         if (isPromo && !hasLiveAction) {
             return FilterPostDecision(accepted = false, rejectionReason = FilterRejectionReason.NOISE_PROMO)
@@ -275,7 +298,8 @@ object AutonomousTelegramFilterEngine {
 
         candidateClauses.forEachIndexed { idx, clauseText ->
             val clauseLower = clauseText.lowercase()
-            val clauseLiveAction = liveThreatActionTokens.any { clauseLower.contains(it) }
+            val clauseLiveAction = liveThreatActionTokens.any { clauseLower.contains(it) } ||
+                isLiveTacticalSignalText(clauseLower)
             val isSummary = isBatchRetrospectiveSummary(clauseLower)
             val isLiveTakedown = isLiveTakedownText(clauseLower)
             val hasExplicitClear = clauseLower.contains("відбій") || clauseLower.contains("отбой")
@@ -333,7 +357,7 @@ object AutonomousTelegramFilterEngine {
         parsed: ParsedTelegramMessage,
         clauseLower: String
     ): FilterRejectionReason? {
-        if (parsed.isTakedownNotice) {
+        if (parsed.isTakedownNotice || parsed.isFallingNotice || parsed.isAirDefenseActive || parsed.isExplosionOrImpact) {
             val hasContextOrGeo = parsed.replyToPostId != null ||
                 parsed.coordinate != null ||
                 parsed.oblastId != null ||
@@ -447,6 +471,8 @@ object AutonomousTelegramFilterEngine {
             lower.contains("опасност") ||
             lower.contains("обстріл") ||
             lower.contains("обстрел") ||
-            lower.contains("попереджен")
+            lower.contains("попереджен") ||
+            isLiveTacticalSignalText(lower) ||
+            isLiveTakedownText(lower)
     }
 }

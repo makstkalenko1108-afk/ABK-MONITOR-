@@ -6,12 +6,20 @@ import com.example.data.geo.GeoMath
 import com.example.data.geo.LatLon
 import com.example.data.geo.OblastPolygonsData
 import com.example.data.geo.RaionBoundariesData
+import com.example.data.model.DisputeResolutionStatus
+import com.example.data.model.DisputedMessageItem
+import com.example.data.model.HomeLocation
 import com.example.data.model.LiveRegionAlert
+import com.example.data.model.MotionCue
 import com.example.data.model.ParsedTelegramMessage
 import com.example.data.model.RadarTarget
 import com.example.data.model.RaionStatus
 import com.example.data.model.RegionAlertState
 import com.example.data.model.RegionStatus
+import com.example.data.model.TacticalEventKind
+import com.example.data.model.TacticalEventMarker
+import com.example.data.model.TargetSourceKind
+import com.example.data.model.TargetTurnTrend
 import com.example.data.model.ThreatType
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -19,7 +27,9 @@ import kotlin.math.roundToInt
 data class FusionResult(
     val targets: List<RadarTarget>,
     val oblastStatuses: Map<String, RegionStatus>,
-    val raionStatuses: Map<String, RaionStatus>
+    val raionStatuses: Map<String, RaionStatus>,
+    val tacticalEvents: List<TacticalEventMarker> = emptyList(),
+    val disputedMessages: List<DisputedMessageItem> = emptyList()
 )
 
 object TargetGeoParser {
@@ -32,8 +42,16 @@ object TargetGeoParser {
         """(?<![:\d.])(\d{1,2})\s*[xх×]\s*""",
         RegexOption.IGNORE_CASE
     )
+    private val altitudeRegex = Regex(
+        """(?:на\s+висот[іи]|на\s+высот[еу]|висот[аиі]|высот[ауе]|h\s*[:=]?)\s*[:\-~≈]?\s*(\d{1,5}(?:[.,]\d{1,2})?)\s*(км|km|м|m)(?![а-яА-ЯёЁіїєґІЇЄҐa-zA-Z0-9])""",
+        RegexOption.IGNORE_CASE
+    )
+    private val towardArrowHintRegex = Regex(
+        """(?:^|[\s,(])(?:курс(?:\s+на)?|курсом\s+на|напрямок(?:\s+на)?|направление(?:\s+на)?|в\s+сторону|у\s+бік|в\s+бік|летить\s+на|летит\s+на|(?<!\p{L})на)\s+[а-яА-ЯёЁіїєґІЇЄҐ'-]{3,}""",
+        RegexOption.IGNORE_CASE
+    )
     private val coursePhraseRegex = Regex(
-        """(?:курс(?:\s+на)?|напрямок(?:\s+на)?|направление(?:\s+на)?|летит(?:\s+на|\s+у\s+бік|\s+в\s+сторону)?|летять(?:\s+на|\s+у\s+бік|\s+в\s+сторону)?|рух(?:\s+на|\s+у\s+напрямку|\s+в\s+напрямку|\s+у\s+бік|\s+в\s+сторону)?|вектор(?:\s+на)?|у\s+напрямку|в\s+напрямку|у\s+бік|в\s+бік|в\s+сторону|->|→|через\s+[\wа-яА-ЯёЁіїєґІЇЄҐ'-]+\s+на|(?<!\p{L})на|(?<!\p{L})до)\s+([а-яА-ЯёЁіїєґІЇЄҐ'-]{3,28}(?:\s+[а-яА-ЯёЁіїєґІЇЄҐ'-]{3,20})?)""",
+        """(?:курс(?:\s+на)?|курсом\s+на|напрямок(?:\s+на)?|направление(?:\s+на)?|летит(?:\s+на|\s+у\s+бік|\s+в\s+сторону)?|летять(?:\s+на|\s+у\s+бік|\s+в\s+сторону)?|рух(?:\s+на|\s+у\s+напрямку|\s+в\s+напрямку|\s+у\s+бік|\s+в\s+сторону)?|вектор(?:\s+на)?|у\s+напрямку|в\s+напрямку|у\s+бік|в\s+бік|в\s+сторону|->|→|через\s+[\wа-яА-ЯёЁіїєґІЇЄҐ'-]+\s+на|(?<!\p{L})на|(?<!\p{L})до)\s+([а-яА-ЯёЁіїєґІЇЄҐ'-]{3,28}(?:\s+[а-яА-ЯёЁіїєґІЇЄҐ'-]{3,20})?)""",
         RegexOption.IGNORE_CASE
     )
 
@@ -252,6 +270,18 @@ object TargetGeoParser {
 
     private data class TokenSpan(val start: Int, val normalized: String)
 
+    private val geoStopWords = setOf(
+        "на", "у", "в", "до", "по", "над", "під", "под", "біля", "возле", "через",
+        "район", "районі", "районе", "району", "область", "області", "области", "областью",
+        "бпла", "рбпла", "шахед", "шахіди", "шахеда", "шахедів", "дрон", "дрони", "дрона",
+        "ракета", "ракети", "ракеты", "балістика", "баллистика", "курс", "курсом", "вектор",
+        "сторону", "напрямок", "направлении", "напрямку", "тривога", "тревога", "відбій", "отбой",
+        "чисто", "загроза", "угроза", "увага", "внимание", "збили", "сбили", "збито", "сбито",
+        "падає", "падает", "працює", "работает", "вибух", "взрыв", "приліт", "прилет",
+        "місто", "міста", "місті", "село", "села", "селі", "смт", "група", "группа",
+        "ціль", "цілі", "цель", "цели", "висота", "высота", "швидкість", "скорость"
+    )
+
     private val aliasIndex: Map<String, List<CityBoundary>> by lazy {
         val map = LinkedHashMap<String, MutableList<CityBoundary>>(CityGazetteerData.cities.size * 3)
         for (city in CityGazetteerData.cities) {
@@ -266,6 +296,141 @@ object TargetGeoParser {
             }
         }
         map
+    }
+
+    private fun wordStemVariants(word: String): List<String> {
+        if (word.length < 4 || word in geoStopWords) return emptyList()
+        val out = LinkedHashSet<String>(14)
+        // 3-char plural instrumental and alternating -їв stems
+        if (word.endsWith("ами") || word.endsWith("ями")) {
+            val base = word.dropLast(3)
+            if (base.length >= 3) {
+                out.add(base)
+                out.add(base + "и")
+                out.add(base + "ы")
+                out.add(base + "а")
+                out.add(base + "о")
+                out.add(base + "е")
+                out.add(base + "ь")
+                out.add(base + "я")
+            }
+        }
+        if (word.endsWith("єві") || word.endsWith("єву") || word.endsWith("єва") || word.endsWith("єве")) {
+            val base = word.dropLast(3)
+            if (base.length >= 2) {
+                out.add(base + "їв")
+            }
+        }
+        if (word.endsWith("еві") || word.endsWith("еву") || word.endsWith("ева") || word.endsWith("евi")) {
+            val base = word.dropLast(3)
+            if (base.length >= 3) {
+                out.add(base + "ів")
+            }
+        }
+        if (word.endsWith("євом") || word.endsWith("овом") || word.endsWith("евом")) {
+            val base = word.dropLast(4)
+            if (base.length >= 2) {
+                out.add(base + if (word.endsWith("євом")) "їв" else "ів")
+                out.add(base + "ів")
+            }
+        }
+        // Exact nominative forms and common Slavic declension stems (2-char endings)
+        when {
+            word.endsWith("ові") || word.endsWith("еві") || word.endsWith("ої") || word.endsWith("ою") || word.endsWith("ею") || word.endsWith("єю") || word.endsWith("ах") || word.endsWith("ях") || word.endsWith("ам") || word.endsWith("ів") || word.endsWith("ей") || word.endsWith("ом") || word.endsWith("ем") || word.endsWith("ям") || word.endsWith("их") || word.endsWith("ій") -> {
+                val base = word.dropLast(2)
+                if (base.length >= 3) {
+                    out.add(base)
+                    out.add(base + "а")
+                    out.add(base + "о")
+                    out.add(base + "е")
+                    out.add(base + "и")
+                    out.add(base + "ы")
+                    out.add(base + "ь")
+                    out.add(base + "я")
+                    if (word.endsWith("ові") || word.endsWith("еві") || word.endsWith("ою") || word.endsWith("ею")) {
+                        out.add(base + "ий")
+                    }
+                    if (word.endsWith("ій") || word.endsWith("ої")) {
+                        out.add(base + "а")
+                        out.add(base + "ий")
+                    }
+                }
+            }
+        }
+        // Palatalizations in Ukrainian locative/dative: ці -> ка, зі -> га, сі -> ха
+        if (word.endsWith("ці") && word.length >= 5) {
+            val b = word.dropLast(2)
+            out.add(b + "к")
+            out.add(b + "ка")
+        }
+        if (word.endsWith("зі") && word.length >= 5) {
+            val b = word.dropLast(2)
+            out.add(b + "г")
+            out.add(b + "га")
+        }
+        if (word.endsWith("сі") && word.length >= 5) {
+            val b = word.dropLast(2)
+            out.add(b + "х")
+            out.add(b + "ха")
+        }
+        if (word.endsWith("ові") && word.length >= 6) {
+            // харкові / києві / миколаєві (о->і vowel alternation)
+            val b = word.dropLast(3)
+            if (b.length >= 4) out.add(b)
+        }
+        if (word.last() in charArrayOf('а', 'я', 'у', 'ю', 'і', 'ї', 'е', 'є', 'и', 'ы', 'ь')) {
+            val base = word.dropLast(1)
+            if (base.length >= 3) {
+                out.add(base)
+                out.add(base + "а")
+                out.add(base + "о")
+                out.add(base + "е")
+                out.add(base + "и")
+                out.add(base + "ы")
+                out.add(base + "ь")
+                out.add(base + "я")
+                // Alternating i -> о / е stems (харкові -> харків, борисполі -> бориспіль, ірпені -> ірпінь)
+                if (base.contains("ор") && base.length >= 5) {
+                    out.add(base.replace("ов", "ів"))
+                }
+                if (base.endsWith("ов") && base.length >= 5) {
+                    out.add(base.dropLast(2) + "ів")
+                }
+                if (base.endsWith("ен") && base.length >= 5) {
+                    out.add(base.dropLast(2) + "інь")
+                }
+                if (base.endsWith("ол") && base.length >= 5) {
+                    out.add(base.dropLast(2) + "іль")
+                }
+            }
+        }
+        return out.toList()
+    }
+
+    private fun lookupPhraseWithCases(phrase: String): List<CityBoundary>? {
+        aliasIndex[phrase]?.let { return it }
+        val parts = phrase.split(' ').filter { it.isNotBlank() }
+        if (parts.isEmpty() || parts.any { it in geoStopWords }) return null
+
+        if (parts.size == 1) {
+            val w = parts[0]
+            if (w.length < 4) return null
+            for (cand in wordStemVariants(w)) {
+                aliasIndex[cand]?.let { return it }
+            }
+            return null
+        }
+
+        if (parts.size == 2) {
+            val firstVars = listOf(parts[0]) + wordStemVariants(parts[0])
+            val secondVars = listOf(parts[1]) + wordStemVariants(parts[1])
+            for (f in firstVars) {
+                for (s in secondVars) {
+                    aliasIndex["$f $s"]?.let { return it }
+                }
+            }
+        }
+        return null
     }
 
     private fun normalizePhraseKey(raw: String): String {
@@ -387,6 +552,20 @@ object TargetGeoParser {
                 (rawText.contains("🔴") && containsAny(lower, "тривог", "тревог", "област", "район"))
             )
         val quantity = extractQuantity(lower)
+        val parsedAltitudeMeters = extractAltitudeMeters(lower)
+        val isFallingNotice = !isTakedownNotice && containsAny(
+            lower,
+            "падає", "падает", "падають", "падают", "знижується", "снижается"
+        )
+        val isAirDefenseActive = containsAny(
+            lower,
+            "працює ппо", "работает пво", "робота ппо", "відпрацювала ппо", "відпрацювало ппо"
+        )
+        val isExplosionOrImpact = containsAny(
+            lower,
+            "вибух", "вибухи", "взрыв", "взрывы", "приліт", "прильот", "прильоти", "прилет",
+            "влучання", "попадание"
+        )
         val parsedReactiveUav = containsAny(
             lower,
             "рбпла", "р-бпла", "реактивний бпла", "реактивні бпла", "реактивних бпла",
@@ -451,21 +630,21 @@ object TargetGeoParser {
         }
         val threatType = when {
             rawThreatType != ThreatType.INFO -> rawThreatType
-            usableInheritedThreat != null && (hasAnyExplicitGeo || isTakedownNotice || replyToPostId != null) ->
+            usableInheritedThreat != null && (hasAnyExplicitGeo || isTakedownNotice || isFallingNotice || replyToPostId != null) ->
                 usableInheritedThreat
-            isTakedownNotice -> ThreatType.UAV
+            isTakedownNotice || isFallingNotice -> ThreatType.UAV
             else -> ThreatType.INFO
         }
 
         val isReactiveUav = parsedReactiveUav || (
             usableInheritedThreat != null &&
                 inheritedReactiveUav &&
-                (rawThreatType == ThreatType.INFO || rawThreatType == usableInheritedThreat || isTakedownNotice)
+                (rawThreatType == ThreatType.INFO || rawThreatType == usableInheritedThreat || isTakedownNotice || isFallingNotice)
             )
         val isHighSpeed = parsedHighSpeed || (
             usableInheritedThreat != null &&
                 inheritedHighSpeed &&
-                (rawThreatType == ThreatType.INFO || rawThreatType == usableInheritedThreat || isTakedownNotice)
+                (rawThreatType == ThreatType.INFO || rawThreatType == usableInheritedThreat || isTakedownNotice || isFallingNotice)
             )
 
         val courseMatches = coursePhraseRegex.findAll(lower).toList()
@@ -477,7 +656,7 @@ object TargetGeoParser {
             outer@ for (len in minOf(3, courseTokens.size) downTo 1) {
                 for (i in 0..(courseTokens.size - len)) {
                     val key = courseTokens.subList(i, i + len).joinToString(" ")
-                    val cands = aliasIndex[key]
+                    val cands = lookupPhraseWithCases(key)
                     if (cands != null) {
                         found = disambiguateCandidate(cands, preferredOblasts, mentionedCities)
                         break@outer
@@ -512,12 +691,13 @@ object TargetGeoParser {
             .map { it.raionId }
         val specificRaionIds = (explicitlyMatchedRaions.map { it.id } + specificCityRaionIds).distinct()
 
-        val canInheritLocation = !hasAnyExplicitGeo && (isTakedownNotice || replyToPostId != null)
+        val canInheritLocation = !hasAnyExplicitGeo &&
+            (isTakedownNotice || isFallingNotice || isAirDefenseActive || isExplosionOrImpact || replyToPostId != null)
         val rawMatchedOblast = primaryCity?.oblastId?.let { OblastPolygonsData.findOblastById(it) }
             ?: explicitlyMatchedRaions.firstOrNull()?.oblastId?.let { OblastPolygonsData.findOblastById(it) }
             ?: explicitlyMatchedOblasts.firstOrNull()
-            ?: if (canInheritLocation) inheritedOblastId?.let { OblastPolygonsData.findOblastById(it) } else null
-            ?: if (threatType != ThreatType.INFO) regionHint?.let { OblastPolygonsData.findOblastById(it) } else null
+            ?: if (canInheritLocation) inheritedOblastId?.let { OblastPolygonsData.findOblastById(it) } else { null }
+                ?: if (threatType != ThreatType.INFO) regionHint?.let { OblastPolygonsData.findOblastById(it) } else { null }
 
         val matchedOblast = rawMatchedOblast ?: if (threatType == ThreatType.BALLISTIC && launchOrigin != null) {
             OblastPolygonsData.findOblastById(launchOrigin.defaultBorderOblastId)
@@ -536,7 +716,7 @@ object TargetGeoParser {
         val coordinate = primaryCity?.center
             ?: explicitlyMatchedRaions.firstOrNull()?.center
             ?: explicitlyMatchedOblasts.firstOrNull()?.center
-            ?: if (canInheritLocation) inheritedCoordinate else null
+            ?: (if (canInheritLocation) inheritedCoordinate else null)
             ?: rawMatchedOblast?.center
             ?: if (threatType == ThreatType.BALLISTIC && launchOrigin != null) {
                 launchOrigin.defaultBorderTargetCoord
@@ -584,6 +764,18 @@ object TargetGeoParser {
             headingLabel = "з ${launchOrigin.labelUk}"
         }
         val matchedKeywords = extractMatchedKeywords(lower)
+        val hasNextCityHint = containsAny(
+            lower,
+            "наступне місто", "следующий город", "наступна точка", "следующая точка",
+            "наступний нп", "следующий нп", "перелітає у", "перелетает в", "далі на"
+        )
+        val motionCue = when {
+            isFallingNotice -> MotionCue.FALLING
+            targetCity != null && !isTakedownNotice && towardArrowHintRegex.containsMatchIn(lower) ->
+                MotionCue.TOWARD_ARROW_FIRST
+            routePoints.size >= 2 || hasNextCityHint -> MotionCue.NEXT_CITY_FLY_FIRST
+            else -> MotionCue.STATIC
+        }
 
         return ParsedTelegramMessage(
             id = id,
@@ -614,7 +806,13 @@ object TargetGeoParser {
             isAirAlertNotice = isAirAlertNotice,
             isSimulated = isSimulated,
             replyToPostId = replyToPostId,
-            isTakedownNotice = isTakedownNotice
+            isTakedownNotice = isTakedownNotice,
+            isFallingNotice = isFallingNotice,
+            isAirDefenseActive = isAirDefenseActive,
+            isExplosionOrImpact = isExplosionOrImpact,
+            parsedAltitudeMeters = parsedAltitudeMeters,
+            sourceKind = TargetSourceKind.AUTO_ROBOT,
+            motionCue = motionCue
         )
     }
 
@@ -655,7 +853,7 @@ object TargetGeoParser {
                         append(tokens[i + k].normalized)
                     }
                 }
-                val cands = aliasIndex[phrase]
+                val cands = lookupPhraseWithCases(phrase)
                 if (cands != null) {
                     matchedLen = len
                     matchedCandidates = cands
@@ -753,6 +951,26 @@ object TargetGeoParser {
         }
     }
 
+    private fun extractAltitudeMeters(lower: String): Int? {
+        altitudeRegex.find(lower)?.let { match ->
+            val rawNum = match.groupValues.getOrNull(1)?.replace(',', '.') ?: return@let
+            val num = rawNum.toDoubleOrNull() ?: return@let
+            val unit = match.groupValues.getOrNull(2)?.lowercase().orEmpty()
+            val meters = if (unit.startsWith("к") || unit.startsWith("k")) {
+                (num * 1000.0).roundToInt()
+            } else {
+                num.roundToInt()
+            }
+            return meters.coerceIn(20, 60_000)
+        }
+        return when {
+            containsAny(lower, "низька висота", "низкая высота", "мала висота", "малая высота", "над дахами", "над домами") -> 180
+            containsAny(lower, "середня висота", "средняя высота") -> 1500
+            containsAny(lower, "висока висота", "высокая высота") -> 6500
+            else -> null
+        }
+    }
+
     private fun extractQuantity(lower: String): Int {
         quantityRegex.find(lower)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let {
             return it.coerceIn(1, 50)
@@ -809,7 +1027,10 @@ object TargetGeoParser {
         nowMillis: Long,
         retentionMinutes: Int,
         liveAlerts: List<LiveRegionAlert> = emptyList(),
-        alertAuthoritativeChannels: Set<String> = emptySet()
+        alertAuthoritativeChannels: Set<String> = emptySet(),
+        manualTargets: List<RadarTarget> = emptyList(),
+        resolvedDisputes: Map<String, DisputeResolutionStatus> = emptyMap(),
+        homeLocation: HomeLocation? = null
     ): FusionResult {
         val targetCutoff = nowMillis - retentionMinutes * 60_000L
         val alertWindowCutoff = nowMillis - maxOf(retentionMinutes, 360) * 60_000L
@@ -906,7 +1127,50 @@ object TargetGeoParser {
             }
         }
 
-        // 3. Moving / discrete airborne target tracking with reply-to & logical chaining, downed blinking, and dynamic speed
+        // 3. Tactical event markers (falling impact, downed, active PVO, explosion/arrival) with short fade-out lifetimes
+        val rawEvents = mutableListOf<TacticalEventMarker>()
+        for (msg in recentTargets) {
+            val coord = msg.coordinate ?: continue
+            val locLabel = msg.cityNameRu
+                ?: msg.raionId?.let { RaionBoundariesData.findRaionById(it)?.nameUk }
+                ?: msg.oblastId?.let { OblastPolygonsData.findOblastById(it)?.nameUk }
+                ?: "Сектор"
+
+            fun addEventIfFresh(kind: TacticalEventKind, ttlMillis: Long) {
+                val expiresAt = msg.timestampMillis + ttlMillis
+                if (nowMillis <= expiresAt) {
+                    val duplicate = rawEvents.any { ex ->
+                        ex.kind == kind &&
+                            abs(ex.timestampMillis - msg.timestampMillis) <= 120_000L &&
+                            GeoMath.distanceKm(ex.coordinate, coord) <= 15.0
+                    }
+                    if (!duplicate) {
+                        rawEvents.add(
+                            TacticalEventMarker(
+                                id = "evt_${kind.name}_${msg.id}",
+                                kind = kind,
+                                coordinate = coord,
+                                locationLabel = locLabel,
+                                raionId = msg.raionId,
+                                oblastId = msg.oblastId,
+                                timestampMillis = msg.timestampMillis,
+                                expiresAtMillis = expiresAt,
+                                summary = msg.rawText.take(140),
+                                sourceChannel = msg.channelTitle.ifBlank { msg.channelUsername },
+                                sourceKind = msg.sourceKind
+                            )
+                        )
+                    }
+                }
+            }
+
+            if (msg.isExplosionOrImpact) addEventIfFresh(TacticalEventKind.EXPLOSION_IMPACT, 6 * 60_000L)
+            if (msg.isAirDefenseActive) addEventIfFresh(TacticalEventKind.AIR_DEFENSE_WORK, 4 * 60_000L)
+            if (msg.isFallingNotice) addEventIfFresh(TacticalEventKind.FALLING_IMPACT, 6 * 60_000L)
+            if (msg.isTakedownNotice) addEventIfFresh(TacticalEventKind.DOWNED, 4 * 60_000L)
+        }
+
+        // 4. Moving / discrete airborne target tracking with reply-to, cross-channel dedup, priority conflicts & falling
         val activeDetections = recentTargets
             .filter { msg ->
                 val oblastClear = msg.oblastId?.let { latestClearByOblast[it] } ?: 0L
@@ -916,7 +1180,7 @@ object TargetGeoParser {
                     msg.threatType != ThreatType.ALL_CLEAR &&
                     msg.threatType != ThreatType.AIR_ALERT &&
                     msg.coordinate != null
-                (msg.isTakedownNotice || isTrackFix) && newestClear < msg.timestampMillis
+                (msg.isTakedownNotice || msg.isFallingNotice || isTrackFix) && newestClear < msg.timestampMillis
             }
             .sortedBy { it.timestampMillis }
 
@@ -926,7 +1190,10 @@ object TargetGeoParser {
             val observations: MutableList<ParsedTelegramMessage>,
             var isDowned: Boolean = false,
             var downedAtMillis: Long? = null,
-            var takedownSummary: String? = null
+            var takedownSummary: String? = null,
+            var isFalling: Boolean = false,
+            var fallingAtMillis: Long? = null,
+            var winningDisputeMsgId: String? = null
         )
 
         fun registerMessageIds(set: MutableSet<String>, rawId: String) {
@@ -937,7 +1204,16 @@ object TargetGeoParser {
             }
         }
 
+        fun channelPriorityScore(m: ParsedTelegramMessage): Double {
+            val weight = (channelWeights[m.channelUsername] ?: 1.0f).toDouble()
+            val specificity = 1.0 + m.threatType.priority * 0.14 + if (m.cityId != null) 0.25 else 0.0
+            return weight * specificity
+        }
+
+        val disputedMessages = mutableListOf<DisputedMessageItem>()
+        val seenDisputeIds = HashSet<String>()
         val tracks = mutableListOf<TrackCluster>()
+
         for (msg in activeDetections) {
             val replyKey = msg.replyToPostId?.lowercase()?.trim()
             val replyMatch = if (!replyKey.isNullOrBlank()) {
@@ -948,12 +1224,18 @@ object TargetGeoParser {
                 if (msg.isTakedownNotice) {
                     // Direct reply "Збили" to a target's message chain removes the target completely
                     tracks.remove(replyMatch)
-                } else if (msg.coordinate != null) {
-                    replyMatch.observations.add(msg)
-                    registerMessageIds(replyMatch.messageIds, msg.id)
-                    replyMatch.isDowned = false
-                    replyMatch.downedAtMillis = null
-                    replyMatch.takedownSummary = null
+                } else {
+                    if (msg.coordinate != null) {
+                        replyMatch.observations.add(msg)
+                        registerMessageIds(replyMatch.messageIds, msg.id)
+                        replyMatch.isDowned = false
+                        replyMatch.downedAtMillis = null
+                        replyMatch.takedownSummary = null
+                    }
+                    if (msg.isFallingNotice) {
+                        replyMatch.isFalling = true
+                        replyMatch.fallingAtMillis = msg.timestampMillis
+                    }
                 }
                 continue
             }
@@ -1006,12 +1288,13 @@ object TargetGeoParser {
                 val dt = msg.timestampMillis - latest.timestampMillis
                 val maxAgeMs = 22 * 60_000L
                 if (dt !in 0L..maxAgeMs) return@lastOrNull false
-                if (latest.threatType != msg.threatType) return@lastOrNull false
-                if (latest.isReactiveUav != msg.isReactiveUav) return@lastOrNull false
+                if (!msg.isFallingNotice && latest.threatType != msg.threatType) return@lastOrNull false
+                if (!msg.isFallingNotice && latest.isReactiveUav != msg.isReactiveUav) return@lastOrNull false
                 val latestCoord = latest.coordinate ?: return@lastOrNull false
                 val distKm = GeoMath.distanceKm(latestCoord, coord)
                 val sameChannel = latest.channelUsername.equals(msg.channelUsername, ignoreCase = true)
                 val maxDistKm = when {
+                    msg.isFallingNotice -> 40.0
                     msg.threatType == ThreatType.BALLISTIC ||
                         msg.threatType == ThreatType.CRUISE_MISSILE ||
                         msg.threatType == ThreatType.AVIATION ||
@@ -1028,6 +1311,70 @@ object TargetGeoParser {
                 logicalMatch.isDowned = false
                 logicalMatch.downedAtMillis = null
                 logicalMatch.takedownSummary = null
+                if (msg.isFallingNotice) {
+                    logicalMatch.isFalling = true
+                    logicalMatch.fallingAtMillis = msg.timestampMillis
+                }
+                continue
+            }
+
+            // Cross-channel dedup & conflicting reports check (within 28 km & 4 minutes across different channels)
+            val crossChannelConflict = tracks.lastOrNull { tr ->
+                val latest = tr.observations.last()
+                val dt = msg.timestampMillis - latest.timestampMillis
+                if (dt !in 0L..(4 * 60_000L)) return@lastOrNull false
+                if (latest.channelUsername.equals(msg.channelUsername, ignoreCase = true)) return@lastOrNull false
+                val latestCoord = latest.coordinate ?: return@lastOrNull false
+                val distKm = GeoMath.distanceKm(latestCoord, coord)
+                distKm <= 28.0 && (latest.oblastId == msg.oblastId || distKm <= 20.0)
+            }
+
+            if (crossChannelConflict != null) {
+                val anchor = crossChannelConflict.observations.last()
+                val baseA = anchor.id.substringBefore("_seg_")
+                val baseB = msg.id.substringBefore("_seg_")
+                val pairSorted = listOf(baseA, baseB).sorted()
+                val disputeId = "disp_${pairSorted[0]}_${pairSorted[1]}"
+                val distKm = anchor.coordinate?.let { GeoMath.distanceKm(it, coord) } ?: 0.0
+                val isDisagreement = anchor.threatType != msg.threatType || distKm >= 12.0
+
+                val resolution = resolvedDisputes[disputeId] ?: DisputeResolutionStatus.PENDING
+                if (isDisagreement && seenDisputeIds.add(disputeId)) {
+                    disputedMessages.add(
+                        DisputedMessageItem(
+                            id = disputeId,
+                            primaryMessageId = anchor.id,
+                            conflictingMessageId = msg.id,
+                            channelA = anchor.channelTitle.ifBlank { anchor.channelUsername },
+                            channelB = msg.channelTitle.ifBlank { msg.channelUsername },
+                            threatTypeA = anchor.threatType,
+                            threatTypeB = msg.threatType,
+                            cityNameA = anchor.cityNameRu ?: anchor.raionId ?: anchor.oblastId ?: "Сектор",
+                            cityNameB = msg.cityNameRu ?: msg.raionId ?: msg.oblastId ?: "Сектор",
+                            summaryA = anchor.rawText.take(140),
+                            summaryB = msg.rawText.take(140),
+                            oblastId = msg.oblastId ?: anchor.oblastId,
+                            raionId = msg.raionId ?: anchor.raionId,
+                            coordinate = coord,
+                            timestampMillis = msg.timestampMillis,
+                            status = resolution
+                        )
+                    )
+                }
+
+                when (resolution) {
+                    DisputeResolutionStatus.APPROVED_A -> crossChannelConflict.winningDisputeMsgId = anchor.id
+                    DisputeResolutionStatus.APPROVED_B -> crossChannelConflict.winningDisputeMsgId = msg.id
+                    else -> Unit
+                }
+
+                // Merge into same track so cross-channel duplicates never flood the map
+                crossChannelConflict.observations.add(msg)
+                registerMessageIds(crossChannelConflict.messageIds, msg.id)
+                if (msg.isFallingNotice) {
+                    crossChannelConflict.isFalling = true
+                    crossChannelConflict.fallingAtMillis = msg.timestampMillis
+                }
             } else {
                 val ids = LinkedHashSet<String>()
                 registerMessageIds(ids, msg.id)
@@ -1035,7 +1382,9 @@ object TargetGeoParser {
                     TrackCluster(
                         rootPostId = msg.id,
                         messageIds = ids,
-                        observations = mutableListOf(msg)
+                        observations = mutableListOf(msg),
+                        isFalling = msg.isFallingNotice,
+                        fallingAtMillis = if (msg.isFallingNotice) msg.timestampMillis else null
                     )
                 )
             }
@@ -1047,11 +1396,9 @@ object TargetGeoParser {
             isReactiveUav: Boolean,
             isHighSpeed: Boolean
         ): Int {
-            var weightedSum = 0.0
-            var totalWeight = 0.0
-            var segmentIdx = 0
-
-            for (i in 1 until observations.size) {
+            // Calculate speed strictly from the LAST TWO distinct point+time fixes
+            var computedLastSegmentKmh: Int? = null
+            for (i in (observations.size - 1) downTo 1) {
                 val prev = observations[i - 1]
                 val curr = observations[i]
                 val dtMillis = curr.timestampMillis - prev.timestampMillis
@@ -1061,11 +1408,10 @@ object TargetGeoParser {
                 val distKm = GeoMath.distanceKm(prevPt, currPt)
                 if (distKm < 0.8) continue
                 val rawSpeedKmh = distKm / (dtMillis / 3_600_000.0)
-                if (rawSpeedKmh < 25.0 || rawSpeedKmh > 6500.0) continue
-                segmentIdx++
-                val w = segmentIdx.toDouble()
-                weightedSum += rawSpeedKmh * w
-                totalWeight += w
+                if (rawSpeedKmh in 25.0..6500.0) {
+                    computedLastSegmentKmh = rawSpeedKmh.roundToInt()
+                    break
+                }
             }
 
             val defaultSpeed = when {
@@ -1073,9 +1419,8 @@ object TargetGeoParser {
                 threatType == ThreatType.UAV && isHighSpeed -> 340
                 else -> threatType.estimatedSpeedKmh
             }
-            if (totalWeight <= 0.0) return defaultSpeed
+            val computed = computedLastSegmentKmh ?: return defaultSpeed
 
-            val computed = (weightedSum / totalWeight).roundToInt()
             return when (threatType) {
                 ThreatType.UAV -> if (isReactiveUav || isHighSpeed) {
                     computed.coerceIn(240, 620)
@@ -1091,9 +1436,44 @@ object TargetGeoParser {
             }
         }
 
-        val rawTargets = tracks.map { track ->
+        val homeCoord = homeLocation?.takeIf { it.isConfigured }?.let { resolveHomeCoordinate(it) }
+
+        fun computeTurnTrend(
+            waypoints: List<LatLon>,
+            headingDeg: Float?,
+            currentCoord: LatLon
+        ): TargetTurnTrend? {
+            if (homeCoord == null) return null
+            if (waypoints.size >= 2) {
+                val prevPt = waypoints[waypoints.size - 2]
+                val distPrev = GeoMath.distanceKm(prevPt, homeCoord)
+                val distCurr = GeoMath.distanceKm(currentCoord, homeCoord)
+                val delta = distCurr - distPrev
+                if (delta <= -3.0) return TargetTurnTrend.TURNING_TOWARD
+                if (delta >= 3.0) return TargetTurnTrend.MOVING_AWAY
+            }
+            if (headingDeg != null) {
+                val brng = GeoMath.bearingDegrees(currentCoord, homeCoord)
+                val diff = GeoMath.angularDifferenceDegrees(headingDeg, brng)
+                if (diff <= 34f) return TargetTurnTrend.TURNING_TOWARD
+                if (diff >= 120f) return TargetTurnTrend.MOVING_AWAY
+            }
+            return TargetTurnTrend.STEADY
+        }
+
+        val fusedAutoTargets = tracks.map { track ->
             val chronological = track.observations.sortedBy { it.timestampMillis }
+            val earliest = chronological.first()
             val newest = chronological.last()
+
+            // Respect dispute resolution or channel priority weighting for threatType when channels disagree
+            val priorityMsg = track.winningDisputeMsgId?.let { winId ->
+                chronological.firstOrNull { it.id == winId }
+            } ?: chronological
+                .filter { newest.timestampMillis - it.timestampMillis <= 4 * 60_000L }
+                .maxByOrNull { channelPriorityScore(it) }
+                ?: newest
+
             val channels = chronological.map { it.channelUsername }.distinct()
             val totalWeight = channels.sumOf { (channelWeights[it] ?: 1.0f).toDouble() }.toFloat()
             val effectiveLastMillis = track.downedAtMillis ?: newest.timestampMillis
@@ -1109,9 +1489,10 @@ object TargetGeoParser {
                 ?.let { OblastPolygonsData.findOblastById(it)?.nameUk }
             val locationLabel = bestCity ?: bestRaion ?: bestOblast ?: "Сектор спостереження"
 
-            // Build chronological multi-point route across waypoints
+            // Build chronological multi-point route across waypoints with per-point timestamps
             val waypoints = mutableListOf<LatLon>()
             val waypointLabels = mutableListOf<String>()
+            val waypointTimestamps = mutableListOf<Long>()
             for (m in chronological) {
                 val pts = if (m.routePoints.isNotEmpty()) {
                     m.routePoints.zip(m.routeLabels.ifEmpty { List(m.routePoints.size) { "" } })
@@ -1123,6 +1504,7 @@ object TargetGeoParser {
                     val tooClose = lastPt != null && GeoMath.distanceKm(lastPt, pt) < 1.2
                     if (!tooClose) {
                         waypoints.add(pt)
+                        waypointTimestamps.add(m.timestampMillis)
                         if (lbl.isNotBlank()) waypointLabels.add(lbl)
                     } else if (lbl.isNotBlank() && waypointLabels.lastOrNull().isNullOrBlank()) {
                         if (waypointLabels.isNotEmpty()) {
@@ -1144,6 +1526,10 @@ object TargetGeoParser {
                 } else {
                     chronological.lastOrNull { it.headingDegrees != null }?.headingDegrees
                 }
+            val prevHeadingDeg = if (waypoints.size >= 3) {
+                GeoMath.bearingDegrees(waypoints[waypoints.size - 3], waypoints[waypoints.size - 2])
+            } else null
+
             val headingLbl = newest.headingLabel
                 ?: if (waypointLabels.size >= 2) "→ ${waypointLabels.last()}" else {
                     chronological.lastOrNull { it.headingLabel != null }?.headingLabel
@@ -1152,18 +1538,27 @@ object TargetGeoParser {
             val keywords = chronological.flatMap { it.matchedKeywords }.distinct().take(5)
             val reactiveFlag = chronological.any { it.isReactiveUav }
             val highSpeedFlag = chronological.any { it.isHighSpeed }
+            val chosenThreatType = priorityMsg.threatType
             val dynSpeedKmh = computeDynamicSpeedKmh(
                 observations = chronological,
-                threatType = newest.threatType,
+                threatType = chosenThreatType,
                 isReactiveUav = reactiveFlag,
                 isHighSpeed = highSpeedFlag
             )
+            val altitudeMeters = chronological.lastOrNull { it.parsedAltitudeMeters != null }?.parsedAltitudeMeters
+            val resolvedCoord = newest.coordinate!!
+            val resolvedMotionCue = when {
+                track.isFalling -> MotionCue.FALLING
+                newest.motionCue != MotionCue.STATIC -> newest.motionCue
+                waypoints.size >= 2 -> MotionCue.NEXT_CITY_FLY_FIRST
+                else -> MotionCue.STATIC
+            }
 
             RadarTarget(
                 id = "trk_${track.rootPostId}",
-                threatType = newest.threatType,
+                threatType = chosenThreatType,
                 quantity = maxQty,
-                coordinate = newest.coordinate!!,
+                coordinate = resolvedCoord,
                 oblastId = newest.oblastId,
                 raionId = newest.raionId,
                 cityId = newest.cityId,
@@ -1174,6 +1569,8 @@ object TargetGeoParser {
                 headingLabel = headingLbl,
                 waypoints = waypoints,
                 waypointLabels = waypointLabels.distinct(),
+                waypointTimestampsMillis = waypointTimestamps,
+                firstSeenMillis = earliest.timestampMillis,
                 lastSeenMillis = effectiveLastMillis,
                 confidence = confidence,
                 corroboratingChannels = channels,
@@ -1187,11 +1584,30 @@ object TargetGeoParser {
                 isDowned = track.isDowned,
                 downedAtMillis = track.downedAtMillis,
                 calculatedSpeedKmh = dynSpeedKmh,
-                messageIds = track.messageIds.toList()
+                messageIds = track.messageIds.toList(),
+                sourceKind = priorityMsg.sourceKind,
+                altitudeMeters = altitudeMeters,
+                isFalling = track.isFalling,
+                fallingAtMillis = track.fallingAtMillis,
+                motionCue = resolvedMotionCue,
+                turnTrend = computeTurnTrend(waypoints, computedHeadingDeg, resolvedCoord),
+                previousHeadingDegrees = prevHeadingDeg
             )
         }
 
-        // 4. Per-raion status combining discrete targets + Live persisted raion alerts + Telegram raion alerts (zero synthetic alert predictions)
+        // Merge manually placed operator targets
+        val activeManualTargets = manualTargets
+            .filter { mt -> nowMillis - mt.lastSeenMillis <= maxOf(retentionMinutes, 90) * 60_000L }
+            .map { mt ->
+                mt.copy(
+                    sourceKind = TargetSourceKind.OPERATOR_HUMAN,
+                    turnTrend = computeTurnTrend(mt.waypoints, mt.headingDegrees, mt.coordinate)
+                )
+            }
+
+        val rawTargets = fusedAutoTargets + activeManualTargets
+
+        // 5. Per-raion status combining discrete targets + Live persisted raion alerts + Telegram raion alerts (zero synthetic alert predictions)
         val raionStatuses = RaionBoundariesData.raions.associate { raion ->
             val directTargets = rawTargets.filter { it.raionId == raion.id }
             val liveAlert = liveDistrictAlertRaions[raion.id]
@@ -1224,11 +1640,11 @@ object TargetGeoParser {
             )
         }
 
-        // 5. Annotate each target with next downstream raion course ETA
+        // 6. Annotate each target with next downstream raion course ETA
         val enrichedTargets = rawTargets.map { target ->
             val heading = target.headingDegrees
             val speed = target.calculatedSpeedKmh
-            if (heading != null && speed > 0 && !target.isDowned) {
+            if (heading != null && speed > 0 && !target.isDowned && !target.isFalling) {
                 val maxRange = if (speed >= 700) 360.0 else 210.0
                 val minRange = if (target.oblastId == "kyiv_city") 2.5 else 12.0
                 val nextRaion = RaionBoundariesData.raions
@@ -1254,7 +1670,7 @@ object TargetGeoParser {
             } else target
         }.sortedWith(compareByDescending<RadarTarget> { it.threatType.priority }.thenByDescending { it.lastSeenMillis })
 
-        // 6. Per-oblast status aggregating active raion alerts + active targets
+        // 7. Per-oblast status aggregating active raion alerts + active targets
         val oblastStatuses = OblastPolygonsData.oblasts.associate { oblast ->
             val oblastTargets = enrichedTargets.filter { it.oblastId == oblast.id }
             val oblastRaions = raionStatuses.values.filter { it.oblastId == oblast.id }
@@ -1284,7 +1700,9 @@ object TargetGeoParser {
         return FusionResult(
             targets = enrichedTargets,
             oblastStatuses = oblastStatuses,
-            raionStatuses = raionStatuses
+            raionStatuses = raionStatuses,
+            tacticalEvents = rawEvents.sortedByDescending { it.timestampMillis },
+            disputedMessages = disputedMessages.sortedByDescending { it.timestampMillis }
         )
     }
 

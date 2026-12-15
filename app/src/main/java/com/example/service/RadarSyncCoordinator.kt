@@ -10,6 +10,7 @@ import com.example.data.geo.OblastPolygonsData
 import com.example.data.geo.RaionBoundariesData
 import com.example.data.local.WatchlistEntity
 import com.example.data.model.AlertScopeMode
+import com.example.data.model.FlashEffectEvent
 import com.example.data.model.HomeLocation
 import com.example.data.model.ParsedTelegramMessage
 import com.example.data.model.RadarSettings
@@ -17,6 +18,9 @@ import com.example.data.model.RadarTarget
 import com.example.data.model.RaionStatus
 import com.example.data.model.RegionAlertState
 import com.example.data.model.RegionStatus
+import com.example.data.model.TacticalEventKind
+import com.example.data.model.TacticalEventMarker
+import com.example.data.model.TargetTurnTrend
 import com.example.data.model.TelegramChannelInfo
 import com.example.data.model.ThreatType
 import com.example.data.repository.RadarRepository
@@ -54,12 +58,21 @@ class RadarSyncCoordinator private constructor(private val appContext: Context) 
     private val _syncState = MutableStateFlow(SyncUiMeta())
     val syncState: StateFlow<SyncUiMeta> = _syncState.asStateFlow()
 
+    private val _latestFlashEvent = MutableStateFlow<FlashEffectEvent?>(null)
+    val latestFlashEvent: StateFlow<FlashEffectEvent?> = _latestFlashEvent.asStateFlow()
+
     private val prefs = appContext.getSharedPreferences("abk_alert_dedup", Context.MODE_PRIVATE)
     private var hasBaselineSnapshot = prefs.getBoolean("has_baseline", false)
     private var previousTargetIds: Set<String> = prefs.getStringSet("prev_target_ids", emptySet())?.toSet() ?: emptySet()
+    private var previousTargetsById: Map<String, RadarTarget> = emptyMap()
+    private var seenEventIds: Set<String> = emptySet()
     private var lastVibratedTargetIds: Set<String> = emptySet()
     private var previousRegionStates: Map<String, RegionAlertState> = emptyMap()
     private var previousRaionStates: Map<String, RegionAlertState> = emptyMap()
+
+    fun emitManualFlash(event: FlashEffectEvent) {
+        _latestFlashEvent.value = event
+    }
 
     suspend fun performSync(): SyncSummary {
         return syncMutex.withLock {
@@ -94,6 +107,8 @@ class RadarSyncCoordinator private constructor(private val appContext: Context) 
             val watchlist = repository.watchlistFlow.first()
             val cachedPosts = repository.cachedPostsFlow.first()
             val liveAlerts = repository.getActiveLiveAlertsOnce()
+            val manualTargets = repository.getManualTargetsOnce()
+            val resolvedDisputes = repository.getResolvedDisputesOnce()
 
             val now = System.currentTimeMillis()
             val filterResult = repository.filterCachedPosts(cachedPosts, channels)
@@ -110,15 +125,30 @@ class RadarSyncCoordinator private constructor(private val appContext: Context) 
                 nowMillis = now,
                 retentionMinutes = settings.targetRetentionMinutes,
                 liveAlerts = liveAlerts,
-                alertAuthoritativeChannels = setOf("ukrainealarmsignal")
+                alertAuthoritativeChannels = setOf("ukrainealarmsignal"),
+                manualTargets = manualTargets,
+                resolvedDisputes = resolvedDisputes,
+                homeLocation = settings.homeLocation
             )
+
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    repository.recordFusionHistoryAndDisputes(
+                        targets = fusion.targets,
+                        events = fusion.tacticalEvents,
+                        disputes = fusion.disputedMessages,
+                        nowMillis = now
+                    )
+                }
+            }
 
             evaluateAlertsOnFusion(
                 settings = settings,
                 watchlist = watchlist,
                 targets = fusion.targets,
                 regionStatuses = fusion.oblastStatuses,
-                raionStatuses = fusion.raionStatuses
+                raionStatuses = fusion.raionStatuses,
+                tacticalEvents = fusion.tacticalEvents
             )
         }
     }
@@ -128,11 +158,14 @@ class RadarSyncCoordinator private constructor(private val appContext: Context) 
         watchlist: List<WatchlistEntity>,
         targets: List<RadarTarget>,
         regionStatuses: Map<String, RegionStatus>,
-        raionStatuses: Map<String, RaionStatus>
+        raionStatuses: Map<String, RaionStatus>,
+        tacticalEvents: List<TacticalEventMarker> = emptyList()
     ) = alertEvalMutex.withLock {
         val currentIds = targets.map { it.id }.toSet()
+        val currentById = targets.associateBy { it.id }
         val currentRegions = regionStatuses.mapValues { it.value.alertState }
         val currentRaions = raionStatuses.mapValues { it.value.alertState }
+        val currentEventIds = tacticalEvents.map { it.id }.toSet()
 
         // Watchlist vibration
         if (settings.vibrateOnWatchlistThreat) {
@@ -162,6 +195,8 @@ class RadarSyncCoordinator private constructor(private val appContext: Context) 
         if (!hasBaselineSnapshot) {
             hasBaselineSnapshot = true
             previousTargetIds = currentIds
+            previousTargetsById = currentById
+            seenEventIds = currentEventIds
             previousRegionStates = currentRegions
             previousRaionStates = currentRaions
             persistDedupState(currentIds)
@@ -207,6 +242,81 @@ class RadarSyncCoordinator private constructor(private val appContext: Context) 
                 AlertScopeMode.ALL_UKRAINE -> true
             }
         }
+
+        // Detect tactical transitions: entering Home Raion, turning toward/away, exiting oblast, per-target clear & events
+        val newEvents = tacticalEvents.filter { it.id !in seenEventIds }
+        val flashTrigger = newEvents.firstOrNull {
+            it.kind == TacticalEventKind.EXPLOSION_IMPACT || it.kind == TacticalEventKind.FALLING_IMPACT
+        } ?: targets.firstOrNull { t ->
+            t.isFalling && previousTargetsById[t.id]?.isFalling != true
+        }?.let { t ->
+            FlashEffectEvent(
+                id = "fall_flash_${t.id}_${t.fallingAtMillis ?: t.lastSeenMillis}",
+                kind = TacticalEventKind.FALLING_IMPACT,
+                coordinate = t.coordinate,
+                locationLabel = t.locationLabel,
+                timestampMillis = t.fallingAtMillis ?: t.lastSeenMillis
+            )
+        }
+        if (flashTrigger is TacticalEventMarker) {
+            _latestFlashEvent.value = FlashEffectEvent(
+                id = flashTrigger.id,
+                kind = flashTrigger.kind,
+                coordinate = flashTrigger.coordinate,
+                locationLabel = flashTrigger.locationLabel,
+                timestampMillis = flashTrigger.timestampMillis
+            )
+        } else if (flashTrigger is FlashEffectEvent) {
+            _latestFlashEvent.value = flashTrigger
+        }
+
+        val raionEnteredTargets = if (home.raionId != null) {
+            targets.filter { curr ->
+                curr.raionId == home.raionId &&
+                    (previousTargetsById[curr.id]?.raionId != home.raionId) &&
+                    !curr.isDowned
+            }
+        } else emptyList()
+
+        val turningTowardTargets = if (home.isConfigured && previousTargetsById.isNotEmpty()) {
+            targets.filter { curr ->
+                val prev = previousTargetsById[curr.id]
+                prev != null &&
+                    curr.turnTrend == TargetTurnTrend.TURNING_TOWARD &&
+                    prev.turnTrend != TargetTurnTrend.TURNING_TOWARD &&
+                    TargetGeoParser.evaluateHomeRelevance(curr, home).isRelevant
+            }
+        } else emptyList()
+
+        val movingAwayTargets = if (home.isConfigured && previousTargetsById.isNotEmpty()) {
+            targets.filter { curr ->
+                val prev = previousTargetsById[curr.id]
+                prev != null &&
+                    curr.turnTrend == TargetTurnTrend.MOVING_AWAY &&
+                    prev.turnTrend == TargetTurnTrend.TURNING_TOWARD
+            }
+        } else emptyList()
+
+        val exitedOblastTargets = if (home.oblastId != null && previousTargetsById.isNotEmpty()) {
+            targets.filter { curr ->
+                val prev = previousTargetsById[curr.id]
+                prev != null &&
+                    prev.oblastId == home.oblastId &&
+                    curr.oblastId != null &&
+                    curr.oblastId != home.oblastId
+            }
+        } else emptyList()
+
+        val clearedTargetLabels = if (alertCfg.notifyOnAllClear && previousTargetsById.isNotEmpty()) {
+            previousTargetsById.values.filter { prev ->
+                prev.id !in currentIds && (
+                    !home.isConfigured ||
+                        (home.raionId != null && prev.raionId == home.raionId) ||
+                        (home.oblastId != null && prev.oblastId == home.oblastId) ||
+                        TargetGeoParser.evaluateHomeRelevance(prev, home).isRelevant
+                    )
+            }.map { it.locationLabel }
+        } else emptyList()
 
         // Detect air-raid alert transitions immediately once region baseline is captured
         val activatedHomeAlerts = mutableListOf<Pair<String, RegionAlertState>>()
@@ -291,6 +401,8 @@ class RadarSyncCoordinator private constructor(private val appContext: Context) 
         }
 
         previousTargetIds = currentIds
+        previousTargetsById = currentById
+        seenEventIds = currentEventIds
         previousRegionStates = currentRegions
         previousRaionStates = currentRaions
         persistDedupState(currentIds)
@@ -300,6 +412,38 @@ class RadarSyncCoordinator private constructor(private val appContext: Context) 
                 newTargets = newTargets,
                 activatedHomeAlerts = activatedHomeAlerts,
                 clearedRegions = clearedRegions,
+                settings = alertCfg,
+                homeLocation = home,
+                radarTitle = settings.radarTitle
+            )
+        }
+
+        val scopedNewEvents = newEvents.filter { ev ->
+            when (effectiveScope) {
+                AlertScopeMode.ALL_UKRAINE -> true
+                AlertScopeMode.MY_LOCATION_AND_CORRIDOR ->
+                    (home.raionId != null && ev.raionId == home.raionId) ||
+                        (home.oblastId != null && ev.oblastId == home.oblastId)
+                AlertScopeMode.WATCHLIST_ONLY ->
+                    (ev.raionId != null && ev.raionId in watchRaions) ||
+                        (ev.oblastId != null && ev.oblastId in watchOblasts)
+            }
+        }
+
+        if (raionEnteredTargets.isNotEmpty() ||
+            turningTowardTargets.isNotEmpty() ||
+            movingAwayTargets.isNotEmpty() ||
+            exitedOblastTargets.isNotEmpty() ||
+            clearedTargetLabels.isNotEmpty() ||
+            scopedNewEvents.isNotEmpty()
+        ) {
+            alertEngine.dispatchTacticalTransitions(
+                raionEnteredTargets = raionEnteredTargets,
+                turningTowardTargets = turningTowardTargets,
+                movingAwayTargets = movingAwayTargets,
+                exitedOblastTargets = exitedOblastTargets,
+                clearedTargetLabels = clearedTargetLabels,
+                newTacticalEvents = scopedNewEvents,
                 settings = alertCfg,
                 homeLocation = home,
                 radarTitle = settings.radarTitle

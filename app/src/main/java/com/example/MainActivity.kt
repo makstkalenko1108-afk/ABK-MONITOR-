@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -21,12 +22,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.DynamicFeed
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.RssFeed
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.DynamicFeed
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Map
@@ -54,6 +57,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -64,6 +68,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -77,10 +82,13 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.data.model.ChatRoom
 import com.example.data.model.PendingSharedTarget
+import com.example.data.model.RadarTarget
 import com.example.ui.RadarViewModel
+import com.example.ui.screens.AnalyticsScreen
 import com.example.ui.screens.ChannelsScreen
 import com.example.ui.screens.ChatScreen
 import com.example.ui.screens.FeedScreen
+import com.example.ui.screens.OperatorConsoleScreen
 import com.example.ui.screens.RadarScreen
 import com.example.ui.screens.RegionsScreen
 import com.example.ui.screens.SettingsScreen
@@ -105,6 +113,8 @@ import kotlinx.serialization.Serializable
 @Serializable data object RouteChannels
 @Serializable data object RouteRegions
 @Serializable data object RouteSettings
+@Serializable data object RouteAnalytics
+@Serializable data object RouteOperator
 
 private data class NavTabItem(
     val route: Any,
@@ -127,7 +137,9 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun SkyRadarApp(viewModel: RadarViewModel = viewModel()) {
+fun SkyRadarApp(
+    viewModel: RadarViewModel = viewModel()
+) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
     val navController = rememberNavController()
@@ -135,6 +147,7 @@ fun SkyRadarApp(viewModel: RadarViewModel = viewModel()) {
     val currentDestination = navBackStackEntry?.destination
     val snackbarHostState = remember { SnackbarHostState() }
     var pendingSharedTarget by remember { mutableStateOf<PendingSharedTarget?>(null) }
+    var pendingEditTarget by remember { mutableStateOf<RadarTarget?>(null) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -161,6 +174,7 @@ fun SkyRadarApp(viewModel: RadarViewModel = viewModel()) {
             NavTabItem(RouteChat, R.string.nav_chat, Icons.Filled.Forum, Icons.Outlined.Forum, "nav_chat"),
             NavTabItem(RouteRegions, R.string.nav_regions, Icons.Filled.Map, Icons.Outlined.Map, "nav_regions"),
             NavTabItem(RouteChannels, R.string.nav_channels, Icons.Filled.RssFeed, Icons.Outlined.RssFeed, "nav_channels"),
+            NavTabItem(RouteOperator, R.string.nav_operator, Icons.Filled.AdminPanelSettings, Icons.Outlined.AdminPanelSettings, "nav_operator"),
             NavTabItem(RouteSettings, R.string.nav_settings, Icons.Filled.Settings, Icons.Outlined.Settings, "nav_settings")
         )
     }
@@ -231,7 +245,11 @@ fun SkyRadarApp(viewModel: RadarViewModel = viewModel()) {
                             ) {
                                 tabs.forEach { tab ->
                                     val selected = currentDestination?.hasRoute(tab.route::class) == true
-                                    val badgeCount = if (tab.route == RouteRadar) radarBadgeCount else 0
+                                    val badgeCount = when (tab.route) {
+                                        RouteRadar -> radarBadgeCount
+                                        RouteOperator -> uiState.pendingDisputesCount
+                                        else -> 0
+                                    }
                                     NavigationBarItem(
                                         selected = selected,
                                         onClick = { navigateToTab(tab.route) },
@@ -245,9 +263,13 @@ fun SkyRadarApp(viewModel: RadarViewModel = viewModel()) {
                                         label = {
                                             Text(
                                                 text = stringResource(tab.labelRes),
-                                                style = MaterialTheme.typography.labelSmall,
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontSize = 9.sp,
+                                                    letterSpacing = 0.sp
+                                                ),
+                                                softWrap = false,
                                                 maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                                overflow = TextOverflow.Clip
                                             )
                                         },
                                         colors = NavigationBarItemDefaults.colors(
@@ -278,7 +300,11 @@ fun SkyRadarApp(viewModel: RadarViewModel = viewModel()) {
                     ) {
                         tabs.forEach { tab ->
                             val selected = currentDestination?.hasRoute(tab.route::class) == true
-                            val badgeCount = if (tab.route == RouteRadar) radarBadgeCount else 0
+                            val badgeCount = when (tab.route) {
+                                RouteRadar -> radarBadgeCount
+                                RouteOperator -> uiState.pendingDisputesCount
+                                else -> 0
+                            }
                             NavigationRailItem(
                                 selected = selected,
                                 onClick = { navigateToTab(tab.route) },
@@ -348,7 +374,25 @@ fun SkyRadarApp(viewModel: RadarViewModel = viewModel()) {
                                         recommendedRoomId = ChatRoom.recommendForOblast(target.oblastId).id
                                     )
                                     navigateToTab(RouteChat)
-                                }
+                                },
+                                onToggleFollowTarget = { viewModel.toggleFollowTarget(it) },
+                                onBreakFollowMode = { viewModel.breakFollowMode() },
+                                onEditTargetInOperator = { target ->
+                                    pendingEditTarget = target
+                                    navigateToTab(RouteOperator)
+                                },
+                                onOpenOperatorConsole = {
+                                    pendingEditTarget = null
+                                    navigateToTab(RouteOperator)
+                                },
+                                onOpenAnalytics = {
+                                    navController.navigate(RouteAnalytics) { launchSingleTop = true }
+                                },
+                                onToggleTimelinePlaying = { viewModel.toggleTimelinePlaying() },
+                                onSeekTimeline = { viewModel.seekTimeline(it) },
+                                onCycleTimelineSpeed = { viewModel.cycleTimelineSpeed() },
+                                onStopTimelinePlayback = { viewModel.stopTimelinePlayback() },
+                                onToggleHeatmap = { viewModel.toggleWeeklyHeatmap(it) }
                             )
                         }
                         composable<RouteFeed> {
@@ -424,6 +468,46 @@ fun SkyRadarApp(viewModel: RadarViewModel = viewModel()) {
                                 onTestNotification = { viewModel.testNotification() },
                                 onExportChannelsJson = { viewModel.exportChannelsJson() },
                                 onImportChannelsJson = { viewModel.importChannelsJson(it) }
+                            )
+                        }
+                        composable<RouteAnalytics> {
+                            AnalyticsScreen(
+                                uiState = uiState,
+                                onToggleHeatmap = { viewModel.toggleWeeklyHeatmap(it) },
+                                onOpenHeatmapOnMap = {
+                                    viewModel.toggleWeeklyHeatmap(true)
+                                    navigateToTab(RouteRadar)
+                                },
+                                onStartTimelinePlayback = {
+                                    viewModel.startTimelinePlayback()
+                                    navigateToTab(RouteRadar)
+                                },
+                                onFocusCoordinate = { coord, zoom ->
+                                    viewModel.focusOnCoordinate(coord, zoom)
+                                    navigateToTab(RouteRadar)
+                                },
+                                onBackToRadar = { navigateToTab(RouteRadar) }
+                            )
+                        }
+                        composable<RouteOperator> {
+                            OperatorConsoleScreen(
+                                uiState = uiState,
+                                initialEditTarget = pendingEditTarget,
+                                onClearInitialEdit = { pendingEditTarget = null },
+                                onSaveTarget = { target, notes, isExplosion, isAirDefense ->
+                                    viewModel.saveManualTarget(target, notes, isExplosion, isAirDefense)
+                                },
+                                onDeleteManualTarget = { viewModel.deleteManualTarget(it) },
+                                onResolveDispute = { id, status -> viewModel.resolveDispute(id, status) },
+                                onLocateOnMap = { target ->
+                                    viewModel.selectTarget(target)
+                                    viewModel.focusOnCoordinate(target.coordinate, zoom = 2.8f)
+                                    navigateToTab(RouteRadar)
+                                },
+                                onBackToRadar = { navigateToTab(RouteRadar) },
+                                isUnlocked = uiState.isOperatorUnlocked,
+                                onUnlock = { viewModel.verifyAndUnlockOperator(it) },
+                                onLock = { viewModel.lockOperator() }
                             )
                         }
                     }

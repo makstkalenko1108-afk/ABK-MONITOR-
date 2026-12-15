@@ -1114,3 +1114,294 @@ internal fun isInsideCanvas(pt: Offset, size: Size, margin: Float = 30f): Boolea
     return pt.x in -margin..(size.width + margin) && pt.y in -margin..(size.height + margin)
 }
 
+internal fun speedToTrailColor(speedKmh: Int, fallbackColor: Color): Color = when {
+    speedKmh <= 0 -> fallbackColor
+    speedKmh < 160 -> Color(0xFF2DD4BF)
+    speedKmh < 320 -> Color(0xFFF59E0B)
+    speedKmh < 800 -> Color(0xFFFB7185)
+    else -> Color(0xFFF43F5E)
+}
+
+internal fun lerpAngleDegrees(fromDeg: Float, toDeg: Float, t: Float): Float {
+    val c = t.coerceIn(0f, 1f)
+    var diff = ((toDeg - fromDeg) % 360f + 540f) % 360f - 180f
+    if (diff < -180f) diff += 360f
+    return ((fromDeg + diff * c) % 360f + 360f) % 360f
+}
+
+internal fun easeOutCubic(t: Float): Float {
+    val inv = 1f - t.coerceIn(0f, 1f)
+    return 1f - inv * inv * inv
+}
+
+internal fun DrawScope.drawDashedLastSegment(
+    prevPoint: Offset,
+    latestPoint: Offset,
+    color: Color,
+    alpha: Float = 0.80f
+) {
+    val dist = hypot(latestPoint.x - prevPoint.x, latestPoint.y - prevPoint.y)
+    if (dist < 6f) return
+    val steps = (dist / 9f).toInt().coerceIn(4, 24)
+    val a = alpha.coerceIn(0.15f, 1f)
+    for (i in 0 until steps step 2) {
+        val t0 = i / steps.toFloat()
+        val t1 = ((i + 1f) / steps.toFloat()).coerceAtMost(1f)
+        val p0 = Offset(
+            prevPoint.x + (latestPoint.x - prevPoint.x) * t0,
+            prevPoint.y + (latestPoint.y - prevPoint.y) * t0
+        )
+        val p1 = Offset(
+            prevPoint.x + (latestPoint.x - prevPoint.x) * t1,
+            prevPoint.y + (latestPoint.y - prevPoint.y) * t1
+        )
+        drawLine(
+            color = color.copy(alpha = a),
+            start = p0,
+            end = p1,
+            strokeWidth = 1.65f,
+            cap = StrokeCap.Round
+        )
+    }
+    // Small anchor node at previous reported coordinate
+    drawCircle(color = RadarDeepBg.copy(alpha = a), radius = 3.0f, center = prevPoint)
+    drawCircle(
+        color = color.copy(alpha = a),
+        radius = 3.0f,
+        center = prevPoint,
+        style = Stroke(width = 1.25f)
+    )
+}
+
+internal fun DrawScope.drawLatestPointPulseRing(
+    center: Offset,
+    color: Color,
+    pulse: Float,
+    scale: Float = 1f,
+    alpha: Float = 1f
+) {
+    val s = scale.coerceIn(0.85f, 1.4f)
+    val a = alpha.coerceIn(0.15f, 1f)
+    val r1 = (8f + pulse * 17f) * s
+    val r2 = (6f + ((pulse + 0.5f) % 1f) * 14f) * s
+    drawCircle(
+        color = color.copy(alpha = (1f - pulse) * 0.62f * a),
+        radius = r1,
+        center = center,
+        style = Stroke(width = 1.8f)
+    )
+    drawCircle(
+        color = color.copy(alpha = (1f - ((pulse + 0.5f) % 1f)) * 0.36f * a),
+        radius = r2,
+        center = center,
+        style = Stroke(width = 1.2f)
+    )
+}
+
+internal fun DrawScope.drawDestinationArrivalPulse(
+    destCenter: Offset,
+    color: Color,
+    revealT: Float
+) {
+    val t = revealT.coerceIn(0f, 1f)
+    if (t <= 0.01f) return
+    val r = (4f + t * 9f)
+    drawCircle(
+        color = color.copy(alpha = (1f - t * 0.65f) * 0.78f),
+        radius = r,
+        center = destCenter,
+        style = Stroke(width = 1.7f)
+    )
+    drawCircle(
+        color = color.copy(alpha = t * 0.92f),
+        radius = 3.2f,
+        center = destCenter
+    )
+}
+
+internal fun DrawScope.drawGroupHalo(
+    center: Offset,
+    color: Color,
+    scale: Float,
+    pulse: Float,
+    alpha: Float = 1f
+) {
+    val s = scale.coerceIn(0.85f, 1.45f)
+    val a = alpha.coerceIn(0.2f, 1f)
+    val outerR = (17.5f + sin(pulse * 6.28318f) * 1.6f) * s
+    drawCircle(
+        color = color.copy(alpha = 0.28f * a),
+        radius = outerR,
+        center = center,
+        style = Stroke(width = 2.6f)
+    )
+    drawCircle(
+        color = color.copy(alpha = 0.52f * a),
+        radius = 13.8f * s,
+        center = center,
+        style = Stroke(width = 1.25f)
+    )
+}
+
+internal fun DrawScope.drawFallingEmberEffect(
+    center: Offset,
+    pulse: Float,
+    scale: Float,
+    alpha: Float
+) {
+    val s = scale.coerceIn(0.85f, 1.4f)
+    val a = alpha.coerceIn(0.2f, 1f)
+    val phase = pulse % 1f
+    val ember1 = Offset(center.x - 4f * s, center.y + (4f + phase * 10f) * s)
+    val ember2 = Offset(center.x + 5f * s, center.y + (7f + ((phase + 0.4f) % 1f) * 11f) * s)
+    drawLine(
+        color = Color(0xFFFF6B35).copy(alpha = 0.85f * a),
+        start = Offset(center.x, center.y - 3f * s),
+        end = Offset(center.x, center.y + 13f * s),
+        strokeWidth = 2.1f,
+        cap = StrokeCap.Round
+    )
+    drawCircle(color = Color(0xFFFBBF24).copy(alpha = (1f - phase) * a), radius = 2.6f * s, center = ember1)
+    drawCircle(color = Color(0xFFFB7185).copy(alpha = (1f - phase) * a), radius = 2.2f * s, center = ember2)
+}
+
+internal fun DrawScope.drawTacticalEventMarkerOnMap(
+    center: Offset,
+    kind: com.example.data.model.TacticalEventKind,
+    lifeRatio: Float,
+    pulse: Float,
+    labelLayout: TextLayoutResult?
+) {
+    val fade = lifeRatio.coerceIn(0.12f, 1f)
+    when (kind) {
+        com.example.data.model.TacticalEventKind.DOWNED -> {
+            val green = Color(0xFF34D399)
+            val rot = pulse * 180f
+            rotate(degrees = rot, pivot = center) {
+                drawCircle(
+                    color = green.copy(alpha = 0.52f * fade),
+                    radius = 13.5f,
+                    center = center,
+                    style = Stroke(width = 1.5f)
+                )
+            }
+            val cr = 7.2f
+            drawLine(green.copy(alpha = 0.94f * fade), Offset(center.x - cr, center.y - cr), Offset(center.x + cr, center.y + cr), strokeWidth = 2.2f, cap = StrokeCap.Round)
+            drawLine(green.copy(alpha = 0.94f * fade), Offset(center.x + cr, center.y - cr), Offset(center.x - cr, center.y + cr), strokeWidth = 2.2f, cap = StrokeCap.Round)
+            if (labelLayout != null) {
+                drawCachedPillTag(labelLayout, center + Offset(0f, -20f), green, scale = 0.82f)
+            }
+        }
+        com.example.data.model.TacticalEventKind.AIR_DEFENSE_WORK -> {
+            val cyan = Color(0xFF38BDF8)
+            val waveR = 9f + pulse * 19f
+            drawCircle(
+                color = cyan.copy(alpha = (1f - pulse) * 0.72f * fade),
+                radius = waveR,
+                center = center,
+                style = Stroke(width = 1.9f)
+            )
+            // Ascending AA tracer rays
+            val angles = floatArrayOf(-120f, -90f, -60f)
+            for (deg in angles) {
+                val rad = Math.toRadians(deg.toDouble())
+                val len = 10f + pulse * 14f
+                val endPt = Offset(center.x + (cos(rad) * len).toFloat(), center.y + (sin(rad) * len).toFloat())
+                drawLine(
+                    color = cyan.copy(alpha = 0.88f * fade),
+                    start = center,
+                    end = endPt,
+                    strokeWidth = 1.8f,
+                    cap = StrokeCap.Round
+                )
+                drawCircle(color = Color(0xFFE0F2FE).copy(alpha = fade), radius = 1.8f, center = endPt)
+            }
+            drawCircle(color = cyan.copy(alpha = fade), radius = 3.5f, center = center)
+            if (labelLayout != null) {
+                drawCachedPillTag(labelLayout, center + Offset(0f, 21f), cyan, scale = 0.82f)
+            }
+        }
+        com.example.data.model.TacticalEventKind.EXPLOSION_IMPACT -> {
+            val hotRed = Color(0xFFF43F5E)
+            val emberOrange = Color(0xFFFB923C)
+            val rOuter = 11f + pulse * 24f
+            drawCircle(
+                color = hotRed.copy(alpha = (1f - pulse) * 0.78f * fade),
+                radius = rOuter,
+                center = center,
+                style = Stroke(width = 2.4f)
+            )
+            drawCircle(
+                color = emberOrange.copy(alpha = 0.42f * fade),
+                radius = 12f,
+                center = center
+            )
+            // 8 starburst spikes
+            for (i in 0 until 8) {
+                val rad = Math.toRadians((i * 45 + pulse * 22f).toDouble())
+                val spike = Offset(center.x + (cos(rad) * 14f).toFloat(), center.y + (sin(rad) * 14f).toFloat())
+                drawLine(
+                    color = Color(0xFFFDE047).copy(alpha = 0.90f * fade),
+                    start = center,
+                    end = spike,
+                    strokeWidth = 1.7f,
+                    cap = StrokeCap.Round
+                )
+            }
+            drawCircle(color = Color(0xFFFFFFFF).copy(alpha = 0.95f * fade), radius = 4.0f, center = center)
+            if (labelLayout != null) {
+                drawCachedPillTag(labelLayout, center + Offset(0f, -22f), hotRed, scale = 0.84f)
+            }
+        }
+        com.example.data.model.TacticalEventKind.FALLING_IMPACT -> {
+            val amber = Color(0xFFF59E0B)
+            val rDrop = 8f + pulse * 15f
+            drawCircle(
+                color = amber.copy(alpha = (1f - pulse) * 0.65f * fade),
+                radius = rDrop,
+                center = center,
+                style = Stroke(width = 1.7f)
+            )
+            drawLine(
+                color = Color(0xFFFB7185).copy(alpha = 0.90f * fade),
+                start = Offset(center.x - 5f, center.y - 12f),
+                end = Offset(center.x + 2f, center.y + 4f),
+                strokeWidth = 2.2f,
+                cap = StrokeCap.Round
+            )
+            drawCircle(color = amber.copy(alpha = fade), radius = 4.2f, center = center)
+            if (labelLayout != null) {
+                drawCachedPillTag(labelLayout, center + Offset(0f, 20f), amber, scale = 0.82f)
+            }
+        }
+    }
+}
+
+internal fun DrawScope.drawHeatmapOverlay(
+    planarPoints: List<Pair<Offset, com.example.data.model.HeatmapPoint>>,
+    invScale: Float
+) {
+    if (planarPoints.isEmpty()) return
+    val baseRadius = 18f * invScale
+    for ((center, hp) in planarPoints) {
+        val t = hp.intensity.coerceIn(0.08f, 1.0f)
+        val r = baseRadius * (0.65f + t * 1.15f)
+        val coreColor = when {
+            t >= 0.72f -> Color(0xFFEF4444).copy(alpha = 0.56f * t)
+            t >= 0.42f -> Color(0xFFF59E0B).copy(alpha = 0.48f * t)
+            else -> Color(0xFF10B981).copy(alpha = 0.36f * t)
+        }
+        val midColor = coreColor.copy(alpha = coreColor.alpha * 0.45f)
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(coreColor, midColor, Color.Transparent),
+                center = center,
+                radius = r
+            ),
+            radius = r,
+            center = center
+        )
+    }
+}
+
+

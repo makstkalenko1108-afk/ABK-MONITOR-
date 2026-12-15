@@ -25,6 +25,8 @@ import com.example.data.model.AlertSoundProfile
 import com.example.data.model.HomeLocation
 import com.example.data.model.RadarTarget
 import com.example.data.model.RegionAlertState
+import com.example.data.model.TacticalEventKind
+import com.example.data.model.TacticalEventMarker
 import com.example.data.model.ThreatType
 import com.example.data.telegram.TargetGeoParser
 import kotlinx.coroutines.CoroutineScope
@@ -38,6 +40,16 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.sin
+
+enum class ThreatAudioKind {
+    SHAHED,
+    MISSILE,
+    FALLING,
+    EXPLOSION,
+    PVO_DOWNED,
+    HOME_ALERT,
+    ALL_CLEAR
+}
 
 class RadarAlertEngine(private val context: Context) {
 
@@ -295,17 +307,32 @@ class RadarAlertEngine(private val context: Context) {
             scope.launch {
                 var playedTone = false
                 if (shouldPlayTone) {
-                    val profile = if (newTargets.isEmpty() && activatedHomeAlerts.isEmpty() && clearedRegions.isNotEmpty()) {
+                    val audioKind = when {
+                        newTargets.any { it.isFalling } -> ThreatAudioKind.FALLING
+                        newTargets.any {
+                            it.threatType == ThreatType.BALLISTIC ||
+                                it.threatType == ThreatType.CRUISE_MISSILE ||
+                                it.threatType == ThreatType.AVIATION ||
+                                it.threatType == ThreatType.CAB_GLIDE_BOMB
+                        } -> ThreatAudioKind.MISSILE
+                        newTargets.any { it.threatType == ThreatType.UAV || it.threatType == ThreatType.RECON_DRONE } ->
+                            ThreatAudioKind.SHAHED
+                        newTargets.isEmpty() && activatedHomeAlerts.isEmpty() && clearedRegions.isNotEmpty() ->
+                            ThreatAudioKind.ALL_CLEAR
+                        else -> ThreatAudioKind.HOME_ALERT
+                    }
+                    val profile = if (audioKind == ThreatAudioKind.ALL_CLEAR) {
                         AlertSoundProfile.SOFT_CHIME
                     } else {
                         settings.soundProfile
                     }
-                    val vol = if (newTargets.isEmpty() && activatedHomeAlerts.isEmpty() && clearedRegions.isNotEmpty()) {
+                    val vol = if (audioKind == ThreatAudioKind.ALL_CLEAR) {
                         (settings.alertVolumePercent * 0.7f).toInt().coerceAtLeast(20)
                     } else {
                         settings.alertVolumePercent
                     }
-                    playedTone = playSoundSync(
+                    playedTone = playThreatAudioSync(
+                        audioKind = audioKind,
                         profile = profile,
                         volumePercent = vol,
                         respectSilentMode = settings.respectSilentMode,
@@ -313,7 +340,7 @@ class RadarAlertEngine(private val context: Context) {
                     )
                 }
                 if (shouldSpeak && voicePhrase != null) {
-                    if (playedTone) delay(350L)
+                    if (playedTone) delay(320L)
                     speakCalm(
                         phrase = voicePhrase,
                         volumePercent = settings.alertVolumePercent,
@@ -333,6 +360,127 @@ class RadarAlertEngine(private val context: Context) {
             }
             if (clearedRegions.isNotEmpty()) {
                 postAllClearNotification(clearedRegions, radarTitle)
+            }
+        }
+    }
+
+    fun dispatchTacticalTransitions(
+        raionEnteredTargets: List<RadarTarget>,
+        turningTowardTargets: List<RadarTarget>,
+        movingAwayTargets: List<RadarTarget>,
+        exitedOblastTargets: List<RadarTarget>,
+        clearedTargetLabels: List<String>,
+        newTacticalEvents: List<TacticalEventMarker>,
+        settings: AlertSettings,
+        homeLocation: HomeLocation,
+        radarTitle: String
+    ) {
+        val explosionEvt = newTacticalEvents.firstOrNull { it.kind == TacticalEventKind.EXPLOSION_IMPACT }
+        val fallingEvt = newTacticalEvents.firstOrNull { it.kind == TacticalEventKind.FALLING_IMPACT }
+        val downedEvt = newTacticalEvents.firstOrNull {
+            it.kind == TacticalEventKind.DOWNED || it.kind == TacticalEventKind.AIR_DEFENSE_WORK
+        }
+
+        val audioKind = when {
+            explosionEvt != null -> ThreatAudioKind.EXPLOSION
+            fallingEvt != null -> ThreatAudioKind.FALLING
+            raionEnteredTargets.any {
+                it.threatType == ThreatType.BALLISTIC || it.threatType == ThreatType.CRUISE_MISSILE
+            } -> ThreatAudioKind.MISSILE
+            raionEnteredTargets.isNotEmpty() -> ThreatAudioKind.SHAHED
+            turningTowardTargets.isNotEmpty() -> ThreatAudioKind.MISSILE
+            downedEvt != null -> ThreatAudioKind.PVO_DOWNED
+            clearedTargetLabels.isNotEmpty() || exitedOblastTargets.isNotEmpty() || movingAwayTargets.isNotEmpty() ->
+                ThreatAudioKind.ALL_CLEAR
+            else -> null
+        }
+
+        val voicePhrase = when {
+            explosionEvt != null -> "Увага! Зафіксовано вибух у районі ${explosionEvt.locationLabel}. Будьте в укритті."
+            fallingEvt != null -> "Увага! Падіння цілі у районі ${fallingEvt.locationLabel}."
+            raionEnteredTargets.isNotEmpty() -> {
+                val t = raionEnteredTargets.first()
+                "Увага! ${t.threatType.labelRu} увійшла у ваш район, ${t.locationLabel}."
+            }
+            turningTowardTargets.isNotEmpty() -> {
+                val t = turningTowardTargets.first()
+                "Увага, ціль ${t.threatType.labelRu} повернула до вас."
+            }
+            movingAwayTargets.isNotEmpty() -> {
+                val t = movingAwayTargets.first()
+                "Ціль ${t.threatType.labelRu} віддаляється."
+            }
+            exitedOblastTargets.isNotEmpty() -> {
+                val sector = homeLocation.displayLabel.ifBlank { "вашої області" }
+                "Ціль вийшла за межі $sector."
+            }
+            clearedTargetLabels.isNotEmpty() -> "Відбій по цілі у районі ${clearedTargetLabels.first()}."
+            else -> null
+        }
+
+        if (audioKind != null && (settings.soundAlertsEnabled || settings.voiceAlertsEnabled)) {
+            scope.launch {
+                var played = false
+                if (settings.soundAlertsEnabled && settings.soundProfile != AlertSoundProfile.SILENT) {
+                    played = playThreatAudioSync(
+                        audioKind = audioKind,
+                        profile = settings.soundProfile,
+                        volumePercent = settings.alertVolumePercent,
+                        respectSilentMode = settings.respectSilentMode,
+                        urgent = audioKind == ThreatAudioKind.EXPLOSION || audioKind == ThreatAudioKind.MISSILE
+                    )
+                }
+                if (settings.voiceAlertsEnabled && voicePhrase != null) {
+                    if (played) delay(280L)
+                    speakCalm(
+                        phrase = voicePhrase,
+                        volumePercent = settings.alertVolumePercent,
+                        respectSilentMode = settings.respectSilentMode
+                    )
+                }
+            }
+        }
+
+        if (settings.notificationsEnabled && hasNotificationPermission()) {
+            raionEnteredTargets.take(2).forEach { t ->
+                postCustomTacticalNotification(
+                    idSeed = "raion_enter_${t.id}",
+                    title = "ЦІЛЬ У ВАШОМУ РАЙОНІ: ${t.threatType.labelRu}",
+                    body = "${t.locationLabel} • Швидкість ${t.calculatedSpeedKmh} км/год • $radarTitle",
+                    urgent = true
+                )
+            }
+            if (explosionEvt != null) {
+                postCustomTacticalNotification(
+                    idSeed = "expl_${explosionEvt.id}",
+                    title = "ВИБУХ / ПРИЛІТ: ${explosionEvt.locationLabel}",
+                    body = "${explosionEvt.summary} • Будьте в укритті!",
+                    urgent = true
+                )
+            } else if (fallingEvt != null) {
+                postCustomTacticalNotification(
+                    idSeed = "fall_${fallingEvt.id}",
+                    title = "ПАДІННЯ ЦІЛІ: ${fallingEvt.locationLabel}",
+                    body = "${fallingEvt.summary} • Можливі уламки!",
+                    urgent = true
+                )
+            } else if (turningTowardTargets.isNotEmpty()) {
+                val t = turningTowardTargets.first()
+                postCustomTacticalNotification(
+                    idSeed = "turn_${t.id}",
+                    title = "ЦІЛЬ ПОВЕРНУЛА ДО ВАС",
+                    body = "${t.threatType.labelRu} поблизу ${t.locationLabel}",
+                    urgent = true
+                )
+            } else if (exitedOblastTargets.isNotEmpty() || clearedTargetLabels.isNotEmpty()) {
+                val label = clearedTargetLabels.firstOrNull() ?: exitedOblastTargets.first().locationLabel
+                val title = if (exitedOblastTargets.isNotEmpty()) "Ціль вийшла з області" else "Відбій по цілі"
+                postCustomTacticalNotification(
+                    idSeed = "clr_$label",
+                    title = "$radarTitle: $title",
+                    body = "Сектор: $label",
+                    urgent = false
+                )
             }
         }
     }
@@ -605,6 +753,78 @@ class RadarAlertEngine(private val context: Context) {
         }
     }
 
+    private fun postCustomTacticalNotification(
+        idSeed: String,
+        title: String,
+        body: String,
+        urgent: Boolean
+    ) {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val notifId = idSeed.hashCode()
+        val pi = PendingIntent.getActivity(
+            context,
+            notifId,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(
+            context,
+            if (urgent) CHANNEL_EMERGENCY else CHANNEL_TARGETS
+        )
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setPriority(if (urgent) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
+            .setAutoCancel(true)
+            .setContentIntent(pi)
+            .build()
+        runCatching {
+            NotificationManagerCompat.from(context).notify(notifId, notification)
+        }
+    }
+
+    private fun playThreatAudioSync(
+        audioKind: ThreatAudioKind,
+        profile: AlertSoundProfile,
+        volumePercent: Int,
+        respectSilentMode: Boolean,
+        urgent: Boolean
+    ): Boolean {
+        val now = System.currentTimeMillis()
+        val cooldown = if (audioKind == ThreatAudioKind.EXPLOSION || audioKind == ThreatAudioKind.FALLING) 1800L else 3200L
+        if (now - lastAudioPlayMillis < cooldown) return false
+        if (respectSilentMode && isDeviceSilent()) return false
+        if (profile == AlertSoundProfile.SILENT) return false
+        lastAudioPlayMillis = now
+
+        val gain = (volumePercent.coerceIn(20, 100) / 100f)
+        if (profile == AlertSoundProfile.AIR_SIREN) {
+            return runCatching {
+                playSynthesizedSiren(gain)
+                true
+            }.getOrDefault(false)
+        }
+
+        return runCatching {
+            when (audioKind) {
+                ThreatAudioKind.EXPLOSION -> playExplosionBlast(gain)
+                ThreatAudioKind.FALLING -> playFallingTone(gain)
+                ThreatAudioKind.MISSILE -> playMissileTone(gain)
+                ThreatAudioKind.SHAHED -> playShahedTone(gain)
+                ThreatAudioKind.PVO_DOWNED -> playSynthesizedPing(gain, doublePulse = false)
+                ThreatAudioKind.HOME_ALERT -> if (profile == AlertSoundProfile.TACTICAL_BEEP) {
+                    playSynthesizedPing(gain, doublePulse = urgent)
+                } else {
+                    playSoftChime(gain, urgent = urgent)
+                }
+                ThreatAudioKind.ALL_CLEAR -> playSoftChime(gain, urgent = false)
+            }
+            true
+        }.getOrDefault(false)
+    }
+
     private fun playSoundSync(
         profile: AlertSoundProfile,
         volumePercent: Int,
@@ -647,6 +867,97 @@ class RadarAlertEngine(private val context: Context) {
                 AlertSoundProfile.SILENT -> false
             }
         }.getOrDefault(false)
+    }
+
+    private fun playShahedTone(gain: Float) {
+        // Distinct low-mid pulsed drone rotor buzz + amber warning chime
+        val sampleRate = 22050
+        val durationMs = 640
+        val totalSamples = (sampleRate * durationMs) / 1000
+        val buffer = ShortArray(totalSamples)
+        for (i in 0 until totalSamples) {
+            val t = i.toDouble() / sampleRate
+            val buzzMod = 0.55 + 0.45 * sin(2.0 * PI * 14.0 * t)
+            val buzz = (sin(2.0 * PI * 240.0 * t) + 0.45 * sin(2.0 * PI * 480.0 * t)) * buzzMod * exp(-t * 3.2) * 0.40
+            val ping = if (t >= 0.14) {
+                val pt = t - 0.14
+                sin(2.0 * PI * 740.0 * pt) * exp(-pt * 6.5) * 0.52
+            } else 0.0
+            val sample = ((buzz + ping) * gain * Short.MAX_VALUE * 0.65).toInt()
+            buffer[i] = sample.coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+        }
+        playPcmBuffer(sampleRate, buffer, urgent = false)
+    }
+
+    private fun playMissileTone(gain: Float) {
+        // Sharp triple ascending tactical radar lock tones
+        val sampleRate = 22050
+        val durationMs = 700
+        val totalSamples = (sampleRate * durationMs) / 1000
+        val buffer = ShortArray(totalSamples)
+        var phase = 0.0
+        for (i in 0 until totalSamples) {
+            val t = i.toDouble() / sampleRate
+            val active = (t in 0.0..0.16) || (t in 0.22..0.38) || (t in 0.44..0.64)
+            val freq = when {
+                t < 0.20 -> 940.0 + (t / 0.16) * 280.0
+                t < 0.42 -> 1080.0 + ((t - 0.22) / 0.16) * 340.0
+                else -> 1220.0 + ((t - 0.44) / 0.20) * 380.0
+            }
+            phase += 2.0 * PI * freq / sampleRate
+            val env = if (active) 0.72 else 0.0
+            val sample = (sin(phase) * env * gain * Short.MAX_VALUE * 0.62).toInt()
+            buffer[i] = sample.coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+        }
+        playPcmBuffer(sampleRate, buffer, urgent = true)
+    }
+
+    private fun playFallingTone(gain: Float) {
+        // Distinct falling descending pitch slide + impact thud
+        val sampleRate = 22050
+        val durationMs = 740
+        val totalSamples = (sampleRate * durationMs) / 1000
+        val buffer = ShortArray(totalSamples)
+        var phase = 0.0
+        for (i in 0 until totalSamples) {
+            val t = i.toDouble() / sampleRate
+            val p = (t / 0.60).coerceIn(0.0, 1.0)
+            val whistle = if (t <= 0.60) {
+                val freq = 1260.0 - 980.0 * p
+                phase += 2.0 * PI * freq / sampleRate
+                sin(phase) * (1.0 - p * 0.45) * 0.55
+            } else 0.0
+            val thud = if (t >= 0.56) {
+                val tt = t - 0.56
+                sin(2.0 * PI * 92.0 * tt) * exp(-tt * 14.0) * 0.85
+            } else 0.0
+            val sample = ((whistle + thud) * gain * Short.MAX_VALUE * 0.68).toInt()
+            buffer[i] = sample.coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+        }
+        playPcmBuffer(sampleRate, buffer, urgent = true)
+    }
+
+    private fun playExplosionBlast(gain: Float) {
+        // Deep low-frequency blast impulse + sharp high alert marker beep
+        val sampleRate = 22050
+        val durationMs = 760
+        val totalSamples = (sampleRate * durationMs) / 1000
+        val buffer = ShortArray(totalSamples)
+        var subPhase = 0.0
+        var rnd = 0x5A3C19
+        for (i in 0 until totalSamples) {
+            val t = i.toDouble() / sampleRate
+            rnd = (rnd * 1664525 + 1013904223)
+            val whiteNoise = ((rnd ushr 16) and 0xFFFF) / 32768.0 - 1.0
+            val subFreq = 110.0 - 68.0 * (t / 0.55).coerceIn(0.0, 1.0)
+            subPhase += 2.0 * PI * subFreq / sampleRate
+            val bass = sin(subPhase) * exp(-t * 5.2) * 0.85
+            val crackle = whiteNoise * exp(-t * 11.5) * 0.45
+            val alertBeep = if (t in 0.36..0.52) sin(2.0 * PI * 1420.0 * t) * 0.35 else 0.0
+            val sample = ((bass + crackle + alertBeep) * gain * Short.MAX_VALUE * 0.72).toInt()
+            buffer[i] = sample.coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+        }
+        playPcmBuffer(sampleRate, buffer, urgent = true)
     }
 
     private fun playSoftChime(gain: Float, urgent: Boolean) {

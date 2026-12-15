@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -35,12 +37,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Refresh
@@ -56,6 +62,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -92,9 +100,11 @@ import com.example.data.model.HomeLocation
 import com.example.data.model.MapLayersConfig
 import com.example.data.model.RadarTarget
 import com.example.data.model.RegionAlertState
+import com.example.data.model.TacticalEventKind
 import com.example.data.model.ThreatType
 import com.example.data.telegram.TargetGeoParser
 import com.example.ui.RadarUiState
+import com.example.ui.TimelinePlaybackState
 import com.example.ui.components.ActiveThreatsDrawerSheet
 import com.example.ui.components.CityDetailCard
 import com.example.ui.components.HomeLocationPickerSheet
@@ -122,6 +132,7 @@ import com.example.ui.theme.ThreatMissileOrange
 import com.example.ui.theme.ThreatUavAmber
 import com.example.ui.util.compassDirectionShort
 import com.example.ui.util.formatDurationClock
+import com.example.ui.util.formatTimeHm
 import com.example.ui.util.formatTimeHms
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -165,6 +176,16 @@ fun RadarScreen(
     onToggleQuickMute: () -> Unit,
     onJumpToTarget: (RadarTarget) -> Unit,
     onShareTargetToChat: (RadarTarget) -> Unit,
+    onToggleFollowTarget: (String?) -> Unit = {},
+    onBreakFollowMode: () -> Unit = {},
+    onEditTargetInOperator: (RadarTarget) -> Unit = {},
+    onOpenOperatorConsole: () -> Unit = {},
+    onOpenAnalytics: () -> Unit = {},
+    onToggleTimelinePlaying: () -> Unit = {},
+    onSeekTimeline: (Long) -> Unit = {},
+    onCycleTimelineSpeed: () -> Unit = {},
+    onStopTimelinePlayback: () -> Unit = {},
+    onToggleHeatmap: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     // Rounded to 0.1x so pinch-zoom does NOT recompose RadarScreen 60 times/sec!
@@ -196,7 +217,7 @@ fun RadarScreen(
     }
 
     Box(modifier = modifier.fillMaxSize()) {
-        // 1. Lag-Free Two-Layer Cartographic / Virazh-Planshet Radar Map
+        // 1. Lag-Free Two-Layer Cartographic Radar Map
         RadarMapCanvas(
             targets = uiState.filteredTargets,
             regionStatuses = uiState.regionStatuses,
@@ -212,6 +233,10 @@ fun RadarScreen(
             externalZoomTrigger = zoomTrigger,
             targetScale = uiState.settings.targetScale,
             animateTargetMotion = uiState.settings.animateTargetMotion,
+            tacticalEvents = uiState.tacticalEvents,
+            heatmapPoints = uiState.heatmapPoints,
+            followedTargetId = uiState.followedTargetId,
+            onBreakFollowMode = onBreakFollowMode,
             onZoomChanged = { rawZoom ->
                 val quantized = (rawZoom * 10f).roundToInt() / 10f
                 if (quantized != displayedZoom) {
@@ -240,6 +265,38 @@ fun RadarScreen(
                 }
             }
         )
+
+        // Screen-edge tactical flash effect for explosion / falling impact
+        val flashAlpha = remember { Animatable(0f) }
+        val latestFlash = uiState.flashEvent
+        LaunchedEffect(latestFlash?.id) {
+            if (latestFlash != null) {
+                flashAlpha.snapTo(0f)
+                flashAlpha.animateTo(0.52f, animationSpec = tween(120))
+                flashAlpha.animateTo(0f, animationSpec = tween(720))
+            }
+        }
+        if (flashAlpha.value > 0.005f && latestFlash != null) {
+            val flashColor = when (latestFlash.kind) {
+                TacticalEventKind.EXPLOSION_IMPACT -> ThreatBallisticRed
+                TacticalEventKind.FALLING_IMPACT -> ThreatUavAmber
+                else -> RadarCyan
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            listOf(
+                                flashColor.copy(alpha = flashAlpha.value),
+                                flashColor.copy(alpha = flashAlpha.value * 0.45f),
+                                Color.Transparent
+                            )
+                        )
+                    )
+                    .testTag("tactical_flash_overlay")
+            )
+        }
 
         // Atmospheric top gradient for crisp HUD contrast
         Box(
@@ -572,6 +629,81 @@ fun RadarScreen(
                 }
             }
 
+            // Follow Mode HUD Pill + Quick Analytics & Operator Console Launchers
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val followedTarget = remember(uiState.followedTargetId, uiState.allTargets) {
+                    uiState.followedTargetId?.let { fid -> uiState.allTargets.firstOrNull { it.id == fid } }
+                }
+                if (followedTarget != null) {
+                    Surface(
+                        color = RadarCyan.copy(alpha = 0.22f),
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, RadarCyan),
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable { onToggleFollowTarget(null) }
+                            .testTag("follow_mode_pill")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.GpsFixed,
+                                contentDescription = "Вимкнути стеження",
+                                tint = RadarCyan,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Стеження: ${followedTarget.locationLabel} ✕",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                } else {
+                    Spacer(modifier = Modifier.width(1.dp))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Surface(
+                        color = TacticalPanelBg,
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, RadarBorderSubtle),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable(onClick = onOpenAnalytics)
+                            .testTag("open_analytics_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Analytics,
+                                contentDescription = "Аналітика та теплова карта",
+                                tint = RadarCyan,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Аналітика",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextPrimary
+                            )
+                        }
+                    }
+                }
+            }
+
             // Небосхил-style Urgent Ballistic Launch Banner
             AnimatedVisibility(
                 visible = showUrgentBanner,
@@ -884,6 +1016,21 @@ fun RadarScreen(
                 )
             }
 
+            // 24h Historical Timeline Playback Scrubber
+            AnimatedVisibility(
+                visible = uiState.timelineState.isActive,
+                enter = slideInVertically(animationSpec = spring()) { it } + fadeIn(),
+                exit = fadeOut()
+            ) {
+                TimelinePlaybackBar(
+                    timeline = uiState.timelineState,
+                    onTogglePlay = onToggleTimelinePlaying,
+                    onSeek = onSeekTimeline,
+                    onCycleSpeed = onCycleTimelineSpeed,
+                    onClose = onStopTimelinePlayback
+                )
+            }
+
             // 4. Bottom Dock: Inspector Cards OR Home Sector Live Summary
             Box(modifier = Modifier.fillMaxWidth()) {
                 val hasSelection = uiState.selectedTarget != null ||
@@ -900,6 +1047,9 @@ fun RadarScreen(
                         uiState.selectedTarget != null -> TargetDetailCard(
                             target = uiState.selectedTarget,
                             homeLocation = home,
+                            isFollowed = uiState.followedTargetId == uiState.selectedTarget.id,
+                            onToggleFollow = { onToggleFollowTarget(it.id) },
+                            onEditTarget = onEditTargetInOperator,
                             onShareToChat = onShareTargetToChat,
                             onClose = onClearSelection
                         )
@@ -1030,7 +1180,110 @@ fun RadarScreen(
                 LayerSwitchRow("Конус та проєкція траєкторії попереду", layers.showPredictionCones) { checked ->
                     onUpdateLayers { it.copy(showPredictionCones = checked) }
                 }
+                LayerSwitchRow("Теплова карта за 7 днів", layers.showWeeklyHeatmap) { checked ->
+                    onToggleHeatmap(checked)
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun TimelinePlaybackBar(
+    timeline: TimelinePlaybackState,
+    onTogglePlay: () -> Unit,
+    onSeek: (Long) -> Unit,
+    onCycleSpeed: () -> Unit,
+    onClose: () -> Unit
+) {
+    val span = (timeline.windowEndMillis - timeline.windowStartMillis).coerceAtLeast(1L)
+    val fraction = ((timeline.timestampMillis - timeline.windowStartMillis).toFloat() / span.toFloat()).coerceIn(0f, 1f)
+
+    Surface(
+        color = TacticalPanelBg,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, RadarCyan.copy(alpha = 0.78f)),
+        tonalElevation = 8.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("timeline_playback_bar")
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    IconButton(
+                        onClick = onTogglePlay,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("timeline_play_pause_button")
+                    ) {
+                        Icon(
+                            imageVector = if (timeline.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = if (timeline.isPlaying) "Пауза" else "Відтворити",
+                            tint = RadarCyan
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = "ТАЙМЛАЙН 24 ГОД • ${formatTimeHm(timeline.timestampMillis)}",
+                            style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFontFamily),
+                            fontWeight = FontWeight.Bold,
+                            color = RadarCyan
+                        )
+                        Text(
+                            text = "${formatTimeHm(timeline.windowStartMillis)} — ${formatTimeHm(timeline.windowEndMillis)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Surface(
+                        color = RadarAmber.copy(alpha = 0.18f),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, RadarAmber.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onCycleSpeed)
+                            .testTag("timeline_speed_button")
+                    ) {
+                        Text(
+                            text = "${timeline.speedMultiplier}x",
+                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFontFamily),
+                            fontWeight = FontWeight.Bold,
+                            color = RadarAmber,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onClose,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("timeline_close_button")
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = "Вийти з таймлайну", tint = TextSecondary)
+                    }
+                }
+            }
+            Slider(
+                value = fraction,
+                onValueChange = { f ->
+                    val targetTs = timeline.windowStartMillis + (span * f).toLong()
+                    onSeek(targetTs)
+                },
+                colors = SliderDefaults.colors(
+                    thumbColor = RadarCyan,
+                    activeTrackColor = RadarCyan,
+                    inactiveTrackColor = RadarBorderSubtle
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("timeline_slider")
+            )
         }
     }
 }

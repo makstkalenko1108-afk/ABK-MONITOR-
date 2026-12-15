@@ -1049,6 +1049,199 @@ class TargetGeoParserTest {
         assertNotEquals(185, fastSpeed)
         assertNotEquals(185, slowSpeed)
     }
+
+    @Test
+    fun parsesDeclensionsAltitudeChysteNeboAndMotionCues() {
+        val now = 1_700_000_000_000L
+        assertTrue(DefaultChannelsCatalog.builtInChannels.any { it.username == "chyste_nebo_kyiv" })
+
+        val mCase1 = TargetGeoParser.parseMessage(
+            id = "case_1",
+            channelUsername = "chyste_nebo_kyiv",
+            channelTitle = "Чисте небо Київська область",
+            regionHint = "Київська",
+            rawText = "БпЛА над Броварами, курс на Ірпінь, висота 350 м",
+            timestampMillis = now - 60_000L
+        )
+        assertEquals("brovary", mCase1.cityId)
+        assertEquals("irpin", mCase1.targetCityId)
+        assertEquals(350, mCase1.parsedAltitudeMeters)
+        assertEquals(com.example.data.model.MotionCue.TOWARD_ARROW_FIRST, mCase1.motionCue)
+
+        val mCase2 = TargetGeoParser.parseMessage(
+            id = "case_2",
+            channelUsername = "chyste_nebo_kyiv",
+            channelTitle = "Чисте небо Київська область",
+            regionHint = "Київська",
+            rawText = "Наступне місто - Троєщина, на висоті 1.8 км",
+            timestampMillis = now - 30_000L
+        )
+        assertEquals("kyiv_troieshchyna", mCase2.cityId)
+        assertEquals(1800, mCase2.parsedAltitudeMeters)
+        assertEquals(com.example.data.model.MotionCue.NEXT_CITY_FLY_FIRST, mCase2.motionCue)
+
+        val mKharkivCase = TargetGeoParser.parseMessage(
+            id = "case_kha",
+            channelUsername = "abk_monitor",
+            channelTitle = "ABK_MONITOR",
+            regionHint = null,
+            rawText = "Шахед у Харкові, курсом до Білої Церкви",
+            timestampMillis = now - 20_000L
+        )
+        assertEquals("kharkiv", mKharkivCase.cityId)
+        assertEquals("bila_tserkva", mKharkivCase.targetCityId)
+    }
+
+    @Test
+    fun generatesFallingAirDefenseExplosionTacticalMarkersWithTtl() {
+        val now = 1_700_000_000_000L
+        val falling = TargetGeoParser.parseMessage(
+            id = "evt_fall",
+            channelUsername = "chyste_nebo_kyiv",
+            channelTitle = "Чисте небо Київська область",
+            regionHint = "Київська",
+            rawText = "БпЛА падає в районі Бровари!",
+            timestampMillis = now - 40_000L
+        )
+        val pvo = TargetGeoParser.parseMessage(
+            id = "evt_pvo",
+            channelUsername = "chyste_nebo_kyiv",
+            channelTitle = "Чисте небо Київська область",
+            regionHint = "Київська",
+            rawText = "Гучно, працює ППО в районі Ірпінь!",
+            timestampMillis = now - 30_000L
+        )
+        val explosion = TargetGeoParser.parseMessage(
+            id = "evt_exp",
+            channelUsername = "abk_monitor",
+            channelTitle = "ABK_MONITOR",
+            regionHint = null,
+            rawText = "Вибух, приліт у Харкові!",
+            timestampMillis = now - 20_000L
+        )
+
+        assertTrue(falling.isFallingNotice)
+        assertTrue(pvo.isAirDefenseActive)
+        assertTrue(explosion.isExplosionOrImpact)
+
+        val fusion = TargetGeoParser.fuseTargets(
+            messages = listOf(falling, pvo, explosion),
+            channelWeights = mapOf("chyste_nebo_kyiv" to 1.8f, "abk_monitor" to 2.0f),
+            nowMillis = now,
+            retentionMinutes = 35
+        )
+        assertTrue(fusion.tacticalEvents.any { it.kind == com.example.data.model.TacticalEventKind.FALLING_IMPACT })
+        assertTrue(fusion.tacticalEvents.any { it.kind == com.example.data.model.TacticalEventKind.AIR_DEFENSE_WORK })
+        assertTrue(fusion.tacticalEvents.any { it.kind == com.example.data.model.TacticalEventKind.EXPLOSION_IMPACT })
+        val fallingTarget = fusion.targets.firstOrNull { it.cityId == "brovary" }
+        assertNotNull(fallingTarget)
+        assertTrue(fallingTarget!!.isFalling)
+
+        // Past 7 minutes, falling/explosion markers must have expired
+        val expiredFusion = TargetGeoParser.fuseTargets(
+            messages = listOf(falling, pvo, explosion),
+            channelWeights = mapOf("chyste_nebo_kyiv" to 1.8f, "abk_monitor" to 2.0f),
+            nowMillis = now + 7 * 60_000L,
+            retentionMinutes = 35
+        )
+        assertTrue("Expired tactical markers must fade away", expiredFusion.tacticalEvents.isEmpty())
+    }
+
+    @Test
+    fun crossChannelDisputeResolutionAndManualOperatorFusionWork() {
+        val now = 1_700_000_000_000L
+        val highPriorityMsg = TargetGeoParser.parseMessage(
+            id = "disp_a",
+            channelUsername = "abk_monitor",
+            channelTitle = "ABK_MONITOR",
+            regionHint = null,
+            rawText = "Крилата ракета над Біла Церква",
+            timestampMillis = now - 20_000L
+        )
+        val lowerPriorityConflict = TargetGeoParser.parseMessage(
+            id = "disp_b",
+            channelUsername = "radar_ukraine",
+            channelTitle = "Radar UA",
+            regionHint = null,
+            rawText = "БпЛА в районі Біла Церква",
+            timestampMillis = now - 15_000L
+        )
+
+        val brovaryCenter = CityGazetteerData.findCityById("brovary")!!.center
+        val manualOpTarget = com.example.data.model.RadarTarget(
+            id = "manual_op_1",
+            threatType = ThreatType.RECON_DRONE,
+            quantity = 1,
+            coordinate = brovaryCenter,
+            oblastId = "kyiv_oblast",
+            raionId = "r_kyiv_brovary",
+            cityId = "brovary",
+            locationLabel = "Бровари",
+            destinationLabel = "Київ",
+            headingDegrees = 255f,
+            headingLabel = "Зх",
+            waypoints = listOf(brovaryCenter),
+            waypointLabels = listOf("Бровари"),
+            waypointTimestampsMillis = listOf(now - 5_000L),
+            firstSeenMillis = now - 5_000L,
+            lastSeenMillis = now - 5_000L,
+            confidence = 1.0f,
+            corroboratingChannels = listOf("Оператор"),
+            latestSummary = "Ручна мітка оператора",
+            sourceKind = com.example.data.model.TargetSourceKind.OPERATOR_HUMAN,
+            altitudeMeters = 2100
+        )
+
+        val fusionPending = TargetGeoParser.fuseTargets(
+            messages = listOf(highPriorityMsg, lowerPriorityConflict),
+            channelWeights = mapOf("abk_monitor" to 2.2f, "radar_ukraine" to 1.0f),
+            nowMillis = now,
+            retentionMinutes = 35,
+            manualTargets = listOf(manualOpTarget)
+        )
+        assertTrue("Expected cross-channel conflict dispute item", fusionPending.disputedMessages.isNotEmpty())
+        val dispute = fusionPending.disputedMessages.first()
+        val bilaTserkvaTarget = fusionPending.targets.first { it.cityId == "bila_tserkva" }
+        // Higher priority/weight channel wins by default
+        assertEquals(ThreatType.CRUISE_MISSILE, bilaTserkvaTarget.threatType)
+        assertTrue(fusionPending.targets.any {
+            it.id == "manual_op_1" &&
+                it.sourceKind == com.example.data.model.TargetSourceKind.OPERATOR_HUMAN &&
+                it.effectiveAltitudeMeters == 2100
+        })
+
+        // Approving channel B switches threatType when dispute resolved to APPROVED_B
+        val fusionApprovedB = TargetGeoParser.fuseTargets(
+            messages = listOf(highPriorityMsg, lowerPriorityConflict),
+            channelWeights = mapOf("abk_monitor" to 2.2f, "radar_ukraine" to 1.0f),
+            nowMillis = now,
+            retentionMinutes = 35,
+            resolvedDisputes = mapOf(dispute.id to com.example.data.model.DisputeResolutionStatus.APPROVED_B)
+        )
+        val resolvedTarget = fusionApprovedB.targets.first { it.cityId == "bila_tserkva" }
+        assertEquals(ThreatType.UAV, resolvedTarget.threatType)
+    }
+
+    @Test
+    fun analyticsEngineComputesHeatmapCorridorsTopRaionsSummaryAndTimeline() {
+        val now = 1_700_000_000_000L
+        val events = com.example.data.repository.AnalyticsEngine.generateDemoHistoricalEvents(now)
+        val snapshot = com.example.data.repository.AnalyticsEngine.computeAnalyticsSnapshot(events, now)
+
+        assertTrue("Expected 7d heatmap points", snapshot.heatmapPoints.isNotEmpty())
+        assertTrue("Expected top targeted raions", snapshot.topRaions.isNotEmpty())
+        assertTrue("Expected 8 Kyiv approach corridors", snapshot.kyivApproachCorridors.size == 8)
+        assertTrue("Expected Kyiv approaches share > 0", snapshot.kyivApproachCorridors.any { it.count > 0 })
+        assertTrue("Expected 24h daily summary detections > 0", snapshot.dailySummary.totalDetections > 0)
+        assertTrue("Expected oblast breakdown in EOD summary", snapshot.dailySummary.topOblasts.isNotEmpty())
+
+        val (timelineTargets, _) = com.example.data.repository.AnalyticsEngine.reconstructTimelineAt(
+            events24h = events,
+            atMillis = now - 3_600_000L
+        )
+        assertTrue("Expected reconstructed timeline targets", timelineTargets.isNotEmpty())
+        assertEquals("abk4308_tyv", com.example.ui.RadarViewModel.OPERATOR_ACCESS_CODE)
+    }
 }
 
 

@@ -55,6 +55,7 @@ class RadarSettingsStore(private val context: Context) {
         val MIGRATED_VIRAZH_V3 = booleanPreferencesKey("migrated_virazh_v3")
         val MIGRATED_NO_ALERT_FILLS_V4 = booleanPreferencesKey("migrated_no_alert_fills_v4")
         val MIGRATED_GREEN_FAST_V5 = booleanPreferencesKey("migrated_green_fast_v5")
+        val LAYER_WEEKLY_HEATMAP = booleanPreferencesKey("layer_weekly_heatmap")
 
         val ALERT_SOUND_ENABLED = booleanPreferencesKey("alert_sound_enabled")
         val ALERT_VOICE_ENABLED = booleanPreferencesKey("alert_voice_enabled")
@@ -128,7 +129,8 @@ class RadarSettingsStore(private val context: Context) {
                 showPredictionCones = prefs[Keys.LAYER_PREDICTION_CONES] ?: true,
                 isLightMapTheme = false,
                 isVirazhMode = true,
-                showVirazhFormulas = prefs[Keys.LAYER_VIRAZH_FORMULAS] ?: true
+                showVirazhFormulas = prefs[Keys.LAYER_VIRAZH_FORMULAS] ?: true,
+                showWeeklyHeatmap = prefs[Keys.LAYER_WEEKLY_HEATMAP] ?: false
             ),
             alerts = AlertSettings(
                 soundAlertsEnabled = prefs[Keys.ALERT_SOUND_ENABLED] ?: true,
@@ -213,7 +215,8 @@ class RadarSettingsStore(private val context: Context) {
                 showPredictionCones = prefs[Keys.LAYER_PREDICTION_CONES] ?: true,
                 isLightMapTheme = false,
                 isVirazhMode = true,
-                showVirazhFormulas = prefs[Keys.LAYER_VIRAZH_FORMULAS] ?: true
+                showVirazhFormulas = prefs[Keys.LAYER_VIRAZH_FORMULAS] ?: true,
+                showWeeklyHeatmap = prefs[Keys.LAYER_WEEKLY_HEATMAP] ?: false
             )
             val next = transform(current)
             prefs[Keys.LAYER_OSM_BASEMAP] = false
@@ -231,6 +234,7 @@ class RadarSettingsStore(private val context: Context) {
             prefs[Keys.MIGRATED_OSM_CARTO_V2] = true
             prefs[Keys.LAYER_VIRAZH_MODE] = true
             prefs[Keys.LAYER_VIRAZH_FORMULAS] = next.showVirazhFormulas
+            prefs[Keys.LAYER_WEEKLY_HEATMAP] = next.showWeeklyHeatmap
             prefs[Keys.MIGRATED_VIRAZH_V3] = true
             prefs[Keys.MIGRATED_GREEN_FAST_V5] = true
         }
