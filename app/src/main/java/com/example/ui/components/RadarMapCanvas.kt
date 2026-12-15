@@ -1416,10 +1416,10 @@ fun RadarMapCanvas(
                         }
                     }
 
-                    // Screen-space clustering at overview zoom (z < 1.85f) to avoid overlapping target stacks
+                    // Screen-space clustering across overview and mid-zoom levels (z < 3.4f) so close markers collapse with a counter
                     val nowDrawMillis = System.currentTimeMillis()
-                    val clusterThresholdPx = 34.dp.toPx()
-                    val shouldCluster = z < 1.85f
+                    val clusterThresholdPx = 30.dp.toPx()
+                    val shouldCluster = z < 3.4f
                     var clusterCount = 0
                     val maxProc = min(preparedTargets.size, 128)
 

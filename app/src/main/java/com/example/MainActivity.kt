@@ -189,6 +189,13 @@ fun SkyRadarApp(
         }
     }
 
+    fun exitToRadar() {
+        val popped = navController.popBackStack(RouteRadar, inclusive = false)
+        if (!popped) {
+            navigateToTab(RouteRadar)
+        }
+    }
+
     val radarBadgeCount = remember(uiState.homeLocation, uiState.homeRelevantTargets, uiState.totalTargetUnits) {
         if (uiState.homeLocation.isConfigured) {
             uiState.homeRelevantTargets.sumOf { it.quantity }
@@ -476,17 +483,17 @@ fun SkyRadarApp(
                                 onToggleHeatmap = { viewModel.toggleWeeklyHeatmap(it) },
                                 onOpenHeatmapOnMap = {
                                     viewModel.toggleWeeklyHeatmap(true)
-                                    navigateToTab(RouteRadar)
+                                    exitToRadar()
                                 },
                                 onStartTimelinePlayback = {
                                     viewModel.startTimelinePlayback()
-                                    navigateToTab(RouteRadar)
+                                    exitToRadar()
                                 },
                                 onFocusCoordinate = { coord, zoom ->
                                     viewModel.focusOnCoordinate(coord, zoom)
-                                    navigateToTab(RouteRadar)
+                                    exitToRadar()
                                 },
-                                onBackToRadar = { navigateToTab(RouteRadar) }
+                                onBackToRadar = { exitToRadar() }
                             )
                         }
                         composable<RouteOperator> {
@@ -502,9 +509,9 @@ fun SkyRadarApp(
                                 onLocateOnMap = { target ->
                                     viewModel.selectTarget(target)
                                     viewModel.focusOnCoordinate(target.coordinate, zoom = 2.8f)
-                                    navigateToTab(RouteRadar)
+                                    exitToRadar()
                                 },
-                                onBackToRadar = { navigateToTab(RouteRadar) },
+                                onBackToRadar = { exitToRadar() },
                                 isUnlocked = uiState.isOperatorUnlocked,
                                 onUnlock = { viewModel.verifyAndUnlockOperator(it) },
                                 onLock = { viewModel.lockOperator() }

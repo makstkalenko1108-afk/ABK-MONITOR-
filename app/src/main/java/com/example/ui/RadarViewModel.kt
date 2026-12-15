@@ -29,12 +29,16 @@ import com.example.data.model.HomeLocation
 import com.example.data.model.LiveRegionAlert
 import com.example.data.model.MapLayersConfig
 import com.example.data.model.MotionCue
+import com.example.data.model.NeedsReviewMessageItem
+import com.example.data.model.OperatorTrackMutation
 import com.example.data.model.ParsedTelegramMessage
 import com.example.data.model.RadarSettings
 import com.example.data.model.RadarTarget
 import com.example.data.model.RaionStatus
 import com.example.data.model.RegionAlertState
 import com.example.data.model.RegionStatus
+import com.example.data.model.ReviewDecisionRecord
+import com.example.data.model.ReviewStatus
 import com.example.data.model.TacticalEventKind
 import com.example.data.model.TacticalEventMarker
 import com.example.data.model.TargetSourceKind
@@ -93,6 +97,7 @@ data class RadarUiState(
     val filteredTargets: List<RadarTarget> = emptyList(),
     val tacticalEvents: List<TacticalEventMarker> = emptyList(),
     val disputedMessages: List<DisputedMessageItem> = emptyList(),
+    val needsReviewMessages: List<NeedsReviewMessageItem> = emptyList(),
     val manualTargets: List<RadarTarget> = emptyList(),
     val analyticsSnapshot: AnalyticsSnapshot = AnalyticsSnapshot(),
     val heatmapPoints: List<HeatmapPoint> = emptyList(),
@@ -129,6 +134,9 @@ data class RadarUiState(
 
     val pendingDisputesCount: Int
         get() = disputedMessages.count { it.status == DisputeResolutionStatus.PENDING }
+
+    val pendingNeedsReviewCount: Int
+        get() = needsReviewMessages.count { it.status == ReviewStatus.PENDING }
 }
 
 class RadarViewModel(application: Application) : AndroidViewModel(application) {
@@ -172,7 +180,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     private data class OperatorAndHistoryBundle(
         val manualTargets: List<RadarTarget>,
         val disputes: List<DisputedMessageItem>,
-        val historical7d: List<HistoricalEventEntity>
+        val historical7d: List<HistoricalEventEntity>,
+        val trackMutations: List<OperatorTrackMutation>,
+        val reviewDecisions: Map<String, ReviewDecisionRecord>
     )
 
     private data class CoreSnapshot(
@@ -185,6 +195,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         val targets: List<RadarTarget>,
         val tacticalEvents: List<TacticalEventMarker>,
         val disputedMessages: List<DisputedMessageItem>,
+        val needsReviewMessages: List<NeedsReviewMessageItem>,
         val manualTargets: List<RadarTarget>,
         val effectiveHistory7d: List<HistoricalEventEntity>,
         val analyticsSnapshot: AnalyticsSnapshot,
@@ -213,9 +224,11 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     private val operatorBundleFlow = combine(
         repository.manualTargetsFlow,
         repository.disputedMessagesFlow,
-        repository.historicalEvents7dFlow
-    ) { manualTargets, disputes, historical7d ->
-        OperatorAndHistoryBundle(manualTargets, disputes, historical7d)
+        repository.historicalEvents7dFlow,
+        repository.operatorTrackMutationsFlow,
+        repository.reviewDecisionsFlow
+    ) { manualTargets, disputes, historical7d, trackMutations, reviewDecisions ->
+        OperatorAndHistoryBundle(manualTargets, disputes, historical7d, trackMutations, reviewDecisions)
     }
 
     private val coreSnapshotFlow = combine(
@@ -248,7 +261,10 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             alertAuthoritativeChannels = setOf("ukrainealarmsignal"),
             manualTargets = op.manualTargets,
             resolvedDisputes = resolvedDisputes,
-            homeLocation = settings.homeLocation
+            homeLocation = settings.homeLocation,
+            needsReviewCandidates = filterResult.needsReviewCandidates,
+            reviewDecisions = op.reviewDecisions,
+            operatorTrackMutations = op.trackMutations
         )
 
         val mergedDisputes = (op.disputes + fusion.disputedMessages)
@@ -331,6 +347,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             targets = fusion.targets,
             tacticalEvents = fusion.tacticalEvents,
             disputedMessages = mergedDisputes,
+            needsReviewMessages = fusion.needsReviewMessages,
             manualTargets = op.manualTargets,
             effectiveHistory7d = effectiveHistory,
             analyticsSnapshot = analyticsSnapshot,
@@ -443,6 +460,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             filteredTargets = filtered,
             tacticalEvents = displayEvents,
             disputedMessages = core.disputedMessages,
+            needsReviewMessages = core.needsReviewMessages,
             manualTargets = core.manualTargets,
             analyticsSnapshot = core.analyticsSnapshot,
             heatmapPoints = core.analyticsSnapshot.heatmapPoints,
@@ -679,6 +697,75 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
                 DisputeResolutionStatus.PENDING -> "Оновлено"
             }
             showBanner("Модерація: $label")
+        }
+    }
+
+    fun appendWaypointToTrack(
+        targetTrackId: String,
+        city: CityBoundary,
+        destinationCity: CityBoundary?,
+        altitudeMeters: Int?,
+        notes: String
+    ) {
+        viewModelScope.launch {
+            repository.appendWaypointToTrack(
+                targetTrackId = targetTrackId,
+                cityId = city.id,
+                destinationCityId = destinationCity?.id,
+                altitudeMeters = altitudeMeters,
+                notes = notes
+            )
+            coordinator.evaluateAlertsFromLatestDb()
+            showBanner("Точку «${city.nameUk}» додано до треку")
+        }
+    }
+
+    fun mergeTracks(primaryTrackId: String, secondaryTrackId: String) {
+        if (primaryTrackId == secondaryTrackId) return
+        viewModelScope.launch {
+            repository.mergeTracks(primaryTrackId, secondaryTrackId)
+            coordinator.evaluateAlertsFromLatestDb()
+            showBanner("Треки об'єднано в один маршрут")
+        }
+    }
+
+    fun splitTrack(trackId: String) {
+        viewModelScope.launch {
+            repository.splitTrack(trackId)
+            coordinator.evaluateAlertsFromLatestDb()
+            showBanner("Трек розділено на дві цілі")
+        }
+    }
+
+    fun confirmNeedsReview(
+        messageId: String,
+        city: CityBoundary,
+        attachToTrackId: String?,
+        threatType: ThreatType?
+    ) {
+        viewModelScope.launch {
+            repository.resolveNeedsReview(
+                messageId = messageId,
+                status = ReviewStatus.CONFIRMED,
+                cityId = city.id,
+                attachToTrackId = attachToTrackId,
+                threatType = threatType
+            )
+            coordinator.evaluateAlertsFromLatestDb()
+            showBanner(
+                if (attachToTrackId != null) "Додано до треку (${city.nameUk})"
+                else "Підтверджено на мапу: ${city.nameUk}"
+            )
+        }
+    }
+
+    fun dismissNeedsReview(messageId: String) {
+        viewModelScope.launch {
+            repository.resolveNeedsReview(
+                messageId = messageId,
+                status = ReviewStatus.DISMISSED
+            )
+            showBanner("Повідомлення відхилено")
         }
     }
 

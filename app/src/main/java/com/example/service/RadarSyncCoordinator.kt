@@ -109,6 +109,8 @@ class RadarSyncCoordinator private constructor(private val appContext: Context) 
             val liveAlerts = repository.getActiveLiveAlertsOnce()
             val manualTargets = repository.getManualTargetsOnce()
             val resolvedDisputes = repository.getResolvedDisputesOnce()
+            val reviewDecisions = repository.reviewDecisionsFlow.first()
+            val operatorMutations = repository.operatorTrackMutationsFlow.first()
 
             val now = System.currentTimeMillis()
             val filterResult = repository.filterCachedPosts(cachedPosts, channels)
@@ -128,7 +130,10 @@ class RadarSyncCoordinator private constructor(private val appContext: Context) 
                 alertAuthoritativeChannels = setOf("ukrainealarmsignal"),
                 manualTargets = manualTargets,
                 resolvedDisputes = resolvedDisputes,
-                homeLocation = settings.homeLocation
+                homeLocation = settings.homeLocation,
+                needsReviewCandidates = filterResult.needsReviewCandidates,
+                reviewDecisions = reviewDecisions,
+                operatorTrackMutations = operatorMutations
             )
 
             withContext(Dispatchers.IO) {

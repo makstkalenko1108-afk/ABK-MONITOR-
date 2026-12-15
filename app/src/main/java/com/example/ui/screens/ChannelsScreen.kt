@@ -81,6 +81,8 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.ThreatBallisticRed
 import com.example.ui.theme.ThreatUavAmber
+import com.example.ui.util.formatTimeHm
+import java.util.Locale
 
 @Composable
 fun ChannelsScreen(
@@ -379,6 +381,7 @@ private fun ChannelItemCard(
                 Spacer(modifier = Modifier.height(2.dp))
                 val statsText = buildString {
                     append(channel.syncStatus.labelRu)
+                    append(String.format(Locale.US, " • Пріор. x%.1f", channel.reliabilityWeight))
                     if (channel.parsedMessagesCount > 0) append(" • Постів: ${channel.parsedMessagesCount}")
                     if (channel.latencyMs > 0) append(" • ${channel.latencyMs}мс")
                 }
@@ -388,6 +391,26 @@ private fun ChannelItemCard(
                         fontFamily = JetBrainsMonoFontFamily
                     ),
                     color = TextSecondary
+                )
+                val lastMsgLabel = if (channel.lastPostMillis > 0L) {
+                    val ageMin = ((System.currentTimeMillis() - channel.lastPostMillis).coerceAtLeast(0L) / 60_000L).toInt()
+                    val ageText = when {
+                        ageMin <= 0 -> "щойно"
+                        ageMin < 60 -> "$ageMin хв тому"
+                        else -> "${ageMin / 60} год тому"
+                    }
+                    "Останнє повід.: ${formatTimeHm(channel.lastPostMillis)} ($ageText)"
+                } else {
+                    "Повідомлень ще не було"
+                }
+                Text(
+                    text = lastMsgLabel,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = JetBrainsMonoFontFamily
+                    ),
+                    color = if (channel.lastPostMillis > 0L) RadarGreen else TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 

@@ -22,9 +22,12 @@ import com.example.data.model.DisputedMessageItem
 import com.example.data.model.LiveRegionAlert
 import com.example.data.model.MapLayersConfig
 import com.example.data.model.MotionCue
+import com.example.data.model.OperatorTrackMutation
 import com.example.data.model.ParsedTelegramMessage
 import com.example.data.model.RadarSettings
 import com.example.data.model.RadarTarget
+import com.example.data.model.ReviewDecisionRecord
+import com.example.data.model.ReviewStatus
 import com.example.data.model.TacticalEventKind
 import com.example.data.model.TacticalEventMarker
 import com.example.data.model.TargetSourceKind
@@ -84,6 +87,12 @@ class RadarRepository(context: Context) {
 
     val historicalEvents7dFlow: Flow<List<HistoricalEventEntity>> =
         historicalEventDao.observeSince(0L)
+
+    val operatorTrackMutationsFlow: Flow<List<OperatorTrackMutation>> =
+        settingsStore.operatorTrackMutationsFlow
+
+    val reviewDecisionsFlow: Flow<Map<String, ReviewDecisionRecord>> =
+        settingsStore.reviewDecisionsFlow
 
     suspend fun getManualTargetsOnce(): List<RadarTarget> {
         return manualTargetDao.getActiveOnce().map { it.toRadarTarget() }
@@ -592,6 +601,73 @@ class RadarRepository(context: Context) {
 
     suspend fun resolveDispute(disputeId: String, status: DisputeResolutionStatus) {
         disputedMessageDao.updateStatus(disputeId, status.name)
+    }
+
+    suspend fun appendWaypointToTrack(
+        targetTrackId: String,
+        cityId: String,
+        destinationCityId: String? = null,
+        altitudeMeters: Int? = null,
+        notes: String = ""
+    ) {
+        val now = System.currentTimeMillis()
+        settingsStore.addOperatorTrackMutation(
+            OperatorTrackMutation(
+                id = "mut_wp_${targetTrackId}_$now",
+                kind = "APPEND_WAYPOINT",
+                targetTrackId = targetTrackId,
+                cityId = cityId,
+                destinationCityId = destinationCityId,
+                altitudeMeters = altitudeMeters,
+                notes = notes,
+                createdAtMillis = now
+            )
+        )
+    }
+
+    suspend fun mergeTracks(primaryTrackId: String, secondaryTrackId: String) {
+        val now = System.currentTimeMillis()
+        settingsStore.addOperatorTrackMutation(
+            OperatorTrackMutation(
+                id = "mut_merge_${primaryTrackId}_${secondaryTrackId}_$now",
+                kind = "MERGE_TRACKS",
+                targetTrackId = primaryTrackId,
+                secondaryTrackId = secondaryTrackId,
+                createdAtMillis = now
+            )
+        )
+    }
+
+    suspend fun splitTrack(trackId: String, splitIndex: Int? = null) {
+        val now = System.currentTimeMillis()
+        settingsStore.addOperatorTrackMutation(
+            OperatorTrackMutation(
+                id = "mut_split_${trackId}_$now",
+                kind = "SPLIT_TRACK",
+                targetTrackId = trackId,
+                splitIndex = splitIndex,
+                createdAtMillis = now
+            )
+        )
+    }
+
+    suspend fun resolveNeedsReview(
+        messageId: String,
+        status: ReviewStatus,
+        cityId: String? = null,
+        attachToTrackId: String? = null,
+        threatType: ThreatType? = null
+    ) {
+        settingsStore.saveReviewDecision(
+            ReviewDecisionRecord(
+                messageId = messageId,
+                status = status.name,
+                cityId = cityId,
+                attachToTrackId = attachToTrackId,
+                threatType = threatType?.name,
+                updatedAtMillis = System.currentTimeMillis()
+            )
+        )
     }
 
     suspend fun recordFusionHistoryAndDisputes(

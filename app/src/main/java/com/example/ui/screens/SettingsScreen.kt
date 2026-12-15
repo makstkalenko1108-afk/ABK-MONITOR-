@@ -26,11 +26,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Radar
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Tune
@@ -40,6 +42,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -49,6 +52,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -620,6 +624,136 @@ fun SettingsScreen(
                 testTag = "trigger_respect_silent_switch"
             ) { checked ->
                 onUpdateAlertSettings { it.copy(respectSilentMode = checked) }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            Text("Тихі години", style = MaterialTheme.typography.titleSmall, color = RadarCyan)
+            AlertSwitchRow(
+                title = "Увімкнути тихі години",
+                subtitle = String.format(
+                    Locale.US,
+                    "Приглушати звук та голос із %02d:00 до %02d:00",
+                    alerts.quietHoursStartHour,
+                    alerts.quietHoursEndHour
+                ),
+                checked = alerts.quietHoursEnabled,
+                testTag = "quiet_hours_switch"
+            ) { checked ->
+                onUpdateAlertSettings { it.copy(quietHoursEnabled = checked) }
+            }
+
+            if (alerts.quietHoursEnabled) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        color = RadarSurface,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, RadarBorderSubtle),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    onUpdateAlertSettings {
+                                        it.copy(quietHoursStartHour = (it.quietHoursStartHour + 23) % 24)
+                                    }
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("quiet_hours_start_minus")
+                            ) {
+                                Icon(Icons.Default.Remove, contentDescription = "Раніше", tint = TextPrimary)
+                            }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("Початок", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                                Text(
+                                    text = String.format(Locale.US, "%02d:00", alerts.quietHoursStartHour),
+                                    style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                    color = RadarCyan
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    onUpdateAlertSettings {
+                                        it.copy(quietHoursStartHour = (it.quietHoursStartHour + 1) % 24)
+                                    }
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("quiet_hours_start_plus")
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = "Пізніше", tint = TextPrimary)
+                            }
+                        }
+                    }
+
+                    Surface(
+                        color = RadarSurface,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, RadarBorderSubtle),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    onUpdateAlertSettings {
+                                        it.copy(quietHoursEndHour = (it.quietHoursEndHour + 23) % 24)
+                                    }
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("quiet_hours_end_minus")
+                            ) {
+                                Icon(Icons.Default.Remove, contentDescription = "Раніше", tint = TextPrimary)
+                            }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("Кінець", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                                Text(
+                                    text = String.format(Locale.US, "%02d:00", alerts.quietHoursEndHour),
+                                    style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                    color = RadarCyan
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    onUpdateAlertSettings {
+                                        it.copy(quietHoursEndHour = (it.quietHoursEndHour + 1) % 24)
+                                    }
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("quiet_hours_end_plus")
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = "Пізніше", tint = TextPrimary)
+                            }
+                        }
+                    }
+                }
+
+                AlertSwitchRow(
+                    title = "Пропускати балістику та тривоги",
+                    subtitle = "Критичні загрози звучатимуть навіть у тихі години",
+                    checked = alerts.quietHoursAllowCritical,
+                    testTag = "quiet_hours_allow_critical_switch"
+                ) { checked ->
+                    onUpdateAlertSettings { it.copy(quietHoursAllowCritical = checked) }
+                }
             }
         }
 

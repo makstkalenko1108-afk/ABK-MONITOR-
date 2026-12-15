@@ -18,12 +18,14 @@ data class FilterPostDecision(
     val accepted: Boolean,
     val rejectionReason: FilterRejectionReason? = null,
     val segments: List<ParsedTelegramMessage> = emptyList(),
-    val matchedKeywords: List<String> = emptyList()
+    val matchedKeywords: List<String> = emptyList(),
+    val unlocatedCandidates: List<ParsedTelegramMessage> = emptyList()
 )
 
 data class AutonomousFilterBatchResult(
     val parsedMessages: List<ParsedTelegramMessage>,
-    val stats: AutonomousFilterStats
+    val stats: AutonomousFilterStats,
+    val needsReviewCandidates: List<ParsedTelegramMessage> = emptyList()
 )
 
 /**
@@ -147,6 +149,7 @@ object AutonomousTelegramFilterEngine {
     ): AutonomousFilterBatchResult {
         val channelMap = channels.associateBy { it.username.lowercase() }
         val parsedMessages = mutableListOf<ParsedTelegramMessage>()
+        val needsReviewCandidates = mutableListOf<ParsedTelegramMessage>()
         val keywordCounts = mutableMapOf<String, Int>()
         var filteredNoiseCount = 0
         var splitClausesCount = 0
@@ -211,6 +214,10 @@ object AutonomousTelegramFilterEngine {
                 inheritedCityName = contextParent?.cityNameRu
             )
 
+            if (decision.unlocatedCandidates.isNotEmpty()) {
+                needsReviewCandidates.addAll(decision.unlocatedCandidates)
+            }
+
             if (decision.accepted && decision.segments.isNotEmpty()) {
                 parsedMessages.addAll(decision.segments)
                 val firstSeg = decision.segments.first()
@@ -251,7 +258,8 @@ object AutonomousTelegramFilterEngine {
                 splitClausesCount = splitClausesCount,
                 activePopularChannelsCount = activePopular,
                 topMatchedKeywords = topKeywords
-            )
+            ),
+            needsReviewCandidates = needsReviewCandidates.sortedByDescending { it.timestampMillis }
         )
     }
 
@@ -293,6 +301,7 @@ object AutonomousTelegramFilterEngine {
         val candidateClauses = extractActionableClauses(cleanedText)
 
         val acceptedSegments = mutableListOf<ParsedTelegramMessage>()
+        val unlocatedCandidates = mutableListOf<ParsedTelegramMessage>()
         val collectedKeywords = LinkedHashSet<String>()
         var lastRejection: FilterRejectionReason? = null
 
@@ -336,20 +345,36 @@ object AutonomousTelegramFilterEngine {
                 collectedKeywords.addAll(parsed.matchedKeywords)
             } else {
                 lastRejection = actionable
+                if (actionable == FilterRejectionReason.NO_GEO_MATCH &&
+                    !isSummary &&
+                    !isPromo &&
+                    (
+                        (parsed.threatType != ThreatType.INFO &&
+                            parsed.threatType != ThreatType.ALL_CLEAR &&
+                            parsed.threatType != ThreatType.AIR_ALERT) ||
+                            parsed.isFallingNotice ||
+                            parsed.isExplosionOrImpact ||
+                            parsed.isAirDefenseActive
+                        )
+                ) {
+                    unlocatedCandidates.add(parsed)
+                }
             }
         }
 
         if (acceptedSegments.isEmpty()) {
             return FilterPostDecision(
                 accepted = false,
-                rejectionReason = lastRejection ?: FilterRejectionReason.NO_THREAT_KEYWORD
+                rejectionReason = lastRejection ?: FilterRejectionReason.NO_THREAT_KEYWORD,
+                unlocatedCandidates = unlocatedCandidates
             )
         }
 
         return FilterPostDecision(
             accepted = true,
             segments = acceptedSegments,
-            matchedKeywords = collectedKeywords.toList()
+            matchedKeywords = collectedKeywords.toList(),
+            unlocatedCandidates = unlocatedCandidates
         )
     }
 
@@ -365,7 +390,11 @@ object AutonomousTelegramFilterEngine {
             return if (hasContextOrGeo) null else FilterRejectionReason.NO_GEO_MATCH
         }
 
-        if (parsed.threatType == ThreatType.INFO) {
+        // Allow course/location updates without repeated weapon keywords to reach track fusion
+        val isCourseTrackUpdate = parsed.threatType == ThreatType.INFO &&
+            parsed.coordinate != null &&
+            (parsed.targetCityId != null || parsed.headingDegrees != null || parsed.routePoints.size >= 2)
+        if (parsed.threatType == ThreatType.INFO && !isCourseTrackUpdate) {
             return FilterRejectionReason.NO_THREAT_KEYWORD
         }
         // ALL_CLEAR або AIR_ALERT приймаємо, якщо є хоча б область/район/місто

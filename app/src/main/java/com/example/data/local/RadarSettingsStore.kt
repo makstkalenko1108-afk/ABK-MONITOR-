@@ -15,13 +15,19 @@ import com.example.data.model.AlertSettings
 import com.example.data.model.AlertSoundProfile
 import com.example.data.model.HomeLocation
 import com.example.data.model.MapLayersConfig
+import com.example.data.model.OperatorTrackMutation
 import com.example.data.model.RadarSettings
+import com.example.data.model.ReviewDecisionRecord
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 private val Context.radarDataStore by preferencesDataStore(name = "skyradar_settings")
 
 class RadarSettingsStore(private val context: Context) {
+
+    private val json = Json { ignoreUnknownKeys = true }
 
     private object Keys {
         val RADAR_TITLE = stringPreferencesKey("radar_title")
@@ -69,6 +75,12 @@ class RadarSettingsStore(private val context: Context) {
         val ALERT_UAV_CAB = booleanPreferencesKey("alert_uav_cab")
         val ALERT_ALL_CLEAR = booleanPreferencesKey("alert_all_clear")
         val ALERT_RESPECT_SILENT = booleanPreferencesKey("alert_respect_silent")
+        val ALERT_QUIET_HOURS_ENABLED = booleanPreferencesKey("alert_quiet_hours_enabled")
+        val ALERT_QUIET_START_HOUR = intPreferencesKey("alert_quiet_start_hour")
+        val ALERT_QUIET_END_HOUR = intPreferencesKey("alert_quiet_end_hour")
+        val ALERT_QUIET_ALLOW_CRITICAL = booleanPreferencesKey("alert_quiet_allow_critical")
+        val OPERATOR_TRACK_MUTATIONS_JSON = stringPreferencesKey("operator_track_mutations_json")
+        val REVIEW_DECISIONS_JSON = stringPreferencesKey("review_decisions_json")
     }
 
     val settingsFlow: Flow<RadarSettings> = context.radarDataStore.data.map { prefs ->
@@ -144,9 +156,51 @@ class RadarSettingsStore(private val context: Context) {
                 notifyOnBallisticAndMissiles = prefs[Keys.ALERT_BALLISTIC_MISSILE] ?: true,
                 notifyOnUavAndCab = prefs[Keys.ALERT_UAV_CAB] ?: true,
                 notifyOnAllClear = prefs[Keys.ALERT_ALL_CLEAR] ?: true,
-                respectSilentMode = prefs[Keys.ALERT_RESPECT_SILENT] ?: true
+                respectSilentMode = prefs[Keys.ALERT_RESPECT_SILENT] ?: true,
+                quietHoursEnabled = prefs[Keys.ALERT_QUIET_HOURS_ENABLED] ?: false,
+                quietHoursStartHour = (prefs[Keys.ALERT_QUIET_START_HOUR] ?: 23).coerceIn(0, 23),
+                quietHoursEndHour = (prefs[Keys.ALERT_QUIET_END_HOUR] ?: 7).coerceIn(0, 23),
+                quietHoursAllowCritical = prefs[Keys.ALERT_QUIET_ALLOW_CRITICAL] ?: true
             )
         )
+    }
+
+    val operatorTrackMutationsFlow: Flow<List<OperatorTrackMutation>> = context.radarDataStore.data.map { prefs ->
+        val raw = prefs[Keys.OPERATOR_TRACK_MUTATIONS_JSON].orEmpty()
+        if (raw.isBlank()) emptyList()
+        else runCatching { json.decodeFromString<List<OperatorTrackMutation>>(raw) }.getOrDefault(emptyList())
+    }
+
+    val reviewDecisionsFlow: Flow<Map<String, ReviewDecisionRecord>> = context.radarDataStore.data.map { prefs ->
+        val raw = prefs[Keys.REVIEW_DECISIONS_JSON].orEmpty()
+        if (raw.isBlank()) emptyMap()
+        else runCatching {
+            json.decodeFromString<List<ReviewDecisionRecord>>(raw).associateBy { it.messageId }
+        }.getOrDefault(emptyMap())
+    }
+
+    suspend fun addOperatorTrackMutation(mutation: OperatorTrackMutation) {
+        context.radarDataStore.edit { prefs ->
+            val current = prefs[Keys.OPERATOR_TRACK_MUTATIONS_JSON].orEmpty().let { raw ->
+                if (raw.isBlank()) emptyList()
+                else runCatching { json.decodeFromString<List<OperatorTrackMutation>>(raw) }.getOrDefault(emptyList())
+            }
+            val cutoff = System.currentTimeMillis() - 12 * 60 * 60_000L
+            val next = (current.filter { it.createdAtMillis >= cutoff } + mutation).takeLast(120)
+            prefs[Keys.OPERATOR_TRACK_MUTATIONS_JSON] = json.encodeToString(next)
+        }
+    }
+
+    suspend fun saveReviewDecision(record: ReviewDecisionRecord) {
+        context.radarDataStore.edit { prefs ->
+            val current = prefs[Keys.REVIEW_DECISIONS_JSON].orEmpty().let { raw ->
+                if (raw.isBlank()) emptyList()
+                else runCatching { json.decodeFromString<List<ReviewDecisionRecord>>(raw) }.getOrDefault(emptyList())
+            }
+            val cutoff = System.currentTimeMillis() - 12 * 60 * 60_000L
+            val next = (current.filter { it.updatedAtMillis >= cutoff && it.messageId != record.messageId } + record).takeLast(200)
+            prefs[Keys.REVIEW_DECISIONS_JSON] = json.encodeToString(next)
+        }
     }
 
     suspend fun updateTitle(title: String) {
@@ -279,7 +333,11 @@ class RadarSettingsStore(private val context: Context) {
                 notifyOnBallisticAndMissiles = prefs[Keys.ALERT_BALLISTIC_MISSILE] ?: true,
                 notifyOnUavAndCab = prefs[Keys.ALERT_UAV_CAB] ?: true,
                 notifyOnAllClear = prefs[Keys.ALERT_ALL_CLEAR] ?: true,
-                respectSilentMode = prefs[Keys.ALERT_RESPECT_SILENT] ?: true
+                respectSilentMode = prefs[Keys.ALERT_RESPECT_SILENT] ?: true,
+                quietHoursEnabled = prefs[Keys.ALERT_QUIET_HOURS_ENABLED] ?: false,
+                quietHoursStartHour = (prefs[Keys.ALERT_QUIET_START_HOUR] ?: 23).coerceIn(0, 23),
+                quietHoursEndHour = (prefs[Keys.ALERT_QUIET_END_HOUR] ?: 7).coerceIn(0, 23),
+                quietHoursAllowCritical = prefs[Keys.ALERT_QUIET_ALLOW_CRITICAL] ?: true
             )
             val next = transform(current)
             val resolvedScope = if (next.scopeMode != current.scopeMode) {
@@ -301,6 +359,10 @@ class RadarSettingsStore(private val context: Context) {
             prefs[Keys.ALERT_UAV_CAB] = next.notifyOnUavAndCab
             prefs[Keys.ALERT_ALL_CLEAR] = next.notifyOnAllClear
             prefs[Keys.ALERT_RESPECT_SILENT] = next.respectSilentMode
+            prefs[Keys.ALERT_QUIET_HOURS_ENABLED] = next.quietHoursEnabled
+            prefs[Keys.ALERT_QUIET_START_HOUR] = next.quietHoursStartHour.coerceIn(0, 23)
+            prefs[Keys.ALERT_QUIET_END_HOUR] = next.quietHoursEndHour.coerceIn(0, 23)
+            prefs[Keys.ALERT_QUIET_ALLOW_CRITICAL] = next.quietHoursAllowCritical
         }
     }
 }

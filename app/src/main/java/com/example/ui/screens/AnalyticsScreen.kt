@@ -1,8 +1,10 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,14 +47,24 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.example.data.geo.LatLon
 import com.example.data.model.ThreatType
 import com.example.ui.RadarUiState
@@ -85,16 +97,36 @@ fun AnalyticsScreen(
     val analytics = uiState.analyticsSnapshot
     val summary = analytics.dailySummary
     val heatmapEnabled = uiState.settings.layers.showWeeklyHeatmap
+    val focusRequester = remember { FocusRequester() }
+
+    BackHandler(enabled = true) {
+        onBackToRadar()
+    }
+
+    LaunchedEffect(Unit) {
+        runCatching { focusRequester.requestFocus() }
+    }
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(RadarDeepBg)
             .windowInsetsPadding(WindowInsets.statusBars)
+            .focusRequester(focusRequester)
+            .focusable()
+            .onPreviewKeyEvent { keyEvent ->
+                if (keyEvent.type == KeyEventType.KeyDown && keyEvent.key == Key.Escape) {
+                    onBackToRadar()
+                    true
+                } else {
+                    false
+                }
+            }
     ) {
         Surface(
             color = RadarSurface,
-            border = BorderStroke(1.dp, RadarBorderSubtle)
+            border = BorderStroke(1.dp, RadarBorderSubtle),
+            modifier = Modifier.zIndex(4f)
         ) {
             Row(
                 modifier = Modifier

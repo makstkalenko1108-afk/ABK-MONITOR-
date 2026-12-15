@@ -63,6 +63,57 @@ enum class DisputeResolutionStatus {
     DISMISSED
 }
 
+enum class TrackStatus(val labelUk: String) {
+    ACTIVE("Активна"),
+    STALE("Без оновлень"),
+    FALLEN("Падає"),
+    SHOT("Збита")
+}
+
+enum class ReviewStatus {
+    PENDING,
+    CONFIRMED,
+    DISMISSED
+}
+
+data class NeedsReviewMessageItem(
+    val id: String,
+    val rawText: String,
+    val channelUsername: String,
+    val channelTitle: String,
+    val threatType: ThreatType,
+    val quantity: Int,
+    val altitudeMeters: Int? = null,
+    val headingLabel: String? = null,
+    val timestampMillis: Long,
+    val status: ReviewStatus = ReviewStatus.PENDING
+)
+
+@Serializable
+data class ReviewDecisionRecord(
+    val messageId: String,
+    val status: String,
+    val cityId: String? = null,
+    val attachToTrackId: String? = null,
+    val threatType: String? = null,
+    val updatedAtMillis: Long = 0L
+)
+
+@Serializable
+data class OperatorTrackMutation(
+    val id: String,
+    val kind: String,
+    val targetTrackId: String,
+    val secondaryTrackId: String? = null,
+    val cityId: String? = null,
+    val destinationCityId: String? = null,
+    val threatType: String? = null,
+    val altitudeMeters: Int? = null,
+    val splitIndex: Int? = null,
+    val notes: String = "",
+    val createdAtMillis: Long = 0L
+)
+
 enum class ChannelCategory(val labelRu: String) {
     NATIONAL("Національні"),
     UAV_MISSILE("БпЛА та Ракети"),
@@ -187,7 +238,8 @@ data class RadarTarget(
     val fallingAtMillis: Long? = null,
     val motionCue: MotionCue = MotionCue.STATIC,
     val turnTrend: TargetTurnTrend? = null,
-    val previousHeadingDegrees: Float? = null
+    val previousHeadingDegrees: Float? = null,
+    val status: TrackStatus = TrackStatus.ACTIVE
 ) {
     val effectiveAltitudeMeters: Int
         get() = altitudeMeters ?: when {
@@ -395,7 +447,11 @@ data class AlertSettings(
     val notifyOnBallisticAndMissiles: Boolean = true,
     val notifyOnUavAndCab: Boolean = true,
     val notifyOnAllClear: Boolean = true,
-    val respectSilentMode: Boolean = true
+    val respectSilentMode: Boolean = true,
+    val quietHoursEnabled: Boolean = false,
+    val quietHoursStartHour: Int = 23,
+    val quietHoursEndHour: Int = 7,
+    val quietHoursAllowCritical: Boolean = true
 )
 
 data class RadarSettings(

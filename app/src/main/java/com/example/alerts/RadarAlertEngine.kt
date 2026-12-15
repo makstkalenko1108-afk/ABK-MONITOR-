@@ -60,6 +60,29 @@ class RadarAlertEngine(private val context: Context) {
 
         const val PHRASE_REACTIVE_UAV = "Загроза застосування Реактивних БпЛА"
         const val PHRASE_HIGH_SPEED = "Загроза застосування Високошвидкісних цілей"
+
+        fun isHourInQuietWindow(hour: Int, startHour: Int, endHour: Int): Boolean {
+            val h = ((hour % 24) + 24) % 24
+            val s = startHour.coerceIn(0, 23)
+            val e = endHour.coerceIn(0, 23)
+            return when {
+                s == e -> true
+                s < e -> h in s until e
+                else -> h >= s || h < e
+            }
+        }
+
+        fun isWithinQuietHours(
+            settings: AlertSettings,
+            nowMillis: Long = System.currentTimeMillis(),
+            isCritical: Boolean = false
+        ): Boolean {
+            if (!settings.quietHoursEnabled) return false
+            if (isCritical && settings.quietHoursAllowCritical) return false
+            val cal = java.util.Calendar.getInstance().apply { timeInMillis = nowMillis }
+            val currentHour = cal.get(java.util.Calendar.HOUR_OF_DAY)
+            return isHourInQuietWindow(currentHour, settings.quietHoursStartHour, settings.quietHoursEndHour)
+        }
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -297,11 +320,13 @@ class RadarAlertEngine(private val context: Context) {
             else -> null
         }
 
-        // 1. Play gentle tone / sound profile + calm voice announcement
-        val shouldPlayTone = settings.soundAlertsEnabled &&
+        // 1. Play gentle tone / sound profile + calm voice announcement (suppressed during quiet hours)
+        val quietSuppressed = isWithinQuietHours(settings = settings, isCritical = hasCritical)
+        val shouldPlayTone = !quietSuppressed &&
+            settings.soundAlertsEnabled &&
             settings.soundProfile != AlertSoundProfile.SILENT &&
             (newTargets.isNotEmpty() || activatedHomeAlerts.isNotEmpty() || clearedRegions.isNotEmpty())
-        val shouldSpeak = settings.voiceAlertsEnabled && voicePhrase != null
+        val shouldSpeak = !quietSuppressed && settings.voiceAlertsEnabled && voicePhrase != null
 
         if (shouldPlayTone || shouldSpeak) {
             scope.launch {
@@ -418,7 +443,10 @@ class RadarAlertEngine(private val context: Context) {
             else -> null
         }
 
-        if (audioKind != null && (settings.soundAlertsEnabled || settings.voiceAlertsEnabled)) {
+        val isCriticalTransition = audioKind == ThreatAudioKind.EXPLOSION || audioKind == ThreatAudioKind.MISSILE
+        val quietSuppressed = isWithinQuietHours(settings = settings, isCritical = isCriticalTransition)
+
+        if (audioKind != null && !quietSuppressed && (settings.soundAlertsEnabled || settings.voiceAlertsEnabled)) {
             scope.launch {
                 var played = false
                 if (settings.soundAlertsEnabled && settings.soundProfile != AlertSoundProfile.SILENT) {
