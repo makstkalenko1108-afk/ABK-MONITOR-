@@ -16,8 +16,12 @@ import com.example.data.model.RaionHitStat
 import com.example.data.model.TacticalEventKind
 import com.example.data.model.TacticalEventMarker
 import com.example.data.model.TargetSourceKind
+import com.example.data.model.TelegramChannelInfo
 import com.example.data.model.ThreatType
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToInt
 
 object AnalyticsEngine {
@@ -37,7 +41,8 @@ object AnalyticsEngine {
 
     fun computeAnalyticsSnapshot(
         rawEvents: List<HistoricalEventEntity>,
-        nowMillis: Long
+        nowMillis: Long,
+        channels: List<TelegramChannelInfo> = emptyList()
     ): AnalyticsSnapshot {
         val sevenDaysAgo = nowMillis - 7L * 24 * 60 * 60_000L
         val oneDayAgo = nowMillis - 24L * 60 * 60_000L
@@ -116,7 +121,7 @@ object AnalyticsEngine {
             .sortedWith(compareByDescending<RaionHitStat> { it.totalHits }.thenByDescending { it.explosionCount })
             .take(12)
 
-        // 3. Frequent approach corridors toward Kyiv (within 135 km ring around Kyiv or inside Kyiv City/Oblast)
+        // 3. Frequent approach corridors toward Kyiv
         val kyivApproaches = events7d.filter { ev ->
             val pt = LatLon(ev.lat, ev.lon)
             val distKm = GeoMath.distanceKm(pt, kyivCenter)
@@ -146,14 +151,29 @@ object AnalyticsEngine {
         }.sortedByDescending { it.count }
 
         // 4. End-of-day (24h) summary by threat type & oblast
-        val uniqueTracks24h = events24h
-            .filter { it.eventKind == "TRACK" }
-            .distinctBy { it.trackId }
+        val tracks24h = events24h.filter { it.eventKind == "TRACK" }
+        val uniqueTracks24h = tracks24h.distinctBy { it.trackId }
 
         val countsByType = uniqueTracks24h
             .mapNotNull { runCatching { ThreatType.valueOf(it.threatType) }.getOrNull() }
             .groupingBy { it }
             .eachCount()
+
+        val avgSpeedByType = tracks24h
+            .filter { it.speedKmh > 0 }
+            .mapNotNull { row ->
+                runCatching { ThreatType.valueOf(row.threatType) }.getOrNull()?.let { it to row.speedKmh }
+            }
+            .groupBy({ it.first }, { it.second })
+            .mapValues { (_, list) -> list.average().roundToInt() }
+
+        val avgAltitudeByType = tracks24h
+            .filter { it.altitudeMeters > 0 }
+            .mapNotNull { row ->
+                runCatching { ThreatType.valueOf(row.threatType) }.getOrNull()?.let { it to row.altitudeMeters }
+            }
+            .groupBy({ it.first }, { it.second })
+            .mapValues { (_, list) -> list.average().roundToInt() }
 
         val topOblasts = events24h
             .filter { !it.oblastId.isNullOrBlank() }
@@ -167,25 +187,99 @@ object AnalyticsEngine {
             .take(6)
 
         val cal = Calendar.getInstance()
-        val hourCounts = HashMap<Int, Int>()
+        val hourCounts24h = HashMap<Int, Int>()
         for (ev in events24h) {
             cal.timeInMillis = ev.timestampMillis
             val hr = cal.get(Calendar.HOUR_OF_DAY)
-            hourCounts[hr] = (hourCounts[hr] ?: 0) + 1
+            hourCounts24h[hr] = (hourCounts24h[hr] ?: 0) + 1
         }
-        val peakHour = hourCounts.maxByOrNull { it.value }?.key
+        val peakHour = hourCounts24h.maxByOrNull { it.value }?.key
+
+        // 7-day time-of-day heatmap (0..23h)
+        val hourBins7d = IntArray(24)
+        for (ev in events7d) {
+            cal.timeInMillis = ev.timestampMillis
+            val hr = cal.get(Calendar.HOUR_OF_DAY)
+            if (hr in 0..23) hourBins7d[hr]++
+        }
+        val hourlyHeatmap = (0..23).map { hr -> hr to hourBins7d[hr] }
+
+        // Night-over-night (00:00..06:00 today vs 00:00..06:00 yesterday)
+        val todayStart = Calendar.getInstance().apply {
+            timeInMillis = nowMillis
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val todaySix = todayStart + 6L * 3_600_000L
+        val prevStart = todayStart - 24L * 3_600_000L
+        val prevSix = prevStart + 6L * 3_600_000L
+
+        val nightTodayTracks = events7d
+            .filter { it.eventKind == "TRACK" && it.timestampMillis in todayStart..todaySix }
+            .distinctBy { it.trackId }
+            .size
+        val nightPrevTracks = events7d
+            .filter { it.eventKind == "TRACK" && it.timestampMillis in prevStart..prevSix }
+            .distinctBy { it.trackId }
+            .size
+        val nightDeltaPct = if (nightPrevTracks > 0) {
+            (((nightTodayTracks - nightPrevTracks) * 100f) / nightPrevTracks).roundToInt()
+        } else null
+
+        // Forecast accuracy %: tracks with >=2 fixes where heading aligned with subsequent movement (<38 deg)
+        val multiPointTracks = tracks24h.groupBy { it.trackId }.values.filter { it.size >= 2 }
+        var evalCount = 0
+        var accurateCount = 0
+        for (pts in multiPointTracks) {
+            val sorted = pts.sortedBy { it.timestampMillis }
+            for (i in 0 until sorted.lastIndex) {
+                val a = sorted[i]
+                val b = sorted[i + 1]
+                val predHeading = a.headingDegrees ?: continue
+                val pA = LatLon(a.lat, a.lon)
+                val pB = LatLon(b.lat, b.lon)
+                if (GeoMath.distanceKm(pA, pB) < 2.0) continue
+                val actualHeading = GeoMath.bearingDegrees(pA, pB)
+                evalCount++
+                if (GeoMath.angularDifferenceDegrees(predHeading, actualHeading) <= 38f) {
+                    accurateCount++
+                }
+            }
+        }
+        val forecastAccuracyPct = if (evalCount > 0) {
+            ((accurateCount * 100f) / evalCount).roundToInt().coerceIn(0, 100)
+        } else null
+
+        val channelLatencies = channels
+            .filter { it.latencyMs > 0L }
+            .sortedBy { it.latencyMs }
+            .take(10)
+            .associate { it.username to it.latencyMs }
+
+        val downedCount = events24h.count { it.eventKind == TacticalEventKind.DOWNED.name }
+        val pvoCount = events24h.count { it.eventKind == TacticalEventKind.AIR_DEFENSE_WORK.name }
+        val explosionCount = events24h.count {
+            it.eventKind == TacticalEventKind.EXPLOSION_IMPACT.name ||
+                it.eventKind == TacticalEventKind.FALLING_IMPACT.name
+        }
+        val exitedCount = (uniqueTracks24h.size - downedCount - explosionCount).coerceAtLeast(0)
 
         val summary = EndOfDaySummary(
             totalDetections = uniqueTracks24h.size,
             countsByType = countsByType,
             topOblasts = topOblasts,
-            downedCount = events24h.count { it.eventKind == TacticalEventKind.DOWNED.name },
-            pvoWorkCount = events24h.count { it.eventKind == TacticalEventKind.AIR_DEFENSE_WORK.name },
-            explosionCount = events24h.count {
-                it.eventKind == TacticalEventKind.EXPLOSION_IMPACT.name ||
-                    it.eventKind == TacticalEventKind.FALLING_IMPACT.name
-            },
-            peakHour = peakHour
+            downedCount = downedCount,
+            pvoWorkCount = pvoCount,
+            explosionCount = explosionCount,
+            exitedCount = exitedCount,
+            peakHour = peakHour,
+            avgSpeedByType = avgSpeedByType,
+            avgAltitudeByType = avgAltitudeByType,
+            nightTodayCount = nightTodayTracks,
+            nightPrevCount = nightPrevTracks,
+            nightOverNightDeltaPct = nightDeltaPct
         )
 
         return AnalyticsSnapshot(
@@ -193,8 +287,53 @@ object AnalyticsEngine {
             topRaions = topRaions,
             kyivApproachCorridors = kyivCorridors,
             dailySummary = summary,
-            timelineEventsCount24h = events24h.size
+            timelineEventsCount24h = events24h.size,
+            hourlyHeatmap24h = hourlyHeatmap,
+            forecastAccuracyPct = forecastAccuracyPct,
+            channelAvgLatencyMs = channelLatencies
         )
+    }
+
+    fun exportAnalyticsCsv(
+        snapshot: AnalyticsSnapshot,
+        rawEvents24h: List<HistoricalEventEntity>,
+        channels: List<TelegramChannelInfo>
+    ): String {
+        val sb = StringBuilder()
+        val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+        sb.appendLine("# ABK_MONITOR Analytics Export (${fmt.format(Date())})")
+        sb.appendLine("section,metric,value")
+        sb.appendLine("summary,total_detections_24h,${snapshot.dailySummary.totalDetections}")
+        sb.appendLine("summary,downed_24h,${snapshot.dailySummary.downedCount}")
+        sb.appendLine("summary,pvo_work_24h,${snapshot.dailySummary.pvoWorkCount}")
+        sb.appendLine("summary,explosions_24h,${snapshot.dailySummary.explosionCount}")
+        sb.appendLine("summary,exited_24h,${snapshot.dailySummary.exitedCount}")
+        sb.appendLine("summary,night_today,${snapshot.dailySummary.nightTodayCount}")
+        sb.appendLine("summary,night_prev,${snapshot.dailySummary.nightPrevCount}")
+        sb.appendLine("summary,forecast_accuracy_pct,${snapshot.forecastAccuracyPct ?: -1}")
+        snapshot.dailySummary.avgSpeedByType.forEach { (type, spd) ->
+            sb.appendLine("avg_speed,${type.name},$spd")
+        }
+        snapshot.dailySummary.avgAltitudeByType.forEach { (type, alt) ->
+            sb.appendLine("avg_altitude,${type.name},$alt")
+        }
+        snapshot.topRaions.forEach { r ->
+            sb.appendLine("top_raion,\"${r.raionName.replace("\"", "'")}\",${r.totalHits}")
+        }
+        channels.filter { it.latencyMs > 0L }.forEach { ch ->
+            sb.appendLine("channel_latency,@${ch.username},${ch.latencyMs}")
+        }
+        sb.appendLine()
+        sb.appendLine("timestamp,track_id,event_kind,threat_type,quantity,location,destination,speed_kmh,altitude_m,channel")
+        rawEvents24h.sortedByDescending { it.timestampMillis }.take(300).forEach { ev ->
+            val loc = ev.locationLabel.replace("\"", "'")
+            val dest = (ev.destinationLabel ?: "").replace("\"", "'")
+            val ch = ev.sourceChannel.replace("\"", "'")
+            sb.appendLine(
+                "${fmt.format(Date(ev.timestampMillis))},${ev.trackId},${ev.eventKind},${ev.threatType},${ev.quantity},\"$loc\",\"$dest\",${ev.speedKmh},${ev.altitudeMeters},\"$ch\""
+            )
+        }
+        return sb.toString()
     }
 
     fun reconstructTimelineAt(
@@ -244,7 +383,8 @@ object AnalyticsEngine {
                 calculatedSpeedKmh = last.speedKmh,
                 sourceKind = source,
                 altitudeMeters = last.altitudeMeters,
-                motionCue = if (waypoints.size >= 2) MotionCue.NEXT_CITY_FLY_FIRST else MotionCue.STATIC
+                motionCue = if (waypoints.size >= 2) MotionCue.NEXT_CITY_FLY_FIRST else MotionCue.STATIC,
+                passedLocationLabels = labels
             )
         }
 
@@ -280,7 +420,6 @@ object AnalyticsEngine {
 
     fun generateDemoHistoricalEvents(nowMillis: Long): List<HistoricalEventEntity> {
         val sampleSpecs = listOf(
-            // Frequent Kyiv northeast / Brovary / Boryspil / Fastiv / Obukhiv corridors
             listOf("sumy", "nizhyn", "brovary", "kyiv_troieshchyna", "kyiv") to (ThreatType.UAV to 3),
             listOf("chernihiv", "vyshhorod", "irpin", "kyiv") to (ThreatType.UAV to 2),
             listOf("poltava", "pereiaslav", "boryspil", "kyiv") to (ThreatType.UAV to 4),

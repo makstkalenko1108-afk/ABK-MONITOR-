@@ -526,7 +526,8 @@ internal fun DrawScope.drawCurvedChevronTrail(
     color: Color,
     lengthPx: Float,
     curveBendSign: Float = 1f,
-    wavePhase: Float = 0f
+    wavePhase: Float = 0f,
+    isDashed: Boolean = false
 ) {
     val rad = Math.toRadians((headingDeg - 90f).toDouble())
     val dirX = cos(rad).toFloat()
@@ -550,20 +551,26 @@ internal fun DrawScope.drawCurvedChevronTrail(
             x = omt * omt * tail.x + 2f * omt * t * ctrl.x + t * t * head.x,
             y = omt * omt * tail.y + 2f * omt * t * ctrl.y + t * t * head.y
         )
+        if (isDashed && i % 2 == 0) {
+            prev = next
+            continue
+        }
         val wave = 0.78f + 0.22f * sin(wavePhase * 6.28318f - t * 4.5f)
         val segAlpha = ((t * t) * 0.88f * wave).coerceIn(0f, 0.96f)
-        drawLine(
-            color = color.copy(alpha = segAlpha * 0.32f),
-            start = prev,
-            end = next,
-            strokeWidth = 5.4f,
-            cap = StrokeCap.Round
-        )
+        if (!isDashed) {
+            drawLine(
+                color = color.copy(alpha = segAlpha * 0.32f),
+                start = prev,
+                end = next,
+                strokeWidth = 5.4f,
+                cap = StrokeCap.Round
+            )
+        }
         drawLine(
             color = color.copy(alpha = segAlpha),
             start = prev,
             end = next,
-            strokeWidth = 2.0f,
+            strokeWidth = if (isDashed) 1.7f else 2.0f,
             cap = StrokeCap.Round
         )
         prev = next
@@ -897,13 +904,24 @@ internal fun DrawScope.drawTargetGlyph(
     color: Color,
     scale: Float = 1.0f,
     alpha: Float = 1.0f,
-    isLightMap: Boolean = false
+    isLightMap: Boolean = false,
+    isUnconfirmed: Boolean = false,
+    dashedStrokeEffect: PathEffect? = null
 ) {
-    val s = scale.coerceIn(0.85f, 1.85f)
+    val s = scale.coerceIn(0.85f, 2.1f)
     val a = alpha.coerceIn(0.15f, 1f)
     val outlineColor = Color(0xFF0E0F13).copy(alpha = a)
     val haloColor = Color(0xECFFFFFF).copy(alpha = a)
-    val fillColor = color.copy(alpha = a)
+    val fillColor = if (isUnconfirmed) color.copy(alpha = a * 0.55f) else color.copy(alpha = a)
+
+    if (isUnconfirmed && dashedStrokeEffect != null) {
+        drawCircle(
+            color = color.copy(alpha = a * 0.78f),
+            radius = 15.5f * s,
+            center = center,
+            style = Stroke(width = 1.6f, pathEffect = dashedStrokeEffect)
+        )
+    }
 
     rotate(degrees = headingDeg, pivot = center) {
         when (threatType) {
@@ -930,6 +948,13 @@ internal fun DrawScope.drawTargetGlyph(
                     style = Stroke(width = 3.2f * s, join = StrokeJoin.Round, cap = StrokeCap.Round)
                 )
                 drawPath(path = delta, color = fillColor)
+                if (isUnconfirmed && dashedStrokeEffect != null) {
+                    drawPath(
+                        path = delta,
+                        color = color.copy(alpha = a),
+                        style = Stroke(width = 1.8f, pathEffect = dashedStrokeEffect)
+                    )
+                }
                 drawLine(
                     color = Color(0x8816171C).copy(alpha = a * 0.6f),
                     start = Offset(center.x, center.y - 7.5f * s),
@@ -966,6 +991,13 @@ internal fun DrawScope.drawTargetGlyph(
                     style = Stroke(width = 3.4f * s, join = StrokeJoin.Round, cap = StrokeCap.Round)
                 )
                 drawPath(path = missile, color = fillColor)
+                if (isUnconfirmed && dashedStrokeEffect != null) {
+                    drawPath(
+                        path = missile,
+                        color = color.copy(alpha = a),
+                        style = Stroke(width = 1.8f, pathEffect = dashedStrokeEffect)
+                    )
+                }
                 drawLine(
                     color = Color(0xDDFFFFFF).copy(alpha = a * 0.9f),
                     start = Offset(center.x - 2.4f * s, center.y + 1.8f * s),
@@ -1009,6 +1041,24 @@ internal fun DrawScope.drawTargetGlyph(
                 drawCircle(color = fillColor, radius = 5.6f * s, center = center)
             }
         }
+    }
+}
+
+internal fun DrawScope.drawSavedPlacePin(
+    center: Offset,
+    labelLayout: TextLayoutResult?,
+    accent: Color = RadarCyan
+) {
+    drawCircle(color = RadarDeepBg.copy(alpha = 0.90f), radius = 6.2f, center = center)
+    drawCircle(color = accent, radius = 6.2f, center = center, style = Stroke(width = 1.8f))
+    drawCircle(color = accent, radius = 2.6f, center = center)
+    if (labelLayout != null) {
+        drawCachedPillTag(
+            layout = labelLayout,
+            anchor = center + Offset(0f, -15f),
+            accentColor = accent,
+            scale = 0.86f
+        )
     }
 }
 

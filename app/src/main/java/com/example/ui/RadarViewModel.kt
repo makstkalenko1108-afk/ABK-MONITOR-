@@ -7,11 +7,18 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.ai.AiMergeSuggestion
+import com.example.ai.AiParsedMessageSuggestion
+import com.example.ai.AiRadarAssistant
+import com.example.ai.AiTextUiState
+import com.example.data.firebase.UserRoleKind
 import com.example.data.geo.CityBoundary
 import com.example.data.geo.CityGazetteerData
 import com.example.data.geo.LatLon
+import com.example.data.geo.NearbySheltersClient
 import com.example.data.geo.OblastBoundary
 import com.example.data.geo.OblastPolygonsData
+import com.example.data.geo.OsmShelterPoint
 import com.example.data.geo.RaionBoundariesData
 import com.example.data.geo.RaionBoundary
 import com.example.data.local.HistoricalEventEntity
@@ -19,6 +26,7 @@ import com.example.data.local.WatchlistEntity
 import com.example.data.model.AlertScopeMode
 import com.example.data.model.AlertSettings
 import com.example.data.model.AnalyticsSnapshot
+import com.example.data.model.AppLanguage
 import com.example.data.model.AutoSyncHealth
 import com.example.data.model.AutonomousFilterStats
 import com.example.data.model.DisputeResolutionStatus
@@ -27,9 +35,13 @@ import com.example.data.model.FlashEffectEvent
 import com.example.data.model.HeatmapPoint
 import com.example.data.model.HomeLocation
 import com.example.data.model.LiveRegionAlert
+import com.example.data.model.ManagedUserRole
+import com.example.data.model.MapErrorReport
 import com.example.data.model.MapLayersConfig
-import com.example.data.model.MotionCue
+import com.example.data.model.MapThemeMode
 import com.example.data.model.NeedsReviewMessageItem
+import com.example.data.model.OperatorAuditEntry
+import com.example.data.model.OperatorPresenceInfo
 import com.example.data.model.OperatorTrackMutation
 import com.example.data.model.ParsedTelegramMessage
 import com.example.data.model.RadarSettings
@@ -39,6 +51,7 @@ import com.example.data.model.RegionAlertState
 import com.example.data.model.RegionStatus
 import com.example.data.model.ReviewDecisionRecord
 import com.example.data.model.ReviewStatus
+import com.example.data.model.SavedPlace
 import com.example.data.model.TacticalEventKind
 import com.example.data.model.TacticalEventMarker
 import com.example.data.model.TargetSourceKind
@@ -50,7 +63,9 @@ import com.example.data.telegram.TargetGeoParser
 import com.example.service.RadarMonitorService
 import com.example.service.RadarSyncCoordinator
 import com.example.service.SyncUiMeta
+import com.example.ui.auth.AdminIdentityGuard
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -60,12 +75,15 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 data class MapFocusRequest(
     val coordinate: LatLon,
@@ -81,6 +99,13 @@ data class TimelinePlaybackState(
     val windowEndMillis: Long = System.currentTimeMillis(),
     val speedMultiplier: Int = 5
 )
+
+sealed interface NearbySheltersUiState {
+    data object Idle : NearbySheltersUiState
+    data object Loading : NearbySheltersUiState
+    data class Success(val shelters: List<OsmShelterPoint>, val centerLabel: String) : NearbySheltersUiState
+    data class Error(val message: String) : NearbySheltersUiState
+}
 
 data class RadarUiState(
     val isSyncing: Boolean = false,
@@ -99,6 +124,8 @@ data class RadarUiState(
     val disputedMessages: List<DisputedMessageItem> = emptyList(),
     val needsReviewMessages: List<NeedsReviewMessageItem> = emptyList(),
     val manualTargets: List<RadarTarget> = emptyList(),
+    val softDeletedTrackIds: Set<String> = emptySet(),
+    val lastDeletedTrackId: String? = null,
     val analyticsSnapshot: AnalyticsSnapshot = AnalyticsSnapshot(),
     val heatmapPoints: List<HeatmapPoint> = emptyList(),
     val targetCountsByType: Map<ThreatType, Int> = emptyMap(),
@@ -121,7 +148,20 @@ data class RadarUiState(
     val timelineState: TimelinePlaybackState = TimelinePlaybackState(),
     val focusRequest: MapFocusRequest? = null,
     val statusBanner: String? = null,
-    val isOperatorUnlocked: Boolean = false
+    val isOperatorUnlocked: Boolean = false,
+    val currentUserRole: UserRoleKind = UserRoleKind.USER,
+    val onlineOperators: List<OperatorPresenceInfo> = emptyList(),
+    val auditLog: List<OperatorAuditEntry> = emptyList(),
+    val managedRoles: List<ManagedUserRole> = emptyList(),
+    val mapErrorReports: List<MapErrorReport> = emptyList(),
+    val onlineVisitorsCount: Int = 1,
+    val nightSummaryAiState: AiTextUiState = AiTextUiState.Idle,
+    val aiMergeSuggestion: AiMergeSuggestion? = null,
+    val aiParsedSuggestions: Map<String, AiParsedMessageSuggestion> = emptyMap(),
+    val aiParsingMessageId: String? = null,
+    val aiDestinationForecasts: Map<String, List<String>> = emptyMap(),
+    val aiForecastingTargetId: String? = null,
+    val nearbySheltersState: NearbySheltersUiState = NearbySheltersUiState.Idle
 ) {
     val homeLocation: HomeLocation
         get() = settings.homeLocation
@@ -137,8 +177,12 @@ data class RadarUiState(
 
     val pendingNeedsReviewCount: Int
         get() = needsReviewMessages.count { it.status == ReviewStatus.PENDING }
+
+    val pendingMapReportsCount: Int
+        get() = mapErrorReports.count { it.status == "PENDING" }
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class RadarViewModel(application: Application) : AndroidViewModel(application) {
 
     private val coordinator = RadarSyncCoordinator.getInstance(application)
@@ -154,13 +198,28 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     private val focusState = MutableStateFlow<MapFocusRequest?>(null)
     private val bannerState = MutableStateFlow<String?>(null)
     private val operatorUnlockedState = MutableStateFlow(false)
+    private val lastDeletedTrackState = MutableStateFlow<String?>(null)
+
+    private val adminCodeHashState = repository.adminCodeHashFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    private val nightSummaryAiStateFlow = MutableStateFlow<AiTextUiState>(AiTextUiState.Idle)
+    private val aiMergeSuggestionFlow = MutableStateFlow<AiMergeSuggestion?>(null)
+    private val aiParsedSuggestionsFlow = MutableStateFlow<Map<String, AiParsedMessageSuggestion>>(emptyMap())
+    private val aiParsingMessageIdFlow = MutableStateFlow<String?>(null)
+    private val aiDestinationForecastsFlow = MutableStateFlow<Map<String, List<String>>>(emptyMap())
+    private val aiForecastingTargetIdFlow = MutableStateFlow<String?>(null)
+    private val nearbySheltersFlow = MutableStateFlow<NearbySheltersUiState>(NearbySheltersUiState.Idle)
 
     companion object {
         const val OPERATOR_ACCESS_CODE = "abk4308_tyv"
+        const val CURRENT_CHANGELOG_VERSION = 3
     }
 
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var timelineTickerJob: Job? = null
+    private var nightSummaryJob: Job? = null
+    private var deepLinkConsumedKey: String? = null
+    private val latestEvents24hRef = java.util.concurrent.atomic.AtomicReference<List<HistoricalEventEntity>>(emptyList())
 
     private data class MapSelection(
         val targetId: String? = null,
@@ -182,7 +241,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         val disputes: List<DisputedMessageItem>,
         val historical7d: List<HistoricalEventEntity>,
         val trackMutations: List<OperatorTrackMutation>,
-        val reviewDecisions: Map<String, ReviewDecisionRecord>
+        val reviewDecisions: Map<String, ReviewDecisionRecord>,
+        val softDeletedIds: Set<String>
     )
 
     private data class CoreSnapshot(
@@ -197,6 +257,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         val disputedMessages: List<DisputedMessageItem>,
         val needsReviewMessages: List<NeedsReviewMessageItem>,
         val manualTargets: List<RadarTarget>,
+        val softDeletedIds: Set<String>,
         val effectiveHistory7d: List<HistoricalEventEntity>,
         val analyticsSnapshot: AnalyticsSnapshot,
         val targetCountsByType: Map<ThreatType, Int>,
@@ -211,6 +272,110 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         val nextThreatToHomeEtaMinutes: Int?
     )
 
+    private val myRoleFlow = combine(
+        repository.mainAdminClaimedFlow,
+        operatorUnlockedState
+    ) { mainAdminClaimed, unlocked ->
+        when {
+            mainAdminClaimed -> UserRoleKind.MAIN_ADMIN
+            unlocked -> UserRoleKind.OPERATOR
+            else -> UserRoleKind.USER
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, UserRoleKind.USER)
+
+    private val onlineOperatorsFlow = combine(
+        myRoleFlow,
+        repository.settingsFlow.map { it.chatNickname }.distinctUntilChanged()
+    ) { role, nick ->
+        if (role != UserRoleKind.MAIN_ADMIN) emptyList()
+        else listOf(
+            OperatorPresenceInfo(
+                uid = "local_main_admin",
+                displayName = nick.ifBlank { AdminIdentityGuard.MAIN_ADMIN_NICKNAME },
+                role = role.name,
+                online = true,
+                lastSeenMillis = System.currentTimeMillis(),
+                activeScreen = "operator"
+            )
+        )
+    }
+
+    private val auditLogFlow = myRoleFlow.flatMapLatest { role ->
+        if (role != UserRoleKind.MAIN_ADMIN) flowOf(emptyList())
+        else repository.operatorAuditLogFlow
+    }
+
+    private val managedRolesFlow = flowOf(emptyList<ManagedUserRole>())
+    private val mapErrorReportsFlow = repository.mapErrorReportsFlow
+    private val onlineVisitorsCountFlow = flowOf(1)
+
+    private data class AdminSnapshot(
+        val role: UserRoleKind,
+        val onlineOperators: List<OperatorPresenceInfo>,
+        val auditLog: List<OperatorAuditEntry>,
+        val managedRoles: List<ManagedUserRole>,
+        val mapReports: List<MapErrorReport>,
+        val visitorsCount: Int
+    )
+
+    private val adminPart1 = combine(
+        myRoleFlow,
+        onlineOperatorsFlow,
+        auditLogFlow
+    ) { role, ops, audit -> Triple(role, ops, audit) }
+
+    private val adminPart2 = combine(
+        managedRolesFlow,
+        mapErrorReportsFlow,
+        onlineVisitorsCountFlow
+    ) { roles, reports, visitors -> Triple(roles, reports, visitors) }
+
+    private val cloudSnapshotFlow = combine(adminPart1, adminPart2) { p1, p2 ->
+        AdminSnapshot(
+            role = p1.first,
+            onlineOperators = p1.second,
+            auditLog = p1.third,
+            managedRoles = p2.first,
+            mapReports = p2.second,
+            visitorsCount = p2.third
+        )
+    }
+
+    private data class AiAndSheltersBundle(
+        val nightSummary: AiTextUiState,
+        val mergeSuggestion: AiMergeSuggestion?,
+        val parsedSuggestions: Map<String, AiParsedMessageSuggestion>,
+        val parsingMsgId: String?,
+        val destinationForecasts: Map<String, List<String>>,
+        val forecastingTargetId: String?,
+        val shelters: NearbySheltersUiState
+    )
+
+    private val aiPart1 = combine(
+        nightSummaryAiStateFlow,
+        aiMergeSuggestionFlow,
+        aiParsedSuggestionsFlow,
+        aiParsingMessageIdFlow
+    ) { sum, merge, parsed, parsingId -> Pair(sum to merge, parsed to parsingId) }
+
+    private val aiPart2 = combine(
+        aiDestinationForecastsFlow,
+        aiForecastingTargetIdFlow,
+        nearbySheltersFlow
+    ) { forecasts, forecastingId, shelters -> Triple(forecasts, forecastingId, shelters) }
+
+    private val aiBundleFlow = combine(aiPart1, aiPart2) { a1, a2 ->
+        AiAndSheltersBundle(
+            nightSummary = a1.first.first,
+            mergeSuggestion = a1.first.second,
+            parsedSuggestions = a1.second.first,
+            parsingMsgId = a1.second.second,
+            destinationForecasts = a2.first,
+            forecastingTargetId = a2.second,
+            shelters = a2.third
+        )
+    }
+
     private val sourcesBundleFlow = combine(
         repository.settingsFlow,
         repository.channelsFlow,
@@ -221,14 +386,28 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         SourcesBundle(settings, channels, watchlist, cachedPosts, liveAlerts)
     }
 
-    private val operatorBundleFlow = combine(
+    private val operatorBaseBundleFlow = combine(
         repository.manualTargetsFlow,
         repository.disputedMessagesFlow,
         repository.historicalEvents7dFlow,
         repository.operatorTrackMutationsFlow,
         repository.reviewDecisionsFlow
     ) { manualTargets, disputes, historical7d, trackMutations, reviewDecisions ->
-        OperatorAndHistoryBundle(manualTargets, disputes, historical7d, trackMutations, reviewDecisions)
+        OperatorAndHistoryBundle(
+            manualTargets = manualTargets,
+            disputes = disputes,
+            historical7d = historical7d,
+            trackMutations = trackMutations,
+            reviewDecisions = reviewDecisions,
+            softDeletedIds = emptySet()
+        )
+    }
+
+    private val operatorBundleFlow = combine(
+        operatorBaseBundleFlow,
+        repository.softDeletedTrackIdsFlow
+    ) { base, deletedIds ->
+        base.copy(softDeletedIds = deletedIds)
     }
 
     private val coreSnapshotFlow = combine(
@@ -264,7 +443,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             homeLocation = settings.homeLocation,
             needsReviewCandidates = filterResult.needsReviewCandidates,
             reviewDecisions = op.reviewDecisions,
-            operatorTrackMutations = op.trackMutations
+            operatorTrackMutations = op.trackMutations,
+            softDeletedTrackIds = op.softDeletedIds
         )
 
         val mergedDisputes = (op.disputes + fusion.disputedMessages)
@@ -276,9 +456,11 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             op.historical7d
         }
+        latestEvents24hRef.set(effectiveHistory.filter { it.timestampMillis >= now - 24L * 3_600_000L })
         val analyticsSnapshot = AnalyticsEngine.computeAnalyticsSnapshot(
             rawEvents = effectiveHistory,
-            nowMillis = now
+            nowMillis = now,
+            channels = channels
         )
 
         val home = settings.homeLocation
@@ -307,7 +489,11 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             val relList = mutableListOf<RadarTarget>()
             var minEta: Int? = null
             for (t in fusion.targets) {
-                val eval = TargetGeoParser.evaluateHomeRelevance(t, home)
+                val eval = TargetGeoParser.evaluateHomeRelevance(
+                    target = t,
+                    home = home,
+                    customRadiusKm = settings.customAlertRadiusKm
+                )
                 if (eval.isRelevant) {
                     relList.add(t)
                     val e = eval.etaMinutes
@@ -349,6 +535,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             disputedMessages = mergedDisputes,
             needsReviewMessages = fusion.needsReviewMessages,
             manualTargets = op.manualTargets,
+            softDeletedIds = op.softDeletedIds,
             effectiveHistory7d = effectiveHistory,
             analyticsSnapshot = analyticsSnapshot,
             targetCountsByType = countsByType,
@@ -374,14 +561,21 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         ExtrasBase(sync, filter, selection, focus, banner)
     }
 
-    private val extrasFlow = combine(
+    private val extrasMidFlow = combine(
         extrasBaseFlow,
         followTargetState,
         timelineFlow,
         flashFlow,
         operatorUnlockedState
     ) { base, followedId, timeline, flash, unlocked ->
-        ExtrasSnapshot(base, followedId, timeline, flash, unlocked)
+        ExtrasSnapshot(base, followedId, timeline, flash, unlocked, null)
+    }
+
+    private val extrasFlow = combine(
+        extrasMidFlow,
+        lastDeletedTrackState
+    ) { mid, lastDeleted ->
+        mid.copy(lastDeletedTrackId = lastDeleted)
     }
 
     private data class ExtrasBase(
@@ -397,10 +591,16 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         val followedTargetId: String?,
         val timeline: TimelinePlaybackState,
         val flash: FlashEffectEvent?,
-        val isOperatorUnlocked: Boolean
+        val isOperatorUnlocked: Boolean,
+        val lastDeletedTrackId: String?
     )
 
-    val uiState: StateFlow<RadarUiState> = combine(coreSnapshotFlow, extrasFlow) { core, extras ->
+    val uiState: StateFlow<RadarUiState> = combine(
+        coreSnapshotFlow,
+        extrasFlow,
+        cloudSnapshotFlow,
+        aiBundleFlow
+    ) { core, extras, cloud, ai ->
         val (displayTargets, displayEvents) = if (extras.timeline.isActive) {
             val events24h = core.effectiveHistory7d.filter {
                 it.timestampMillis >= extras.timeline.windowStartMillis
@@ -445,6 +645,15 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             core.totalTargetUnits
         }
 
+        val forecastMergedTargets = filtered.map { t ->
+            val aiForecast = ai.destinationForecasts[t.id]
+            if (aiForecast != null && aiForecast.isNotEmpty()) {
+                t.copy(predictedDestinations = aiForecast)
+            } else {
+                t
+            }
+        }
+
         RadarUiState(
             isSyncing = extras.base.sync.isSyncing,
             lastSyncMillis = extras.base.sync.lastSyncMillis,
@@ -457,11 +666,13 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             watchlistKeys = core.watchlistKeys,
             parsedMessages = core.parsedMessages,
             allTargets = displayTargets,
-            filteredTargets = filtered,
+            filteredTargets = forecastMergedTargets,
             tacticalEvents = displayEvents,
             disputedMessages = core.disputedMessages,
             needsReviewMessages = core.needsReviewMessages,
             manualTargets = core.manualTargets,
+            softDeletedTrackIds = core.softDeletedIds,
+            lastDeletedTrackId = extras.lastDeletedTrackId,
             analyticsSnapshot = core.analyticsSnapshot,
             heatmapPoints = core.analyticsSnapshot.heatmapPoints,
             targetCountsByType = activeCountsByType,
@@ -484,7 +695,20 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             timelineState = extras.timeline,
             focusRequest = extras.base.focus,
             statusBanner = extras.base.banner,
-            isOperatorUnlocked = extras.isOperatorUnlocked
+            isOperatorUnlocked = extras.isOperatorUnlocked || cloud.role.level >= UserRoleKind.OPERATOR.level,
+            currentUserRole = cloud.role,
+            onlineOperators = cloud.onlineOperators,
+            auditLog = cloud.auditLog,
+            managedRoles = cloud.managedRoles,
+            mapErrorReports = cloud.mapReports,
+            onlineVisitorsCount = cloud.visitorsCount,
+            nightSummaryAiState = ai.nightSummary,
+            aiMergeSuggestion = ai.mergeSuggestion,
+            aiParsedSuggestions = ai.parsedSuggestions,
+            aiParsingMessageId = ai.parsingMsgId,
+            aiDestinationForecasts = ai.destinationForecasts,
+            aiForecastingTargetId = ai.forecastingTargetId,
+            nearbySheltersState = ai.shelters
         )
     }.stateIn(
         scope = viewModelScope,
@@ -510,12 +734,17 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             repository.settingsFlow
-                .map { it.refreshIntervalSeconds }
+                .map { it.refreshIntervalSeconds to it.economyModeEnabled }
                 .distinctUntilChanged()
-                .collectLatest { intervalSec ->
+                .collectLatest { (intervalSec, economyMode) ->
                     if (intervalSec <= 0) return@collectLatest
                     while (isActive) {
-                        val backoffSec = if (syncState.value.hadSyncError) 5 else intervalSec.coerceAtLeast(4)
+                        val effectiveIntervalSec = if (economyMode) {
+                            maxOf(intervalSec * 2, 18)
+                        } else {
+                            intervalSec.coerceAtLeast(4)
+                        }
+                        val backoffSec = if (syncState.value.hadSyncError) 6 else effectiveIntervalSec
                         delay(backoffSec * 1000L)
                         val elapsedMs = System.currentTimeMillis() - syncState.value.lastSyncMillis
                         if (!syncState.value.isSyncing && elapsedMs >= (backoffSec * 1000L - 400L)) {
@@ -550,6 +779,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         timelineTickerJob?.cancel()
+        nightSummaryJob?.cancel()
         val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         networkCallback?.let { cb ->
             runCatching { cm?.unregisterNetworkCallback(cb) }
@@ -565,6 +795,27 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         if (ageMs >= 4_000L && !syncState.value.isSyncing) {
             refreshNow(silent = true)
         }
+    }
+
+    fun consumeDeepLink(lat: Double?, lon: Double?, zoom: Float?) {
+        if (lat == null || lon == null) return
+        if (lat !in 43.0..53.5 || lon !in 21.0..41.5) return
+        val z = (zoom ?: 2.8f).coerceIn(0.8f, 10.0f)
+        val key = String.format(Locale.US, "%.4f,%.4f,%.2f", lat, lon, z)
+        if (deepLinkConsumedKey == key) return
+        deepLinkConsumedKey = key
+        focusOnCoordinate(LatLon(lat, lon), z)
+        showBanner("Відкрито точку за посиланням")
+    }
+
+    fun buildShareViewUri(centerLat: Double? = null, centerLon: Double? = null, zoom: Float? = null): String {
+        val sel = uiState.value.selectedTarget
+        val coord = sel?.coordinate
+            ?: if (centerLat != null && centerLon != null) LatLon(centerLat, centerLon)
+            else TargetGeoParser.resolveHomeCoordinate(uiState.value.settings.homeLocation)
+            ?: LatLon(48.65, 31.2)
+        val z = zoom ?: if (sel != null) 2.8f else 1.5f
+        return String.format(Locale.US, "abkmonitor://view?lat=%.4f&lon=%.4f&z=%.2f", coord.lat, coord.lon, z)
     }
 
     fun refreshNow(silent: Boolean = false) {
@@ -632,7 +883,10 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun verifyAndUnlockOperator(code: String): Boolean {
-        val ok = code.trim() == OPERATOR_ACCESS_CODE
+        val clean = code.trim()
+        val storedAdminHash = adminCodeHashState.value
+        val ok = clean == OPERATOR_ACCESS_CODE ||
+            (storedAdminHash != null && clean.isNotEmpty() && AdminIdentityGuard.sha256Hex(clean) == storedAdminHash)
         if (ok) {
             operatorUnlockedState.value = true
             showBanner("Панель оператора активовано")
@@ -645,7 +899,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         showBanner("Панель оператора заблоковано")
     }
 
-    // Operator Console CRUD & Moderation actions
+    // Operator Console CRUD, Local Audit & Moderation actions
     fun saveManualTarget(
         target: RadarTarget,
         notes: String = "",
@@ -653,13 +907,24 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         isAirDefense: Boolean = false
     ) {
         viewModelScope.launch {
-            val operatorName = uiState.value.settings.chatNickname.ifBlank { "Оператор" }
+            val operatorName = resolveOperatorActorName()
             repository.saveManualTarget(
                 target = target,
                 notes = notes,
                 isExplosion = isExplosion,
                 isAirDefense = isAirDefense,
                 operatorName = operatorName
+            )
+            repository.appendOperatorAudit(
+                OperatorAuditEntry(
+                    id = "audit_manual_${target.id}_${System.currentTimeMillis()}",
+                    actorUid = "local_operator",
+                    actorName = operatorName,
+                    action = "MANUAL_TARGET",
+                    targetId = target.id,
+                    summary = "${target.threatType.labelRu} • ${target.locationLabel}",
+                    timestampMillis = System.currentTimeMillis()
+                )
             )
             if (isExplosion || target.isFalling) {
                 val kind = if (isExplosion) TacticalEventKind.EXPLOSION_IMPACT else TacticalEventKind.FALLING_IMPACT
@@ -686,6 +951,41 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun softDeleteTrack(trackId: String) {
+        viewModelScope.launch {
+            repository.softDeleteTrack(trackId)
+            lastDeletedTrackState.value = trackId
+            if (selectionState.value.targetId == trackId) {
+                selectionState.value = MapSelection()
+            }
+            repository.appendOperatorAudit(
+                OperatorAuditEntry(
+                    id = "audit_del_${trackId}_${System.currentTimeMillis()}",
+                    actorUid = "local_operator",
+                    actorName = resolveOperatorActorName(),
+                    action = "SOFT_DELETE",
+                    targetId = trackId,
+                    summary = "Прибрано трек $trackId з активної карти",
+                    timestampMillis = System.currentTimeMillis()
+                )
+            )
+            showBanner("Ціль прибрано з планшета")
+        }
+    }
+
+    fun undoSoftDeleteTrack() {
+        val trackId = lastDeletedTrackState.value ?: return
+        viewModelScope.launch {
+            repository.restoreTrack(trackId)
+            lastDeletedTrackState.value = null
+            showBanner("Видалення цілі скасовано")
+        }
+    }
+
+    fun clearLastDeletedUndoPrompt() {
+        lastDeletedTrackState.value = null
+    }
+
     fun resolveDispute(disputeId: String, status: DisputeResolutionStatus) {
         viewModelScope.launch {
             repository.resolveDispute(disputeId, status)
@@ -708,12 +1008,25 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         notes: String
     ) {
         viewModelScope.launch {
+            val actor = resolveOperatorActorName()
             repository.appendWaypointToTrack(
                 targetTrackId = targetTrackId,
                 cityId = city.id,
                 destinationCityId = destinationCity?.id,
                 altitudeMeters = altitudeMeters,
-                notes = notes
+                notes = notes,
+                operatorName = actor
+            )
+            repository.appendOperatorAudit(
+                OperatorAuditEntry(
+                    id = "audit_wp_${targetTrackId}_${System.currentTimeMillis()}",
+                    actorUid = "local_operator",
+                    actorName = actor,
+                    action = "APPEND_WAYPOINT",
+                    targetId = targetTrackId,
+                    summary = "Додано точку «${city.nameUk}»",
+                    timestampMillis = System.currentTimeMillis()
+                )
             )
             coordinator.evaluateAlertsFromLatestDb()
             showBanner("Точку «${city.nameUk}» додано до треку")
@@ -723,7 +1036,20 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     fun mergeTracks(primaryTrackId: String, secondaryTrackId: String) {
         if (primaryTrackId == secondaryTrackId) return
         viewModelScope.launch {
-            repository.mergeTracks(primaryTrackId, secondaryTrackId)
+            val actor = resolveOperatorActorName()
+            repository.mergeTracks(primaryTrackId, secondaryTrackId, operatorName = actor)
+            aiMergeSuggestionFlow.value = null
+            repository.appendOperatorAudit(
+                OperatorAuditEntry(
+                    id = "audit_mrg_${primaryTrackId}_${System.currentTimeMillis()}",
+                    actorUid = "local_operator",
+                    actorName = actor,
+                    action = "MERGE_TRACKS",
+                    targetId = primaryTrackId,
+                    summary = "Об'єднано $primaryTrackId + $secondaryTrackId",
+                    timestampMillis = System.currentTimeMillis()
+                )
+            )
             coordinator.evaluateAlertsFromLatestDb()
             showBanner("Треки об'єднано в один маршрут")
         }
@@ -731,7 +1057,19 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
 
     fun splitTrack(trackId: String) {
         viewModelScope.launch {
-            repository.splitTrack(trackId)
+            val actor = resolveOperatorActorName()
+            repository.splitTrack(trackId, operatorName = actor)
+            repository.appendOperatorAudit(
+                OperatorAuditEntry(
+                    id = "audit_spl_${trackId}_${System.currentTimeMillis()}",
+                    actorUid = "local_operator",
+                    actorName = actor,
+                    action = "SPLIT_TRACK",
+                    targetId = trackId,
+                    summary = "Розділено трек $trackId",
+                    timestampMillis = System.currentTimeMillis()
+                )
+            )
             coordinator.evaluateAlertsFromLatestDb()
             showBanner("Трек розділено на дві цілі")
         }
@@ -767,6 +1105,198 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             )
             showBanner("Повідомлення відхилено")
         }
+    }
+
+    // Community Map Error Reports & Nearby Shelters
+    fun submitMapErrorReport(
+        targetId: String?,
+        locationLabel: String,
+        comment: String,
+        lat: Double? = null,
+        lon: Double? = null
+    ) {
+        val cleanComment = comment.trim()
+        if (cleanComment.isEmpty()) {
+            showBanner("Опишіть неточність на карті")
+            return
+        }
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val nick = uiState.value.settings.chatNickname.trim()
+                .takeIf { it.isNotBlank() && !AdminIdentityGuard.isReservedMainAdminNickname(it) }
+                ?: "Спостерігач"
+            repository.addMapErrorReport(
+                MapErrorReport(
+                    id = "rep_$now",
+                    targetId = targetId,
+                    locationLabel = locationLabel,
+                    comment = cleanComment.take(300),
+                    lat = lat,
+                    lon = lon,
+                    reportedByUid = "local_user",
+                    reportedByName = nick,
+                    status = "PENDING",
+                    createdAtMillis = now
+                )
+            )
+            showBanner("Повідомлення про неточність передано в панель оператора")
+        }
+    }
+
+    fun resolveMapErrorReport(reportId: String, status: String) {
+        viewModelScope.launch {
+            repository.updateMapErrorReportStatus(reportId, status)
+            repository.appendOperatorAudit(
+                OperatorAuditEntry(
+                    id = "audit_rep_${reportId}_${System.currentTimeMillis()}",
+                    actorUid = "local_operator",
+                    actorName = resolveOperatorActorName(),
+                    action = "MAP_REPORT_$status",
+                    targetId = reportId,
+                    summary = "Звернення $reportId → $status",
+                    timestampMillis = System.currentTimeMillis()
+                )
+            )
+            showBanner("Статус звернення оновлено")
+        }
+    }
+
+    fun fetchNearbySheltersAroundHome() {
+        val home = uiState.value.settings.homeLocation
+        val center = TargetGeoParser.resolveHomeCoordinate(home) ?: LatLon(50.4501, 30.5234)
+        val label = home.displayLabel.ifBlank { "Київ (центр)" }
+        nearbySheltersFlow.value = NearbySheltersUiState.Loading
+        viewModelScope.launch {
+            val res = NearbySheltersClient.fetchNearbyShelters(center, radiusMeters = 3500)
+            res.onSuccess { list ->
+                nearbySheltersFlow.value = NearbySheltersUiState.Success(list, label)
+            }.onFailure { err ->
+                nearbySheltersFlow.value = NearbySheltersUiState.Error(
+                    err.message ?: "Не вдалося завантажити укриття OpenStreetMap"
+                )
+            }
+        }
+    }
+
+    fun dismissNearbyShelters() {
+        nearbySheltersFlow.value = NearbySheltersUiState.Idle
+    }
+
+    // AI Radar Assistant (Firebase AI Logic)
+    fun generateAiNightSummary() {
+        nightSummaryJob?.cancel()
+        val snap = uiState.value.analyticsSnapshot
+        nightSummaryJob = viewModelScope.launch {
+            AiRadarAssistant.streamNightSummary(snap).collect { st ->
+                nightSummaryAiStateFlow.value = st
+            }
+        }
+    }
+
+    fun parseNeedsReviewWithAi(item: NeedsReviewMessageItem) {
+        aiParsingMessageIdFlow.value = item.id
+        viewModelScope.launch {
+            val res = AiRadarAssistant.parseAmbiguousMessage(
+                rawText = item.rawText,
+                activeTracks = uiState.value.allTargets.filter { !it.isSimulated }
+            )
+            aiParsingMessageIdFlow.value = null
+            res.onSuccess { suggestion ->
+                aiParsedSuggestionsFlow.update { it + (item.id to suggestion) }
+                showBanner("ІІ підказав локацію: ${suggestion.cityNameUk ?: "не визначено"}")
+            }.onFailure { err ->
+                showBanner(err.message ?: "ІІ-розбір недоступний")
+            }
+        }
+    }
+
+    fun checkAiMergeSuggestion() {
+        val active = uiState.value.allTargets.filter { !it.isSimulated && !it.isDowned }
+        viewModelScope.launch {
+            val res = AiRadarAssistant.evaluateMergeCandidate(active)
+            res.onSuccess { suggestion ->
+                aiMergeSuggestionFlow.value = suggestion
+                if (suggestion == null) {
+                    showBanner("Схожих пар для об'єднання не виявлено")
+                }
+            }.onFailure { err ->
+                showBanner(err.message ?: "Помилка ІІ-перевірки злиття")
+            }
+        }
+    }
+
+    fun dismissAiMergeSuggestion() {
+        aiMergeSuggestionFlow.value = null
+    }
+
+    fun forecastTargetDestinationsWithAi(target: RadarTarget) {
+        aiForecastingTargetIdFlow.value = target.id
+        viewModelScope.launch {
+            val res = AiRadarAssistant.forecastDestinations(target)
+            aiForecastingTargetIdFlow.value = null
+            res.onSuccess { towns ->
+                if (towns.isNotEmpty()) {
+                    aiDestinationForecastsFlow.update { it + (target.id to towns) }
+                    showBanner("ІІ-курс: ${towns.joinToString(" → ")}")
+                } else {
+                    showBanner("ІІ не визначив додаткових міст попереду")
+                }
+            }.onFailure { err ->
+                showBanner(err.message ?: "Помилка ІІ-прогнозу курсу")
+            }
+        }
+    }
+
+    // Main Admin ("узшник") Code & Local Audit
+    fun claimMainAdmin(code: String) {
+        viewModelScope.launch {
+            val ok = repository.claimMainAdmin(code, OPERATOR_ACCESS_CODE)
+            if (ok) {
+                operatorUnlockedState.value = true
+                repository.appendOperatorAudit(
+                    OperatorAuditEntry(
+                        id = "audit_claim_${System.currentTimeMillis()}",
+                        actorUid = "local_main_admin",
+                        actorName = AdminIdentityGuard.MAIN_ADMIN_NICKNAME,
+                        action = "CLAIM_MAIN_ADMIN",
+                        summary = "Підтверджено статус Головного адміна («узшник»)",
+                        timestampMillis = System.currentTimeMillis()
+                    )
+                )
+                showBanner("Статус Головного адміна («узшник») активовано")
+            } else {
+                showBanner("Невірний секретний код Головного адміна")
+            }
+        }
+    }
+
+    fun updateAdminCode(newCode: String) {
+        val clean = newCode.trim()
+        if (clean.length < 6) {
+            showBanner("Код доступу має містити щонайменше 6 символів")
+            return
+        }
+        viewModelScope.launch {
+            repository.updateAdminCode(clean)
+            repository.appendOperatorAudit(
+                OperatorAuditEntry(
+                    id = "audit_code_${System.currentTimeMillis()}",
+                    actorUid = "local_main_admin",
+                    actorName = AdminIdentityGuard.MAIN_ADMIN_NICKNAME,
+                    action = "UPDATE_ADMIN_CODE",
+                    summary = "Секретний код доступу оновлено",
+                    timestampMillis = System.currentTimeMillis()
+                )
+            )
+            showBanner("Код доступу Головного адміна оновлено")
+        }
+    }
+
+    private fun resolveOperatorActorName(): String {
+        if (myRoleFlow.value == UserRoleKind.MAIN_ADMIN) return AdminIdentityGuard.MAIN_ADMIN_NICKNAME
+        val nick = uiState.value.settings.chatNickname.trim()
+        if (nick.isNotBlank() && !AdminIdentityGuard.isReservedMainAdminNickname(nick)) return nick
+        return "Оператор"
     }
 
     // 7-day Heatmap + 24h Timeline Playback controls
@@ -951,6 +1481,73 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // Multi-place manager & new user settings
+    fun updateCustomAlertRadiusKm(radiusKm: Int) {
+        viewModelScope.launch {
+            repository.updateCustomAlertRadiusKm(radiusKm)
+        }
+    }
+
+    fun addSavedPlace(place: SavedPlace) {
+        viewModelScope.launch {
+            repository.addOrUpdateSavedPlace(place)
+            showBanner("Точку «${place.label}» збережено")
+        }
+    }
+
+    fun removeSavedPlace(placeId: String) {
+        viewModelScope.launch {
+            repository.removeSavedPlace(placeId)
+            showBanner("Збережену точку видалено")
+        }
+    }
+
+    fun setMapThemeMode(mode: MapThemeMode) {
+        viewModelScope.launch {
+            repository.updateMapThemeMode(mode)
+            showBanner("Тему карти змінено: ${mode.labelUk}")
+        }
+    }
+
+    fun setAppLanguage(language: AppLanguage) {
+        viewModelScope.launch {
+            repository.updateAppLanguage(language)
+            showBanner("Мова інтерфейсу: ${language.labelNative}")
+        }
+    }
+
+    fun toggleEconomyMode(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.updateEconomyMode(enabled)
+            showBanner(
+                if (enabled) "Режим економії заряду та трафіку увімкнено"
+                else "Стандартний режим частоти оновлення"
+            )
+        }
+    }
+
+    fun markSafeCheckIn() {
+        viewModelScope.launch {
+            val ts = System.currentTimeMillis()
+            repository.recordSafeCheckIn(ts)
+            showBanner("Позначку «Я в безпеці» збережено")
+        }
+    }
+
+    fun markChangelogSeen() {
+        viewModelScope.launch {
+            repository.markChangelogSeen(CURRENT_CHANGELOG_VERSION)
+        }
+    }
+
+    fun exportAnalyticsCsv(): String {
+        return AnalyticsEngine.exportAnalyticsCsv(
+            snapshot = uiState.value.analyticsSnapshot,
+            rawEvents24h = latestEvents24hRef.get(),
+            channels = uiState.value.channels
+        )
+    }
+
     fun setAlertScopeMode(mode: AlertScopeMode) {
         viewModelScope.launch {
             repository.updateAlertSettings {
@@ -1012,6 +1609,11 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateChatNickname(nickname: String) {
         val clean = nickname.trim().replace(Regex("\\s+"), " ").take(40)
+        val isMainAdmin = myRoleFlow.value == UserRoleKind.MAIN_ADMIN
+        if (clean.isNotEmpty() && !isMainAdmin && AdminIdentityGuard.isReservedMainAdminNickname(clean)) {
+            showBanner("Нік «узшник» зарезервовано виключно за головним адміном")
+            return
+        }
         viewModelScope.launch {
             repository.updateChatNickname(clean)
             showBanner(
@@ -1128,4 +1730,3 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         bannerState.value = message
     }
 }
-

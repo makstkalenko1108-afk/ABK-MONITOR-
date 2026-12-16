@@ -5,45 +5,17 @@
       "description": "User-owned cloud radar settings and branding configuration",
       "type": "object",
       "properties": {
-        "userId": {
-          "type": "string",
-          "description": "Authenticated user UID"
-        },
-        "radarTitle": {
-          "type": "string",
-          "description": "Custom HUD radar title"
-        },
-        "refreshIntervalSeconds": {
-          "type": "integer",
-          "description": "Auto-refresh interval in seconds"
-        },
-        "targetRetentionMinutes": {
-          "type": "integer",
-          "description": "Target retention window in minutes"
-        },
-        "vibrateOnWatchlistThreat": {
-          "type": "boolean",
-          "description": "Whether to vibrate when a watchlist location has threats"
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp on creation (FieldValue.serverTimestamp())"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp on update (FieldValue.serverTimestamp())"
-        }
+        "userId": { "type": "string" },
+        "radarTitle": { "type": "string" },
+        "refreshIntervalSeconds": { "type": "integer" },
+        "targetRetentionMinutes": { "type": "integer" },
+        "vibrateOnWatchlistThreat": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "userId",
-        "radarTitle",
-        "refreshIntervalSeconds",
-        "targetRetentionMinutes",
-        "vibrateOnWatchlistThreat",
-        "createdAt",
-        "updatedAt"
+        "userId", "radarTitle", "refreshIntervalSeconds",
+        "targetRetentionMinutes", "vibrateOnWatchlistThreat", "createdAt", "updatedAt"
       ]
     },
     "WatchlistCloudItem": {
@@ -51,160 +23,211 @@
       "description": "User watchlist city or oblast monitored for priority alerts",
       "type": "object",
       "properties": {
-        "userId": {
-          "type": "string",
-          "description": "Authenticated user UID"
-        },
-        "kind": {
-          "type": "string",
-          "enum": ["city", "oblast"],
-          "description": "Location type"
-        },
-        "refId": {
-          "type": "string",
-          "description": "Geographic city or oblast identifier"
-        },
-        "displayName": {
-          "type": "string",
-          "description": "Human-readable location label"
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp on creation (FieldValue.serverTimestamp())"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp on update (FieldValue.serverTimestamp())"
-        }
+        "userId": { "type": "string" },
+        "kind": { "type": "string", "enum": ["city", "oblast"] },
+        "refId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": [
-        "userId",
-        "kind",
-        "refId",
-        "displayName",
-        "createdAt",
-        "updatedAt"
-      ]
+      "required": ["userId", "kind", "refId", "displayName", "createdAt", "updatedAt"]
     },
     "CloudChannelItem": {
       "title": "CloudChannelItem",
       "description": "User custom Telegram monitoring channel synced to the cloud",
       "type": "object",
       "properties": {
-        "userId": {
-          "type": "string",
-          "description": "Authenticated user UID"
-        },
-        "username": {
-          "type": "string",
-          "description": "Telegram channel username without @"
-        },
-        "title": {
-          "type": "string",
-          "description": "Display title of the channel"
-        },
-        "category": {
-          "type": "string",
-          "enum": ["NATIONAL", "UAV_MISSILE", "REGIONAL", "CUSTOM"],
-          "description": "Channel category"
-        },
-        "enabled": {
-          "type": "boolean",
-          "description": "Whether channel polling is enabled"
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp on creation (FieldValue.serverTimestamp())"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp on update (FieldValue.serverTimestamp())"
-        }
+        "userId": { "type": "string" },
+        "username": { "type": "string" },
+        "title": { "type": "string" },
+        "category": { "type": "string", "enum": ["NATIONAL", "UAV_MISSILE", "REGIONAL", "CUSTOM"] },
+        "enabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": [
-        "userId",
-        "username",
-        "title",
-        "category",
-        "enabled",
-        "createdAt",
-        "updatedAt"
-      ]
+      "required": ["userId", "username", "title", "category", "enabled", "createdAt", "updatedAt"]
+    },
+    "SavedPlaceCloud": {
+      "title": "SavedPlaceCloud",
+      "description": "Saved user places (Home, Work, Family) with custom alert radii",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "label": { "type": "string" },
+        "cityId": { "type": "string" },
+        "raionId": { "type": "string" },
+        "oblastId": { "type": "string" },
+        "customRadiusKm": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "label", "customRadiusKm", "updatedAt"]
     },
     "ChatMessage": {
       "title": "ChatMessage",
-      "description": "Community radar chat message optionally linked to a map target coordinate",
+      "description": "Community radar chat message with optional reply quote, role badge, soft-delete flag, and map coordinate",
       "type": "object",
       "properties": {
-        "senderId": {
-          "type": "string",
-          "description": "Local anonymous observer identifier generated per device"
-        },
-        "senderName": {
-          "type": "string",
-          "description": "Nickname of the sender configured in Settings"
-        },
-        "roomId": {
-          "type": "string",
-          "enum": ["general", "kyiv", "north", "south", "east", "west"],
-          "description": "Regional or general chat room identifier"
-        },
-        "text": {
-          "type": "string",
-          "description": "Message text content"
-        },
-        "attachedTargetLabel": {
-          "type": "string",
-          "description": "Optional shared target location label"
-        },
-        "attachedThreatType": {
-          "type": "string",
-          "enum": ["BALLISTIC", "CRUISE_MISSILE", "AVIATION", "AIR_ALERT", "CAB_GLIDE_BOMB", "UAV", "RECON_DRONE", "ALL_CLEAR", "INFO"],
-          "description": "Optional shared target threat type"
-        },
-        "attachedLat": {
-          "type": "number",
-          "description": "Optional latitude of shared target"
-        },
-        "attachedLon": {
-          "type": "number",
-          "description": "Optional longitude of shared target"
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp on creation (FieldValue.serverTimestamp())"
-        }
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderRole": { "type": "string", "enum": ["USER", "OPERATOR", "ADMIN", "MAIN_ADMIN"] },
+        "roomId": { "type": "string", "enum": ["general", "kyiv", "north", "south", "east", "west"] },
+        "text": { "type": "string" },
+        "replyToMessageId": { "type": "string" },
+        "replyToSenderName": { "type": "string" },
+        "replyToSnippet": { "type": "string" },
+        "isDeleted": { "type": "boolean" },
+        "deletedBy": { "type": "string" },
+        "attachedTargetLabel": { "type": "string" },
+        "attachedThreatType": { "type": "string", "enum": ["BALLISTIC", "CRUISE_MISSILE", "AVIATION", "AIR_ALERT", "CAB_GLIDE_BOMB", "UAV", "RECON_DRONE", "ALL_CLEAR", "INFO"] },
+        "attachedLat": { "type": "number" },
+        "attachedLon": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": [
-        "senderId",
-        "senderName",
-        "roomId",
-        "text",
-        "createdAt"
-      ]
+      "required": ["senderId", "senderName", "roomId", "text", "createdAt"]
+    },
+    "ChatModerationStatus": {
+      "title": "ChatModerationStatus",
+      "description": "Timed mute or permanent ban for a community chat senderId",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "banned": { "type": "boolean" },
+        "mutedUntilMillis": { "type": "integer" },
+        "reason": { "type": "string" },
+        "moderatorUid": { "type": "string" },
+        "moderatorName": { "type": "string" },
+        "updatedAtMillis": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderId", "senderName", "banned", "mutedUntilMillis", "reason", "moderatorUid", "moderatorName", "updatedAtMillis", "updatedAt"]
+    },
+    "UserRole": {
+      "title": "UserRole",
+      "description": "Role assignment document protecting MAIN_ADMIN",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "role": { "type": "string", "enum": ["USER", "OPERATOR", "ADMIN", "MAIN_ADMIN"] },
+        "protectedMainAdmin": { "type": "boolean" },
+        "updatedByUid": { "type": "string" },
+        "updatedAtMillis": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "role", "protectedMainAdmin", "updatedByUid", "updatedAt"]
+    },
+    "OperatorPresence": {
+      "title": "OperatorPresence",
+      "description": "Online heartbeat for verified operators and admins",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "role": { "type": "string" },
+        "online": { "type": "boolean" },
+        "activeScreen": { "type": "string" },
+        "lastSeenMillis": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "online", "lastSeenMillis", "updatedAt"]
+    },
+    "OperatorAuditEntry": {
+      "title": "OperatorAuditEntry",
+      "description": "Immutable operator action log entry",
+      "type": "object",
+      "properties": {
+        "action": { "type": "string" },
+        "targetId": { "type": "string" },
+        "summary": { "type": "string" },
+        "actorUid": { "type": "string" },
+        "actorName": { "type": "string" },
+        "timestampMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["action", "summary", "actorUid", "actorName", "timestampMillis", "createdAt"]
+    },
+    "OperatorTrackMutation": {
+      "title": "OperatorTrackMutation",
+      "description": "Synchronized manual target / waypoint / merge / split / delete mutation",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "kind": { "type": "string", "enum": ["MANUAL_TARGET", "APPEND_WAYPOINT", "MERGE_TRACKS", "SPLIT_TRACK", "SOFT_DELETE"] },
+        "targetTrackId": { "type": "string" },
+        "secondaryTrackId": { "type": "string" },
+        "cityId": { "type": "string" },
+        "destinationCityId": { "type": "string" },
+        "threatType": { "type": "string" },
+        "altitudeMeters": { "type": "integer" },
+        "splitIndex": { "type": "integer" },
+        "notes": { "type": "string" },
+        "operatorUid": { "type": "string" },
+        "operatorName": { "type": "string" },
+        "deleted": { "type": "boolean" },
+        "version": { "type": "integer" },
+        "createdAtMillis": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "kind", "targetTrackId", "operatorUid", "operatorName", "deleted", "version", "createdAtMillis", "updatedAt"]
+    },
+    "MapErrorReport": {
+      "title": "MapErrorReport",
+      "description": "User-submitted map inaccuracy report for operator triage",
+      "type": "object",
+      "properties": {
+        "targetId": { "type": "string" },
+        "locationLabel": { "type": "string" },
+        "comment": { "type": "string" },
+        "reportedByUid": { "type": "string" },
+        "reportedByName": { "type": "string" },
+        "lat": { "type": "number" },
+        "lon": { "type": "number" },
+        "status": { "type": "string", "enum": ["PENDING", "RESOLVED", "DISMISSED"] },
+        "resolvedByUid": { "type": "string" },
+        "createdAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["locationLabel", "comment", "reportedByUid", "reportedByName", "status", "createdAtMillis", "createdAt"]
+    },
+    "VisitorPresence": {
+      "title": "VisitorPresence",
+      "description": "Lightweight anonymous UID heartbeat for active online radar viewers counter",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "lastSeenMillis": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "lastSeenMillis", "updatedAt"]
+    },
+    "SystemModerationConfig": {
+      "title": "SystemModerationConfig",
+      "description": "Hashed main-admin moderation secret configuration",
+      "type": "object",
+      "properties": {
+        "mainAdminUid": { "type": "string" },
+        "codeHash": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["mainAdminUid", "codeHash", "updatedAt"]
     }
   },
   "firestore": {
-    "/users/{userId}": {
-      "schema": { "$ref": "#/entities/UserRadarConfig" },
-      "description": "Per-user cloud radar configuration"
-    },
-    "/users/{userId}/watchlist/{watchId}": {
-      "schema": { "$ref": "#/entities/WatchlistCloudItem" },
-      "description": "Per-user monitored cities and oblasts"
-    },
-    "/users/{userId}/channels/{channelId}": {
-      "schema": { "$ref": "#/entities/CloudChannelItem" },
-      "description": "Per-user custom Telegram channels"
-    },
-    "/chat_rooms/{roomId}/messages/{messageId}": {
-      "schema": { "$ref": "#/entities/ChatMessage" },
-      "description": "Real-time community monitoring chat messages partitioned by regional room"
-    }
+    "/users/{userId}": { "schema": { "$ref": "#/entities/UserRadarConfig" }, "description": "Per-user cloud radar configuration" },
+    "/users/{userId}/watchlist/{watchId}": { "schema": { "$ref": "#/entities/WatchlistCloudItem" }, "description": "Per-user monitored cities and oblasts" },
+    "/users/{userId}/channels/{channelId}": { "schema": { "$ref": "#/entities/CloudChannelItem" }, "description": "Per-user custom Telegram channels" },
+    "/users/{userId}/places/{placeId}": { "schema": { "$ref": "#/entities/SavedPlaceCloud" }, "description": "Per-user saved places and alert radii" },
+    "/chat_rooms/{roomId}/messages/{messageId}": { "schema": { "$ref": "#/entities/ChatMessage" }, "description": "Community monitoring chat messages with quotes and moderation state" },
+    "/chat_moderation/{senderId}": { "schema": { "$ref": "#/entities/ChatModerationStatus" }, "description": "Active mutes and permanent bans per observer senderId" },
+    "/roles/{uid}": { "schema": { "$ref": "#/entities/UserRole" }, "description": "User role registry with protected MAIN_ADMIN" },
+    "/operator_presence/{uid}": { "schema": { "$ref": "#/entities/OperatorPresence" }, "description": "Online heartbeat for operators and admins" },
+    "/operator_audit_log/{entryId}": { "schema": { "$ref": "#/entities/OperatorAuditEntry" }, "description": "Immutable operator audit trail" },
+    "/operator_tracks/{trackId}": { "schema": { "$ref": "#/entities/OperatorTrackMutation" }, "description": "Synced operator track edits and soft-deletes" },
+    "/map_reports/{reportId}": { "schema": { "$ref": "#/entities/MapErrorReport" }, "description": "Community map error reports" },
+    "/visitor_presence/{uid}": { "schema": { "$ref": "#/entities/VisitorPresence" }, "description": "Online radar viewers presence counter" },
+    "/system_config/{docId}": { "schema": { "$ref": "#/entities/SystemModerationConfig" }, "description": "Protected main-admin configuration" }
   }
 }

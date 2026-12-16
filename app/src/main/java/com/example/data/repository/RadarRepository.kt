@@ -14,6 +14,7 @@ import com.example.data.local.RadarDatabase
 import com.example.data.local.RadarSettingsStore
 import com.example.data.local.TelegramChannelEntity
 import com.example.data.local.WatchlistEntity
+import com.example.data.model.AppLanguage
 import com.example.data.model.ChannelCategory
 import com.example.data.model.ChannelExportDto
 import com.example.data.model.ChannelSyncStatus
@@ -21,6 +22,7 @@ import com.example.data.model.DisputeResolutionStatus
 import com.example.data.model.DisputedMessageItem
 import com.example.data.model.LiveRegionAlert
 import com.example.data.model.MapLayersConfig
+import com.example.data.model.MapThemeMode
 import com.example.data.model.MotionCue
 import com.example.data.model.OperatorTrackMutation
 import com.example.data.model.ParsedTelegramMessage
@@ -28,6 +30,7 @@ import com.example.data.model.RadarSettings
 import com.example.data.model.RadarTarget
 import com.example.data.model.ReviewDecisionRecord
 import com.example.data.model.ReviewStatus
+import com.example.data.model.SavedPlace
 import com.example.data.model.TacticalEventKind
 import com.example.data.model.TacticalEventMarker
 import com.example.data.model.TargetSourceKind
@@ -93,6 +96,36 @@ class RadarRepository(context: Context) {
 
     val reviewDecisionsFlow: Flow<Map<String, ReviewDecisionRecord>> =
         settingsStore.reviewDecisionsFlow
+
+    val softDeletedTrackIdsFlow: Flow<Set<String>> =
+        settingsStore.softDeletedTrackIdsFlow
+
+    val mainAdminClaimedFlow: Flow<Boolean> =
+        settingsStore.mainAdminClaimedFlow
+
+    val adminCodeHashFlow: Flow<String?> =
+        settingsStore.adminCodeHashFlow
+
+    val mapErrorReportsFlow: Flow<List<com.example.data.model.MapErrorReport>> =
+        settingsStore.mapErrorReportsFlow
+
+    val operatorAuditLogFlow: Flow<List<com.example.data.model.OperatorAuditEntry>> =
+        settingsStore.operatorAuditLogFlow
+
+    suspend fun claimMainAdmin(accessCode: String, defaultOperatorCode: String): Boolean =
+        settingsStore.claimMainAdmin(accessCode, defaultOperatorCode)
+
+    suspend fun updateAdminCode(newCode: String) =
+        settingsStore.updateAdminCode(newCode)
+
+    suspend fun addMapErrorReport(report: com.example.data.model.MapErrorReport) =
+        settingsStore.addMapErrorReport(report)
+
+    suspend fun updateMapErrorReportStatus(reportId: String, status: String) =
+        settingsStore.updateMapErrorReportStatus(reportId, status)
+
+    suspend fun appendOperatorAudit(entry: com.example.data.model.OperatorAuditEntry) =
+        settingsStore.appendOperatorAudit(entry)
 
     suspend fun getManualTargetsOnce(): List<RadarTarget> {
         return manualTargetDao.getActiveOnce().map { it.toRadarTarget() }
@@ -608,7 +641,8 @@ class RadarRepository(context: Context) {
         cityId: String,
         destinationCityId: String? = null,
         altitudeMeters: Int? = null,
-        notes: String = ""
+        notes: String = "",
+        operatorName: String = "Оператор"
     ) {
         val now = System.currentTimeMillis()
         settingsStore.addOperatorTrackMutation(
@@ -620,12 +654,17 @@ class RadarRepository(context: Context) {
                 destinationCityId = destinationCityId,
                 altitudeMeters = altitudeMeters,
                 notes = notes,
-                createdAtMillis = now
+                createdAtMillis = now,
+                operatorName = operatorName
             )
         )
     }
 
-    suspend fun mergeTracks(primaryTrackId: String, secondaryTrackId: String) {
+    suspend fun mergeTracks(
+        primaryTrackId: String,
+        secondaryTrackId: String,
+        operatorName: String = "Оператор"
+    ) {
         val now = System.currentTimeMillis()
         settingsStore.addOperatorTrackMutation(
             OperatorTrackMutation(
@@ -633,12 +672,17 @@ class RadarRepository(context: Context) {
                 kind = "MERGE_TRACKS",
                 targetTrackId = primaryTrackId,
                 secondaryTrackId = secondaryTrackId,
-                createdAtMillis = now
+                createdAtMillis = now,
+                operatorName = operatorName
             )
         )
     }
 
-    suspend fun splitTrack(trackId: String, splitIndex: Int? = null) {
+    suspend fun splitTrack(
+        trackId: String,
+        splitIndex: Int? = null,
+        operatorName: String = "Оператор"
+    ) {
         val now = System.currentTimeMillis()
         settingsStore.addOperatorTrackMutation(
             OperatorTrackMutation(
@@ -646,10 +690,14 @@ class RadarRepository(context: Context) {
                 kind = "SPLIT_TRACK",
                 targetTrackId = trackId,
                 splitIndex = splitIndex,
-                createdAtMillis = now
+                createdAtMillis = now,
+                operatorName = operatorName
             )
         )
     }
+
+    suspend fun softDeleteTrack(trackId: String) = settingsStore.softDeleteTrackId(trackId)
+    suspend fun restoreTrack(trackId: String) = settingsStore.restoreTrackId(trackId)
 
     suspend fun resolveNeedsReview(
         messageId: String,
@@ -848,6 +896,14 @@ class RadarRepository(context: Context) {
     suspend fun updateDemoMode(enabled: Boolean) = settingsStore.updateDemoMode(enabled)
     suspend fun updateTargetScale(scale: Float) = settingsStore.updateTargetScale(scale)
     suspend fun updateAnimateTargetMotion(enabled: Boolean) = settingsStore.updateAnimateTargetMotion(enabled)
+    suspend fun updateCustomAlertRadiusKm(radiusKm: Int) = settingsStore.updateCustomAlertRadiusKm(radiusKm)
+    suspend fun addOrUpdateSavedPlace(place: SavedPlace) = settingsStore.addOrUpdateSavedPlace(place)
+    suspend fun removeSavedPlace(placeId: String) = settingsStore.removeSavedPlace(placeId)
+    suspend fun updateMapThemeMode(mode: MapThemeMode) = settingsStore.updateMapThemeMode(mode)
+    suspend fun updateAppLanguage(language: AppLanguage) = settingsStore.updateAppLanguage(language)
+    suspend fun updateEconomyMode(enabled: Boolean) = settingsStore.updateEconomyMode(enabled)
+    suspend fun recordSafeCheckIn(ts: Long = System.currentTimeMillis()) = settingsStore.recordSafeCheckIn(ts)
+    suspend fun markChangelogSeen(version: Int) = settingsStore.markChangelogSeen(version)
     suspend fun updateHomeLocation(home: com.example.data.model.HomeLocation, autoScope: Boolean = true) =
         settingsStore.updateHomeLocation(home, autoScope)
     suspend fun updateLayers(transform: (MapLayersConfig) -> MapLayersConfig) = settingsStore.updateLayers(transform)
@@ -860,7 +916,11 @@ class RadarRepository(context: Context) {
         posts: List<CachedPostEntity>,
         channels: List<TelegramChannelInfo>
     ): AutonomousFilterBatchResult {
-        return AutonomousTelegramFilterEngine.processBatch(posts, channels)
+        return AutonomousTelegramFilterEngine.processBatch(
+            posts = posts,
+            channels = channels,
+            referenceNowMillis = System.currentTimeMillis()
+        )
     }
 
     fun parseCachedPosts(

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -28,20 +29,26 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Analytics
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Radar
-import androidx.compose.material.icons.filled.Timeline
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -60,13 +67,16 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.example.ai.AiTextUiState
 import com.example.data.geo.LatLon
-import com.example.data.model.ThreatType
 import com.example.ui.RadarUiState
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.RadarAmber
@@ -83,6 +93,7 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.ThreatBallisticRed
 import com.example.ui.theme.ThreatUavAmber
+import java.util.Locale
 
 @Composable
 fun AnalyticsScreen(
@@ -92,12 +103,16 @@ fun AnalyticsScreen(
     onStartTimelinePlayback: () -> Unit,
     onFocusCoordinate: (LatLon, Float) -> Unit,
     onBackToRadar: () -> Unit,
+    onGenerateAiNightSummary: () -> Unit = {},
+    onExportCsv: () -> String = { "" },
     modifier: Modifier = Modifier
 ) {
     val analytics = uiState.analyticsSnapshot
     val summary = analytics.dailySummary
     val heatmapEnabled = uiState.settings.layers.showWeeklyHeatmap
     val focusRequester = remember { FocusRequester() }
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
 
     BackHandler(enabled = true) {
         onBackToRadar()
@@ -157,6 +172,28 @@ fun AnalyticsScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+                OutlinedButton(
+                    onClick = {
+                        val csv = onExportCsv()
+                        if (csv.isNotBlank()) {
+                            clipboard.setText(AnnotatedString(csv))
+                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/csv"
+                                putExtra(Intent.EXTRA_SUBJECT, "ABK_MONITOR Аналітика CSV")
+                                putExtra(Intent.EXTRA_TEXT, csv)
+                            }
+                            context.startActivity(Intent.createChooser(intent, "Експорт аналітики CSV"))
+                        }
+                    },
+                    border = BorderStroke(1.dp, RadarCyan.copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("export_analytics_csv_button")
+                ) {
+                    Icon(Icons.Default.Download, contentDescription = null, tint = RadarCyan, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("CSV", color = RadarCyan, style = MaterialTheme.typography.labelMedium)
                 }
             }
         }
@@ -460,6 +497,219 @@ fun AnalyticsScreen(
                                 }
                             }
                         }
+                    }
+                }
+            }
+
+            // 6. Night-vs-Night Comparison (00:00–06:00)
+            item {
+                AnalyticsSectionCard(
+                    title = "Ніч до ночі (00:00 – 06:00)",
+                    icon = Icons.Default.NightsStay,
+                    accent = RadarAmber
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        StatTile("Ця ніч", "${summary.nightTodayCount}", RadarAmber, Modifier.weight(1f))
+                        StatTile("Минула ніч", "${summary.nightPrevCount}", TextSecondary, Modifier.weight(1f))
+                        val deltaStr = summary.nightOverNightDeltaPct?.let { pct ->
+                            if (pct > 0) "+$pct%" else "$pct%"
+                        } ?: "—"
+                        val deltaColor = when {
+                            (summary.nightOverNightDeltaPct ?: 0) > 0 -> ThreatBallisticRed
+                            (summary.nightOverNightDeltaPct ?: 0) < 0 -> RadarGreen
+                            else -> RadarCyan
+                        }
+                        StatTile("Динаміка", deltaStr, deltaColor, Modifier.weight(1f))
+                    }
+                }
+            }
+
+            // 7. Avg Speed & Avg Altitude by Type
+            item {
+                AnalyticsSectionCard(
+                    title = "Середня швидкість та висота за типами",
+                    icon = Icons.Default.Speed,
+                    accent = RadarCyan
+                ) {
+                    if (summary.avgSpeedByType.isEmpty() && summary.avgAltitudeByType.isEmpty()) {
+                        Text(
+                            text = "Швидкість і висота з'являться після фіксації маршрутів або в Демо-режимі.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    } else {
+                        val types = (summary.avgSpeedByType.keys + summary.avgAltitudeByType.keys)
+                            .distinct()
+                            .sortedByDescending { it.priority }
+                        types.forEach { t ->
+                            val spd = summary.avgSpeedByType[t]
+                            val alt = summary.avgAltitudeByType[t]
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 3.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(t.labelRu, style = MaterialTheme.typography.labelMedium, color = t.color)
+                                Text(
+                                    text = buildString {
+                                        append(spd?.let { "~$it км/год" } ?: "— км/год")
+                                        append(" • ")
+                                        append(alt?.let { if (it >= 1000) String.format(Locale.US, "%.1f км", it / 1000.0) else "$it м" } ?: "— м")
+                                    },
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFontFamily),
+                                    color = TextPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 8. 24-Hour Time-of-Day Heatmap
+            if (analytics.hourlyHeatmap24h.isNotEmpty()) {
+                item {
+                    AnalyticsSectionCard(
+                        title = "Погодинна активність (00–23)",
+                        icon = Icons.Default.LocalFireDepartment,
+                        accent = ThreatUavAmber
+                    ) {
+                        val maxHourCount = analytics.hourlyHeatmap24h.maxOfOrNull { it.second }?.coerceAtLeast(1) ?: 1
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(86.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.Bottom
+                        ) {
+                            analytics.hourlyHeatmap24h.forEach { (hr, cnt) ->
+                                val frac = (cnt.toFloat() / maxHourCount).coerceIn(0.06f, 1f)
+                                val barColor = when {
+                                    cnt == 0 -> RadarSurfaceHighlight
+                                    frac >= 0.72f -> ThreatBallisticRed
+                                    frac >= 0.40f -> ThreatUavAmber
+                                    else -> RadarCyan
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Bottom
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height((56f * frac).dp)
+                                            .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
+                                            .background(barColor)
+                                    )
+                                    if (hr % 4 == 0) {
+                                        Text(
+                                            text = String.format(Locale.US, "%02d", hr),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                            color = TextMuted
+                                        )
+                                    } else {
+                                        Spacer(modifier = Modifier.height(14.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 9. Forecast Accuracy & Channel Reaction Latency
+            item {
+                AnalyticsSectionCard(
+                    title = "Точність прогнозів та швидкість каналів",
+                    icon = Icons.Default.Verified,
+                    accent = RadarGreen
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Точність прогнозу курсу", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                        Text(
+                            text = analytics.forecastAccuracyPct?.let { "$it%" } ?: "Недостатньо даних",
+                            style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMonoFontFamily),
+                            color = RadarGreen,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    if (analytics.channelAvgLatencyMs.isNotEmpty()) {
+                        HorizontalDivider(color = RadarBorderSubtle.copy(alpha = 0.5f))
+                        Text("Затримка каналів (останній замір):", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                        analytics.channelAvgLatencyMs.entries.take(6).forEach { (ch, ms) ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("@$ch", style = MaterialTheme.typography.labelMedium, color = TextPrimary)
+                                Text(
+                                    text = "${ms} мс",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                    color = if (ms < 1200L) RadarGreen else ThreatUavAmber
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 10. AI Night Summary (Firebase AI Logic)
+            item {
+                AnalyticsSectionCard(
+                    title = "ІІ-аналітика ночі",
+                    icon = Icons.Default.AutoAwesome,
+                    accent = RadarCyan
+                ) {
+                    when (val aiState = uiState.nightSummaryAiState) {
+                        AiTextUiState.Idle -> {
+                            Text(
+                                text = "Коротке тактичне зведення за статистикою ночі, коридорами заходу та районами.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
+                        }
+                        AiTextUiState.Loading -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                CircularProgressIndicator(color = RadarCyan, modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                Text("Формування ІІ-зведення...", style = MaterialTheme.typography.bodySmall, color = RadarCyan)
+                            }
+                        }
+                        is AiTextUiState.Streaming -> {
+                            Text(aiState.text, style = MaterialTheme.typography.bodySmall, color = TextPrimary)
+                        }
+                        is AiTextUiState.Success -> {
+                            Text(aiState.text, style = MaterialTheme.typography.bodySmall, color = TextPrimary)
+                        }
+                        is AiTextUiState.Error -> {
+                            Text(aiState.message, style = MaterialTheme.typography.bodySmall, color = ThreatBallisticRed)
+                        }
+                    }
+
+                    Button(
+                        onClick = onGenerateAiNightSummary,
+                        enabled = uiState.nightSummaryAiState !is AiTextUiState.Loading && uiState.nightSummaryAiState !is AiTextUiState.Streaming,
+                        colors = ButtonDefaults.buttonColors(containerColor = RadarCyan, contentColor = RadarDeepBg),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("generate_ai_night_summary_button")
+                    ) {
+                        Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Сформувати ІІ-зведення ночі", fontWeight = FontWeight.Bold)
                     }
                 }
             }

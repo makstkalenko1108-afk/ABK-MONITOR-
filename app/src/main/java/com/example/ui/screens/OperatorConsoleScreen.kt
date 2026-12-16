@@ -31,16 +31,24 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddLocationAlt
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CallMerge
+import androidx.compose.material.icons.filled.CallSplit
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
@@ -50,6 +58,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -75,12 +84,14 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.firebase.UserRoleKind
 import com.example.data.geo.CityBoundary
 import com.example.data.geo.CityGazetteerData
 import com.example.data.geo.GeoMath
 import com.example.data.model.DisputeResolutionStatus
 import com.example.data.model.DisputedMessageItem
 import com.example.data.model.MotionCue
+import com.example.data.model.NeedsReviewMessageItem
 import com.example.data.model.RadarTarget
 import com.example.data.model.TargetSourceKind
 import com.example.data.model.ThreatType
@@ -133,6 +144,20 @@ fun OperatorConsoleScreen(
     isUnlocked: Boolean = true,
     onUnlock: (String) -> Boolean = { true },
     onLock: () -> Unit = {},
+    onAppendWaypoint: (String, CityBoundary, CityBoundary?, Int?, String) -> Unit = { _, _, _, _, _ -> },
+    onMergeTracks: (String, String) -> Unit = { _, _ -> },
+    onSplitTrack: (String) -> Unit = {},
+    onSoftDeleteTrack: (String) -> Unit = {},
+    onUndoSoftDelete: () -> Unit = {},
+    onClearLastDeletedUndo: () -> Unit = {},
+    onConfirmNeedsReview: (String, CityBoundary, String?, ThreatType?) -> Unit = { _, _, _, _ -> },
+    onDismissNeedsReview: (String) -> Unit = {},
+    onParseNeedsReviewWithAi: (NeedsReviewMessageItem) -> Unit = {},
+    onCheckAiMergeSuggestion: () -> Unit = {},
+    onDismissAiMergeSuggestion: () -> Unit = {},
+    onResolveMapErrorReport: (String, String) -> Unit = { _, _ -> },
+    onClaimMainAdmin: (String) -> Unit = {},
+    onUpdateAdminCode: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (!isUnlocked) {
@@ -146,6 +171,8 @@ fun OperatorConsoleScreen(
 
     var activeTab by remember { mutableIntStateOf(0) }
     var editingId by remember { mutableStateOf<String?>(null) }
+    var appendToTrackTarget by remember { mutableStateOf<RadarTarget?>(null) }
+    var mergeSourceTrack by remember { mutableStateOf<RadarTarget?>(null) }
     var selectedCity by remember { mutableStateOf<CityBoundary?>(null) }
     var cityQuery by remember { mutableStateOf("") }
     var destCity by remember { mutableStateOf<CityBoundary?>(null) }
@@ -188,6 +215,7 @@ fun OperatorConsoleScreen(
 
     fun resetForm() {
         editingId = null
+        appendToTrackTarget = null
         selectedCity = null
         cityQuery = ""
         destCity = null
@@ -221,6 +249,7 @@ fun OperatorConsoleScreen(
     }
 
     val pendingDisputes = uiState.pendingDisputesCount
+    val pendingReviewAndReports = uiState.pendingNeedsReviewCount + uiState.pendingMapReportsCount
 
     Column(
         modifier = modifier
@@ -275,15 +304,15 @@ fun OperatorConsoleScreen(
                                     border = BorderStroke(1.dp, RadarGreen.copy(alpha = 0.55f))
                                 ) {
                                     Text(
-                                        text = "АБК ОПЕРАТОР",
+                                        text = if (uiState.currentUserRole == UserRoleKind.MAIN_ADMIN) "УЗШНИК" else "АБК ОПЕРАТОР",
                                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                        color = RadarGreen,
+                                        color = if (uiState.currentUserRole == UserRoleKind.MAIN_ADMIN) RadarAmber else RadarGreen,
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                     )
                                 }
                             }
                             Text(
-                                text = "Ручне додавання цілей по місту та модерація розбіжностей",
+                                text = "Цілі, добір маршрутів, перевірка та ролі команди",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TextSecondary,
                                 maxLines = 1,
@@ -305,39 +334,150 @@ fun OperatorConsoleScreen(
                     }
                 }
 
-                // 2 Tabs: Target Entry & Moderation
+                // 4 Scrollable Tabs: Пульт / Перевірка / Спори / Адмін
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     OperatorTabChip(
-                        label = "Пульт цілей (${uiState.manualTargets.size})",
+                        label = "Пульт (${uiState.allTargets.size})",
                         icon = Icons.Default.Person,
                         selected = activeTab == 0,
                         accent = RadarGreen,
                         onClick = { activeTab = 0 },
-                        testTag = "operator_tab_targets",
-                        modifier = Modifier.weight(1f)
+                        testTag = "operator_tab_targets"
                     )
                     OperatorTabChip(
-                        label = if (pendingDisputes > 0) "Модерація ($pendingDisputes)" else "Модерація",
-                        icon = Icons.Default.Gavel,
+                        label = if (pendingReviewAndReports > 0) "Перевірка ($pendingReviewAndReports)" else "Перевірка",
+                        icon = Icons.Default.FactCheck,
                         selected = activeTab == 1,
-                        accent = if (pendingDisputes > 0) ThreatUavAmber else RadarCyan,
+                        accent = if (pendingReviewAndReports > 0) RadarCyan else TextSecondary,
                         onClick = { activeTab = 1 },
-                        testTag = "operator_tab_moderation",
-                        modifier = Modifier.weight(1f)
+                        testTag = "operator_tab_review"
+                    )
+                    OperatorTabChip(
+                        label = if (pendingDisputes > 0) "Спори ($pendingDisputes)" else "Спори",
+                        icon = Icons.Default.Gavel,
+                        selected = activeTab == 2,
+                        accent = if (pendingDisputes > 0) ThreatUavAmber else RadarCyan,
+                        onClick = { activeTab = 2 },
+                        testTag = "operator_tab_moderation"
+                    )
+                    OperatorTabChip(
+                        label = "Адмін",
+                        icon = Icons.Default.AdminPanelSettings,
+                        selected = activeTab == 3,
+                        accent = RadarAmber,
+                        onClick = { activeTab = 3 },
+                        testTag = "operator_tab_admin"
                     )
                 }
             }
         }
 
-        if (activeTab == 0) {
+        when (activeTab) {
+            0 -> {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                if (uiState.lastDeletedTrackId != null) {
+                    item {
+                        Surface(
+                            color = RadarAmber.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, RadarAmber.copy(alpha = 0.7f))
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Ціль прибрано з мапи", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    TextButton(onClick = onUndoSoftDelete, modifier = Modifier.testTag("operator_undo_delete")) {
+                                        Icon(Icons.Default.Undo, contentDescription = null, tint = RadarAmber, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Скасувати", color = RadarAmber, fontWeight = FontWeight.Bold)
+                                    }
+                                    IconButton(onClick = onClearLastDeletedUndo, modifier = Modifier.minimumInteractiveComponentSize()) {
+                                        Icon(Icons.Default.Close, contentDescription = "Закрити", tint = TextSecondary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                uiState.aiMergeSuggestion?.let { mergeSug ->
+                    item {
+                        Surface(
+                            color = RadarCyan.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, RadarCyan.copy(alpha = 0.75f))
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Схоже на ту саму ціль — об'єднати?",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = RadarCyan,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(mergeSug.title, style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                                Text(mergeSug.reason, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = { onMergeTracks(mergeSug.primaryTrackId, mergeSug.secondaryTrackId) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = RadarCyan, contentColor = RadarDeepBg),
+                                        modifier = Modifier.minimumInteractiveComponentSize().testTag("ai_merge_confirm")
+                                    ) {
+                                        Text("Об'єднати", fontWeight = FontWeight.Bold)
+                                    }
+                                    OutlinedButton(
+                                        onClick = onDismissAiMergeSuggestion,
+                                        border = BorderStroke(1.dp, RadarBorderSubtle),
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) {
+                                        Text("Ігнорувати", color = TextSecondary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                mergeSourceTrack?.let { src ->
+                    item {
+                        Surface(
+                            color = ThreatUavAmber.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, ThreatUavAmber.copy(alpha = 0.75f))
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Оберіть другу ціль у списку нижче для злиття з «${src.locationLabel}»",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = ThreatUavAmber,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(onClick = { mergeSourceTrack = null }) {
+                                    Text("Скасувати", color = TextSecondary)
+                                }
+                            }
+                        }
+                    }
+                }
+
                 item {
                     Surface(
                         color = RadarSurfaceElevated,
@@ -356,14 +496,23 @@ fun OperatorConsoleScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = if (editingId != null) "Редагування цілі на планшеті" else "Нова ціль / подія за містом",
+                                    text = when {
+                                        appendToTrackTarget != null -> "Наступна точка для: ${appendToTrackTarget!!.locationLabel}"
+                                        editingId != null -> "Редагування цілі на планшеті"
+                                        else -> "Нова ціль / подія за містом"
+                                    },
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = if (editingId != null) RadarAmber else RadarGreen,
-                                    fontWeight = FontWeight.Bold
+                                    color = when {
+                                        appendToTrackTarget != null -> RadarCyan
+                                        editingId != null -> RadarAmber
+                                        else -> RadarGreen
+                                    },
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(1f)
                                 )
-                                if (editingId != null) {
+                                if (editingId != null || appendToTrackTarget != null) {
                                     TextButton(onClick = { resetForm() }) {
-                                        Text("Скасувати правку", color = ThreatBallisticRed)
+                                        Text("Скасувати", color = ThreatBallisticRed)
                                     }
                                 }
                             }
@@ -604,8 +753,20 @@ fun OperatorConsoleScreen(
                             Button(
                                 onClick = {
                                     val city = resolvedCity ?: return@Button
-                                    val now = System.currentTimeMillis()
                                     val resolvedDest = destCity ?: destSuggestions.firstOrNull()
+                                    val appendTarget = appendToTrackTarget
+                                    if (appendTarget != null) {
+                                        onAppendWaypoint(
+                                            appendTarget.id,
+                                            city,
+                                            resolvedDest,
+                                            altitudeText.toIntOrNull(),
+                                            notesText
+                                        )
+                                        resetForm()
+                                        return@Button
+                                    }
+                                    val now = System.currentTimeMillis()
                                     val headingDeg = resolvedDest?.let { GeoMath.bearingDegrees(city.center, it.center) }
                                     val cue = when {
                                         statusAction == OperatorStatusAction.FALLING -> MotionCue.FALLING
@@ -653,7 +814,7 @@ fun OperatorConsoleScreen(
                                 },
                                 enabled = resolvedCity != null,
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = RadarGreen,
+                                    containerColor = if (appendToTrackTarget != null) RadarCyan else RadarGreen,
                                     contentColor = RadarDeepBg
                                 ),
                                 shape = RoundedCornerShape(14.dp),
@@ -663,7 +824,11 @@ fun OperatorConsoleScreen(
                                     .testTag("operator_submit_target_button")
                             ) {
                                 Text(
-                                    text = if (editingId != null) "Зберегти зміни на карті" else "Поставити ціль на карту",
+                                    text = when {
+                                        appendToTrackTarget != null -> "Додати точку до маршруту"
+                                        editingId != null -> "Зберегти зміни на карті"
+                                        else -> "Поставити ціль на карту"
+                                    },
                                     fontWeight = FontWeight.Bold
                                 )
                             }
@@ -691,6 +856,23 @@ fun OperatorConsoleScreen(
                     }
                 }
 
+                if (uiState.allTargets.size >= 2) {
+                    item {
+                        OutlinedButton(
+                            onClick = onCheckAiMergeSuggestion,
+                            border = BorderStroke(1.dp, RadarCyan.copy(alpha = 0.7f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .testTag("operator_ai_merge_check_button")
+                        ) {
+                            Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = RadarCyan, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Перевірити схожі треки (ІІ-злиття)", color = RadarCyan)
+                        }
+                    }
+                }
+
                 if (uiState.allTargets.isNotEmpty()) {
                     item {
                         Spacer(modifier = Modifier.height(4.dp))
@@ -705,8 +887,31 @@ fun OperatorConsoleScreen(
                         OperatorTargetRow(
                             target = t,
                             isManual = t.sourceKind == TargetSourceKind.OPERATOR_HUMAN && uiState.manualTargets.any { it.id == t.id },
+                            isMergeSource = mergeSourceTrack?.id == t.id,
+                            isMergeSelectionActive = mergeSourceTrack != null,
                             onEdit = { loadTargetForEdit(t) },
                             onLocate = { onLocateOnMap(t) },
+                            onAppendWaypoint = {
+                                appendToTrackTarget = t
+                                editingId = null
+                                selectedThreat = t.threatType
+                                altitudeText = t.effectiveAltitudeMeters.toString()
+                            },
+                            onMergeAction = {
+                                val src = mergeSourceTrack
+                                if (src == null) {
+                                    mergeSourceTrack = t
+                                } else if (src.id == t.id) {
+                                    mergeSourceTrack = null
+                                } else {
+                                    onMergeTracks(src.id, t.id)
+                                    mergeSourceTrack = null
+                                }
+                            },
+                            onSplitAction = if (t.waypoints.size >= 2) {
+                                { onSplitTrack(t.id) }
+                            } else null,
+                            onSoftDelete = { onSoftDeleteTrack(t.id) },
                             onDelete = if (uiState.manualTargets.any { it.id == t.id }) {
                                 { onDeleteManualTarget(t.id) }
                             } else null
@@ -714,54 +919,68 @@ fun OperatorConsoleScreen(
                     }
                 }
             }
-        } else {
-            // Moderation Queue Tab
-            if (uiState.disputedMessages.isEmpty()) {
-                Box(
-                    modifier = Modifier.fillMaxSize().padding(24.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Surface(
-                        color = RadarSurfaceElevated,
-                        shape = RoundedCornerShape(18.dp),
-                        border = BorderStroke(1.dp, RadarBorderSubtle)
+            }
+            1 -> OperatorNeedsReviewTab(
+                uiState = uiState,
+                onConfirmNeedsReview = onConfirmNeedsReview,
+                onDismissNeedsReview = onDismissNeedsReview,
+                onParseWithAi = onParseNeedsReviewWithAi,
+                onResolveMapReport = onResolveMapErrorReport
+            )
+            2 -> {
+                // Disputes Moderation Queue Tab
+                if (uiState.disputedMessages.isEmpty()) {
+                    Box(
+                        modifier = Modifier.fillMaxSize().padding(24.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Column(
-                            modifier = Modifier.padding(20.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        Surface(
+                            color = RadarSurfaceElevated,
+                            shape = RoundedCornerShape(18.dp),
+                            border = BorderStroke(1.dp, RadarBorderSubtle)
                         ) {
-                            Icon(Icons.Default.Gavel, contentDescription = null, tint = RadarCyan, modifier = Modifier.size(32.dp))
-                            Text(
-                                text = "Спірних повідомлень немає",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = TextPrimary,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Коли два Telegram-канали розходяться у типі або секторі цілі, конфлікт з'явиться тут для модерації.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary
+                            Column(
+                                modifier = Modifier.padding(20.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Default.Gavel, contentDescription = null, tint = RadarCyan, modifier = Modifier.size(32.dp))
+                                Text(
+                                    text = "Спірних повідомлень немає",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Коли два Telegram-канали розходяться у типі або секторі цілі, конфлікт з'явиться тут для модерації.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(uiState.disputedMessages, key = { it.id }) { disp ->
+                            DisputeModerationCard(
+                                dispute = disp,
+                                onApproveA = { onResolveDispute(disp.id, DisputeResolutionStatus.APPROVED_A) },
+                                onApproveB = { onResolveDispute(disp.id, DisputeResolutionStatus.APPROVED_B) },
+                                onDismiss = { onResolveDispute(disp.id, DisputeResolutionStatus.DISMISSED) }
                             )
                         }
                     }
                 }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(uiState.disputedMessages, key = { it.id }) { disp ->
-                        DisputeModerationCard(
-                            dispute = disp,
-                            onApproveA = { onResolveDispute(disp.id, DisputeResolutionStatus.APPROVED_A) },
-                            onApproveB = { onResolveDispute(disp.id, DisputeResolutionStatus.APPROVED_B) },
-                            onDismiss = { onResolveDispute(disp.id, DisputeResolutionStatus.DISMISSED) }
-                        )
-                    }
-                }
             }
+            3 -> OperatorAdminTab(
+                uiState = uiState,
+                onClaimMainAdmin = onClaimMainAdmin,
+                onUpdateAdminCode = onUpdateAdminCode
+            )
         }
     }
 }
@@ -807,62 +1026,134 @@ private fun OperatorTabChip(
 private fun OperatorTargetRow(
     target: RadarTarget,
     isManual: Boolean,
+    isMergeSource: Boolean = false,
+    isMergeSelectionActive: Boolean = false,
     onEdit: () -> Unit,
     onLocate: () -> Unit,
+    onAppendWaypoint: () -> Unit = {},
+    onMergeAction: () -> Unit = {},
+    onSplitAction: (() -> Unit)? = null,
+    onSoftDelete: (() -> Unit)? = null,
     onDelete: (() -> Unit)?
 ) {
-    val accent = target.threatType.color
+    val accent = if (isMergeSource) ThreatUavAmber else target.threatType.color
     Surface(
         color = RadarSurfaceElevated,
         shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.55f))
+        border = BorderStroke(1.dp, accent.copy(alpha = if (isMergeSource) 0.95f else 0.55f))
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(accent))
-                    Text(
-                        text = "${target.threatType.labelRu} ×${target.quantity} • ${target.locationLabel}",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    Surface(
-                        color = (if (isManual) RadarGreen else RadarCyan).copy(alpha = 0.16f),
-                        shape = RoundedCornerShape(6.dp)
-                    ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(accent))
                         Text(
-                            text = if (isManual) "ОПЕР" else "АВТО",
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                            color = if (isManual) RadarGreen else RadarCyan,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            text = "${target.threatType.labelRu} ×${target.quantity} • ${target.locationLabel}",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
+                        Surface(
+                            color = (if (isManual) RadarGreen else RadarCyan).copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = if (isManual) "ОПЕР" else "АВТО",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                color = if (isManual) RadarGreen else RadarCyan,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = "${target.calculatedSpeedKmh} км/год • ${target.effectiveAltitudeMeters} м • ${target.destinationLabel?.let { "→ $it" } ?: formatTimeHm(target.lastSeenMillis)}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                        color = TextSecondary
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onLocate, modifier = Modifier.minimumInteractiveComponentSize()) {
+                        Icon(Icons.Default.MyLocation, contentDescription = "На мапу", tint = RadarCyan)
+                    }
+                    IconButton(onClick = onEdit, modifier = Modifier.minimumInteractiveComponentSize()) {
+                        Icon(Icons.Default.Edit, contentDescription = "Правити", tint = RadarAmber)
                     }
                 }
-                Text(
-                    text = "${target.calculatedSpeedKmh} км/год • ${target.effectiveAltitudeMeters} м • ${target.destinationLabel?.let { "→ $it" } ?: formatTimeHm(target.lastSeenMillis)}",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                    color = TextSecondary
-                )
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onLocate, modifier = Modifier.minimumInteractiveComponentSize()) {
-                    Icon(Icons.Default.MyLocation, contentDescription = "На мапу", tint = RadarCyan)
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onAppendWaypoint,
+                    border = BorderStroke(1.dp, RadarCyan.copy(alpha = 0.55f)),
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Icon(Icons.Default.AddLocationAlt, contentDescription = null, tint = RadarCyan, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Точка", color = RadarCyan, style = MaterialTheme.typography.labelSmall)
                 }
-                IconButton(onClick = onEdit, modifier = Modifier.minimumInteractiveComponentSize()) {
-                    Icon(Icons.Default.Edit, contentDescription = "Правити", tint = RadarAmber)
+                OutlinedButton(
+                    onClick = onMergeAction,
+                    border = BorderStroke(1.dp, if (isMergeSelectionActive) ThreatUavAmber else RadarBorderSubtle),
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Icon(Icons.Default.CallMerge, contentDescription = null, tint = ThreatUavAmber, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = when {
+                            isMergeSource -> "Скасувати"
+                            isMergeSelectionActive -> "Злити сюди"
+                            else -> "Об'єднати"
+                        },
+                        color = ThreatUavAmber,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+                if (onSplitAction != null) {
+                    OutlinedButton(
+                        onClick = onSplitAction,
+                        border = BorderStroke(1.dp, RadarBorderSubtle),
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(Icons.Default.CallSplit, contentDescription = null, tint = RadarCyan, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Розділити", color = RadarCyan, style = MaterialTheme.typography.labelSmall)
+                    }
                 }
                 if (onDelete != null) {
-                    IconButton(onClick = onDelete, modifier = Modifier.minimumInteractiveComponentSize()) {
-                        Icon(Icons.Default.Delete, contentDescription = "Видалити", tint = ThreatBallisticRed)
+                    OutlinedButton(
+                        onClick = onDelete,
+                        border = BorderStroke(1.dp, ThreatBallisticRed.copy(alpha = 0.55f)),
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(Icons.Default.Delete, contentDescription = null, tint = ThreatBallisticRed, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Видалити", color = ThreatBallisticRed, style = MaterialTheme.typography.labelSmall)
+                    }
+                } else if (onSoftDelete != null) {
+                    OutlinedButton(
+                        onClick = onSoftDelete,
+                        border = BorderStroke(1.dp, ThreatBallisticRed.copy(alpha = 0.55f)),
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = ThreatBallisticRed, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Прибрати", color = ThreatBallisticRed, style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }

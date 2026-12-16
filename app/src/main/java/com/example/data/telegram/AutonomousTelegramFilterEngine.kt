@@ -143,10 +143,19 @@ object AutonomousTelegramFilterEngine {
             liveExplosionTokens.any { lower.contains(it) }
     }
 
+    private val forwardedTokens = listOf(
+        "forwarded from", "переслано от", "переслано від", "архів за", "архив за", "учора о ", "вчора о "
+    )
+    private const val MAX_LIVE_TARGET_POST_AGE_MS = 45 * 60_000L
+
     fun processBatch(
         posts: List<CachedPostEntity>,
-        channels: List<TelegramChannelInfo>
+        channels: List<TelegramChannelInfo>,
+        referenceNowMillis: Long? = null
     ): AutonomousFilterBatchResult {
+        val nowMillis = referenceNowMillis
+            ?: posts.maxOfOrNull { it.timestampMillis }
+            ?: System.currentTimeMillis()
         val channelMap = channels.associateBy { it.username.lowercase() }
         val parsedMessages = mutableListOf<ParsedTelegramMessage>()
         val needsReviewCandidates = mutableListOf<ParsedTelegramMessage>()
@@ -171,6 +180,18 @@ object AutonomousTelegramFilterEngine {
 
             val cleanedPreview = stripChannelFooters(post.rawText)
             val previewLower = cleanedPreview.lowercase()
+            val isAuthAlertChannel = chKey == "ukrainealarmsignal"
+            val isForwardedOld = forwardedTokens.any { previewLower.contains(it) }
+            val isTooOldForTarget = !isAuthAlertChannel &&
+                (nowMillis - post.timestampMillis) > MAX_LIVE_TARGET_POST_AGE_MS &&
+                !previewLower.contains("відбій") &&
+                !previewLower.contains("отбой") &&
+                !previewLower.contains("тривог")
+            if (isForwardedOld || isTooOldForTarget) {
+                filteredNoiseCount++
+                continue
+            }
+
             val isExplicitClear = previewLower.contains("відбій") || previewLower.contains("отбой")
             val isTakedown = isLiveTakedownText(previewLower)
             val isTacticalSignal = isLiveTacticalSignalText(previewLower)

@@ -2,21 +2,28 @@ package com.example.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.firebase.UserRoleKind
 import com.example.data.model.ChatMessage
+import com.example.data.model.ChatModerationStatus
 import com.example.data.model.ChatRoom
 import com.example.data.model.PendingSharedTarget
 import com.example.data.repository.ChatRepository
+import com.example.ui.auth.AdminIdentityGuard
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 sealed interface ChatStreamState {
@@ -28,10 +35,17 @@ sealed interface ChatStreamState {
 data class ChatUiState(
     val selectedRoom: ChatRoom = ChatRoom.GENERAL,
     val currentUserName: String = "Спостерігач",
+    val currentUserRole: UserRoleKind = UserRoleKind.USER,
     val isRestFallback: Boolean = false,
     val streamState: ChatStreamState = ChatStreamState.Loading,
     val isSending: Boolean = false,
-    val transientError: String? = null
+    val transientError: String? = null,
+    val infoMessage: String? = null,
+    val replyTarget: ChatMessage? = null,
+    val cooldownRemainingSec: Int = 0,
+    val myModeration: ChatModerationStatus? = null,
+    val moderationNowMillis: Long = System.currentTimeMillis(),
+    val activeModerations: List<ChatModerationStatus> = emptyList()
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -43,9 +57,16 @@ class ChatViewModel(
 
     private val selectedRoomState = MutableStateFlow(ChatRoom.GENERAL)
     private val senderNameState = MutableStateFlow(initialUserName)
+    private val currentRoleState = MutableStateFlow(UserRoleKind.USER)
     private val retryTriggerState = MutableStateFlow(0)
     private val sendingState = MutableStateFlow(false)
     private val errorBannerState = MutableStateFlow<String?>(null)
+    private val infoBannerState = MutableStateFlow<String?>(null)
+    private val replyTargetState = MutableStateFlow<ChatMessage?>(null)
+    private val cooldownRemainingSecState = MutableStateFlow(0)
+    private val lastSentAtMillisState = MutableStateFlow(0L)
+
+    private var cooldownJob: Job? = null
 
     private val messagesFlow = combine(selectedRoomState, retryTriggerState) { room, _ -> room }
         .flatMapLatest { room ->
@@ -70,20 +91,98 @@ class ChatViewModel(
                 }
         }
 
-    val uiState: StateFlow<ChatUiState> = combine(
+    private val myModerationFlow = repository.observeMyModeration(currentUserId)
+
+    private val moderationTickerFlow = myModerationFlow.flatMapLatest { mod ->
+        flow {
+            emit(System.currentTimeMillis())
+            if (mod != null && mod.isCurrentlyMuted()) {
+                while (currentCoroutineContextIsActive()) {
+                    val now = System.currentTimeMillis()
+                    emit(now)
+                    if (now >= mod.mutedUntilMillis) break
+                    delay(1_000L)
+                }
+            }
+        }
+    }
+
+    private val allModerationsFlow = currentRoleState.flatMapLatest { role ->
+        repository.observeAllModerations(role.level >= UserRoleKind.OPERATOR.level)
+    }
+
+    private data class CoreChatSnapshot(
+        val room: ChatRoom,
+        val senderName: String,
+        val role: UserRoleKind,
+        val stream: ChatStreamState,
+        val sending: Boolean
+    )
+
+    private data class ModerationBundle(
+        val err: String?,
+        val info: String?,
+        val replyTarget: ChatMessage?,
+        val cooldownSec: Int,
+        val myModeration: ChatModerationStatus?,
+        val moderationNowMillis: Long,
+        val activeModerations: List<ChatModerationStatus>
+    )
+
+    private val coreFlow = combine(
         selectedRoomState,
         senderNameState,
+        currentRoleState,
         messagesFlow,
-        sendingState,
-        errorBannerState
-    ) { room, senderName, stream, sending, err ->
+        sendingState
+    ) { room, name, role, stream, sending ->
+        CoreChatSnapshot(room, name, role, stream, sending)
+    }
+
+    private val modPart1 = combine(
+        errorBannerState,
+        infoBannerState,
+        replyTargetState,
+        cooldownRemainingSecState
+    ) { err, info, reply, cooldown ->
+        Pair(err to info, reply to cooldown)
+    }
+
+    private val modPart2 = combine(
+        myModerationFlow,
+        moderationTickerFlow,
+        allModerationsFlow
+    ) { myMod, nowMs, allMods ->
+        Triple(myMod, nowMs, allMods)
+    }
+
+    private val modBundleFlow = combine(modPart1, modPart2) { p1, p2 ->
+        ModerationBundle(
+            err = p1.first.first,
+            info = p1.first.second,
+            replyTarget = p1.second.first,
+            cooldownSec = p1.second.second,
+            myModeration = p2.first,
+            moderationNowMillis = p2.second,
+            activeModerations = p2.third
+        )
+    }
+
+    val uiState: StateFlow<ChatUiState> = combine(coreFlow, modBundleFlow) { core, mod ->
         ChatUiState(
-            selectedRoom = room,
-            currentUserName = senderName,
+            selectedRoom = core.room,
+            currentUserName = core.senderName,
+            currentUserRole = core.role,
             isRestFallback = repository.isUsingRestFallback,
-            streamState = stream,
-            isSending = sending,
-            transientError = err
+            streamState = core.stream,
+            isSending = core.sending,
+            transientError = mod.err,
+            infoMessage = mod.info,
+            replyTarget = mod.replyTarget,
+            cooldownRemainingSec = mod.cooldownSec,
+            myModeration = mod.myModeration,
+            moderationNowMillis = mod.moderationNowMillis,
+            activeModerations = mod.activeModerations
         )
     }.stateIn(
         scope = viewModelScope,
@@ -101,8 +200,19 @@ class ChatViewModel(
         }
     }
 
+    fun updateUserRole(role: UserRoleKind) {
+        if (currentRoleState.value != role) {
+            currentRoleState.value = role
+        }
+    }
+
     fun selectRoom(room: ChatRoom) {
         selectedRoomState.value = room
+        replyTargetState.value = null
+    }
+
+    fun selectReplyTarget(message: ChatMessage?) {
+        replyTargetState.value = message
     }
 
     fun retryStream() {
@@ -118,20 +228,46 @@ class ChatViewModel(
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
 
+        val myMod = uiState.value.myModeration
+        val now = System.currentTimeMillis()
+        if (myMod != null && myMod.isRestricted(now) && currentRoleState.value != UserRoleKind.MAIN_ADMIN) {
+            errorBannerState.value = if (myMod.banned) {
+                "Ваш пристрій заблоковано в чаті."
+            } else {
+                val secLeft = ((myMod.mutedUntilMillis - now) / 1000L).coerceAtLeast(1L)
+                "Вам тимчасово обмежено надсилання (ще ${secLeft}с)."
+            }
+            return
+        }
+
+        val elapsed = now - lastSentAtMillisState.value
+        if (elapsed in 0 until ANTI_SPAM_COOLDOWN_MS) {
+            val remSec = (((ANTI_SPAM_COOLDOWN_MS - elapsed) + 999L) / 1000L).toInt().coerceIn(1, 3)
+            cooldownRemainingSecState.value = remSec
+            errorBannerState.value = "Антиспам: зачекайте $remSec с перед наступним повідомленням."
+            return
+        }
+
         viewModelScope.launch {
             sendingState.value = true
             val targetRoomId = selectedRoomState.value.id
             val senderName = senderNameState.value
+            val replyTo = replyTargetState.value
             val res = repository.sendMessage(
                 roomId = targetRoomId,
                 senderId = currentUserId,
                 senderName = senderName,
+                senderRole = currentRoleState.value,
                 rawText = trimmed,
+                replyTo = replyTo,
                 attachment = attachment
             )
             sendingState.value = false
             res.onSuccess {
                 errorBannerState.value = null
+                replyTargetState.value = null
+                lastSentAtMillisState.value = System.currentTimeMillis()
+                startAntiSpamCooldownTicker()
                 onSentSuccess()
             }.onFailure { err ->
                 val firestoreCode = generateSequence(err) { it.cause }
@@ -139,7 +275,7 @@ class ChatViewModel(
                     .firstOrNull()?.code
                 errorBannerState.value = when (firestoreCode) {
                     FirebaseFirestoreException.Code.PERMISSION_DENIED ->
-                        "Повідомлення відхилено правилами безпеки (перевірте довжину тексту)."
+                        "Повідомлення відхилено правилами безпеки (перевірте текст або статус модерації)."
                     FirebaseFirestoreException.Code.UNAVAILABLE ->
                         "Немає зв'язку з сервером. Повторіть спробу."
                     else -> err.localizedMessage ?: "Не вдалося надіслати повідомлення"
@@ -148,7 +284,148 @@ class ChatViewModel(
         }
     }
 
+    fun softDeleteMessage(message: ChatMessage) {
+        if (message.isDeleted) return
+        if (isProtectedTargetMessage(message)) {
+            errorBannerState.value = "Повідомлення головного адміна («узшник») захищене від видалення"
+            return
+        }
+        viewModelScope.launch {
+            val actor = resolveModeratorLabel()
+            repository.softDeleteMessage(
+                roomId = message.roomId.ifBlank { selectedRoomState.value.id },
+                messageId = message.id,
+                actorName = actor
+            ).onSuccess {
+                infoBannerState.value = "Повідомлення приховано модератором"
+            }.onFailure { err ->
+                errorBannerState.value = err.message ?: "Не вдалося видалити повідомлення"
+            }
+        }
+    }
+
+    fun muteSender(
+        targetSenderId: String,
+        targetSenderName: String,
+        targetRole: String,
+        durationMillis: Long,
+        durationLabel: String
+    ) {
+        if (isProtectedTargetSender(targetRole, targetSenderName)) {
+            errorBannerState.value = "Головний адмін («узшник») захищений від модерації"
+            return
+        }
+        if (targetSenderId == currentUserId) {
+            errorBannerState.value = "Не можна застосувати мут до власного пристрою"
+            return
+        }
+        viewModelScope.launch {
+            repository.applyModeration(
+                targetSenderId = targetSenderId,
+                targetSenderName = targetSenderName,
+                muteDurationMillis = durationMillis,
+                ban = false,
+                reason = "Мут ($durationLabel)",
+                moderatorName = resolveModeratorLabel()
+            ).onSuccess {
+                infoBannerState.value = "Мут на $durationLabel для $targetSenderName"
+            }.onFailure { err ->
+                errorBannerState.value = err.message ?: "Не вдалося видати мут"
+            }
+        }
+    }
+
+    fun banSender(
+        targetSenderId: String,
+        targetSenderName: String,
+        targetRole: String
+    ) {
+        if (isProtectedTargetSender(targetRole, targetSenderName)) {
+            errorBannerState.value = "Головний адмін («узшник») захищений від блокування"
+            return
+        }
+        if (targetSenderId == currentUserId) {
+            errorBannerState.value = "Не можна заблокувати власний пристрій"
+            return
+        }
+        viewModelScope.launch {
+            repository.applyModeration(
+                targetSenderId = targetSenderId,
+                targetSenderName = targetSenderName,
+                muteDurationMillis = null,
+                ban = true,
+                reason = "Постійний бан у чаті",
+                moderatorName = resolveModeratorLabel()
+            ).onSuccess {
+                infoBannerState.value = "Користувача $targetSenderName заблоковано"
+            }.onFailure { err ->
+                errorBannerState.value = err.message ?: "Не вдалося заблокувати користувача"
+            }
+        }
+    }
+
+    fun clearModeration(targetSenderId: String, targetSenderName: String) {
+        viewModelScope.launch {
+            repository.clearModeration(targetSenderId).onSuccess {
+                infoBannerState.value = "Обмеження для $targetSenderName знято"
+            }.onFailure { err ->
+                errorBannerState.value = err.message ?: "Не вдалося зняти обмеження"
+            }
+        }
+    }
+
+    fun showTransientNotice(msg: String) {
+        infoBannerState.value = msg
+    }
+
     fun dismissError() {
         errorBannerState.value = null
+    }
+
+    fun dismissInfo() {
+        infoBannerState.value = null
+    }
+
+    private fun startAntiSpamCooldownTicker() {
+        cooldownJob?.cancel()
+        cooldownJob = viewModelScope.launch {
+            for (sec in 3 downTo 1) {
+                cooldownRemainingSecState.value = sec
+                delay(1_000L)
+            }
+            cooldownRemainingSecState.value = 0
+        }
+    }
+
+    private fun resolveModeratorLabel(): String {
+        return if (currentRoleState.value == UserRoleKind.MAIN_ADMIN) {
+            AdminIdentityGuard.MAIN_ADMIN_NICKNAME
+        } else {
+            senderNameState.value.ifBlank { "Оператор" }
+        }
+    }
+
+    private fun isProtectedTargetMessage(msg: ChatMessage): Boolean {
+        if (currentRoleState.value == UserRoleKind.MAIN_ADMIN) return false
+        return isProtectedTargetSender(msg.senderRole, msg.senderName)
+    }
+
+    private fun isProtectedTargetSender(senderRole: String, senderName: String): Boolean {
+        if (currentRoleState.value == UserRoleKind.MAIN_ADMIN) return false
+        return senderRole == UserRoleKind.MAIN_ADMIN.name ||
+            senderName == "Адмін • ${AdminIdentityGuard.MAIN_ADMIN_NICKNAME}" ||
+            AdminIdentityGuard.isReservedMainAdminNickname(senderName)
+    }
+
+    override fun onCleared() {
+        cooldownJob?.cancel()
+        super.onCleared()
+    }
+
+    private suspend fun currentCoroutineContextIsActive(): Boolean =
+        kotlin.coroutines.coroutineContext.isActive
+
+    companion object {
+        private const val ANTI_SPAM_COOLDOWN_MS = 3_000L
     }
 }

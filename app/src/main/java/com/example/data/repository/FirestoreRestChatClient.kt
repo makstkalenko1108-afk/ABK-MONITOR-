@@ -1,6 +1,7 @@
 package com.example.data.repository
 
 import com.example.data.model.ChatMessage
+import com.example.data.model.ChatModerationStatus
 import com.example.data.model.PendingSharedTarget
 import com.google.firebase.Timestamp
 import kotlinx.coroutines.Dispatchers
@@ -82,6 +83,7 @@ class FirestoreRestChatClient(
 
                 val senderId = fields.optStringField("senderId") ?: continue
                 val senderName = fields.optStringField("senderName") ?: "Спостерігач"
+                val senderRole = fields.optStringField("senderRole") ?: "USER"
                 val docRoomId = fields.optStringField("roomId") ?: roomId
                 val text = fields.optStringField("text") ?: continue
                 val createdAt = fields.optTimestampField("createdAt")
@@ -91,8 +93,14 @@ class FirestoreRestChatClient(
                         id = docId,
                         senderId = senderId,
                         senderName = senderName,
+                        senderRole = senderRole,
                         roomId = docRoomId,
                         text = text,
+                        replyToMessageId = fields.optStringField("replyToMessageId"),
+                        replyToSenderName = fields.optStringField("replyToSenderName"),
+                        replyToSnippet = fields.optStringField("replyToSnippet"),
+                        isDeleted = fields.optBooleanField("isDeleted") ?: false,
+                        deletedBy = fields.optStringField("deletedBy"),
                         attachedTargetLabel = fields.optStringField("attachedTargetLabel"),
                         attachedThreatType = fields.optStringField("attachedThreatType"),
                         attachedLat = fields.optDoubleField("attachedLat"),
@@ -105,11 +113,41 @@ class FirestoreRestChatClient(
         }
     }
 
+    suspend fun fetchModeration(senderId: String): ChatModerationStatus? = withContext(Dispatchers.IO) {
+        val url = "${baseDocumentsUrl()}/chat_moderation/$senderId"
+        val req = Request.Builder()
+            .url(url)
+            .get()
+            .header("Accept", "application/json")
+            .build()
+
+        client.newCall(req).execute().use { resp ->
+            if (resp.code == 404) return@withContext null
+            val raw = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) return@withContext null
+            val doc = runCatching { JSONObject(raw) }.getOrNull() ?: return@withContext null
+            val fields = doc.optJSONObject("fields") ?: return@withContext null
+            ChatModerationStatus(
+                id = senderId,
+                senderId = fields.optStringField("senderId") ?: senderId,
+                senderName = fields.optStringField("senderName") ?: "",
+                banned = fields.optBooleanField("banned") ?: false,
+                mutedUntilMillis = fields.optLongField("mutedUntilMillis") ?: 0L,
+                reason = fields.optStringField("reason") ?: "",
+                moderatorUid = fields.optStringField("moderatorUid") ?: "",
+                moderatorName = fields.optStringField("moderatorName") ?: "",
+                updatedAtMillis = fields.optLongField("updatedAtMillis") ?: 0L
+            )
+        }
+    }
+
     suspend fun sendMessage(
         roomId: String,
         senderId: String,
         senderName: String,
+        senderRole: String,
         text: String,
+        replyTo: ChatMessage?,
         attachment: PendingSharedTarget?
     ) = withContext(Dispatchers.IO) {
         val docId = "msg_${System.currentTimeMillis()}_${UUID.randomUUID().toString().replace("-", "").take(8)}"
@@ -118,8 +156,20 @@ class FirestoreRestChatClient(
         val fields = JSONObject().apply {
             put("senderId", JSONObject().put("stringValue", senderId))
             put("senderName", JSONObject().put("stringValue", senderName))
+            put("senderRole", JSONObject().put("stringValue", senderRole))
             put("roomId", JSONObject().put("stringValue", roomId))
             put("text", JSONObject().put("stringValue", text))
+            put("isDeleted", JSONObject().put("booleanValue", false))
+            if (replyTo != null && replyTo.id.isNotBlank()) {
+                put("replyToMessageId", JSONObject().put("stringValue", replyTo.id.take(128)))
+                put("replyToSenderName", JSONObject().put("stringValue", replyTo.senderName.take(60).ifBlank { "Спостерігач" }))
+                val snippet = if (replyTo.isDeleted) {
+                    "Повідомлення видалено"
+                } else {
+                    replyTo.text.replace(Regex("\\s+"), " ").take(120)
+                }
+                put("replyToSnippet", JSONObject().put("stringValue", snippet.ifBlank { "..." }))
+            }
             if (attachment != null) {
                 val safeLabel = attachment.label.trim().take(100).ifBlank { "Ціль на мапі" }
                 put("attachedTargetLabel", JSONObject().put("stringValue", safeLabel))
@@ -186,6 +236,20 @@ class FirestoreRestChatClient(
         return if (obj.has("stringValue")) obj.optString("stringValue") else null
     }
 
+    private fun JSONObject.optBooleanField(key: String): Boolean? {
+        val obj = optJSONObject(key) ?: return null
+        return if (obj.has("booleanValue")) obj.optBoolean("booleanValue") else null
+    }
+
+    private fun JSONObject.optLongField(key: String): Long? {
+        val obj = optJSONObject(key) ?: return null
+        return when {
+            obj.has("integerValue") -> obj.optString("integerValue").toLongOrNull()
+            obj.has("doubleValue") -> obj.optDouble("doubleValue").toLong()
+            else -> null
+        }
+    }
+
     private fun JSONObject.optDoubleField(key: String): Double? {
         val obj = optJSONObject(key) ?: return null
         return when {
@@ -202,7 +266,6 @@ class FirestoreRestChatClient(
     }
 
     private fun parseFirestoreIso(iso: String): Long? {
-        // Normalize nanoseconds (e.g. 2026-12-13T12:00:00.123456Z -> 2026-12-13T12:00:00.123Z)
         val normalized = iso.replace(Regex("\\.(\\d{3})\\d+(Z|[+-]\\d{2}:\\d{2})$"), ".$1$2")
         val patterns = listOf(
             "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",

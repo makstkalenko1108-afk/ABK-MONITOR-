@@ -3,11 +3,17 @@ package com.example.data.repository
 import android.content.Context
 import com.example.R
 import com.example.data.firebase.OperationType
+import com.example.data.firebase.UserRoleKind
 import com.example.data.firebase.handleFirestoreError
+import com.example.data.local.LocalChatModerationRecord
+import com.example.data.local.RadarSettingsStore
 import com.example.data.model.ChatMessage
+import com.example.data.model.ChatModerationStatus
 import com.example.data.model.ChatRoom
 import com.example.data.model.PendingSharedTarget
+import com.example.ui.auth.AdminIdentityGuard
 import com.example.ui.auth.isFirebaseConfigured
+import com.example.ui.auth.isMainAdminNickSpoof
 import com.google.android.gms.tasks.Task
 import com.google.firebase.FirebaseApp
 import com.google.firebase.firestore.DocumentSnapshot
@@ -18,87 +24,178 @@ import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.flow.first
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 class ChatRepository private constructor(
     private val db: FirebaseFirestore?,
-    private val restClient: FirestoreRestChatClient?
+    private val restClient: FirestoreRestChatClient?,
+    private val settingsStore: RadarSettingsStore?
 ) {
     val isUsingRestFallback: Boolean
         get() = db == null && restClient != null
 
     private val restRefreshSignal = MutableSharedFlow<Unit>(extraBufferCapacity = 2)
 
-    constructor(db: FirebaseFirestore) : this(db = db, restClient = null)
+    constructor(db: FirebaseFirestore) : this(db = db, restClient = null, settingsStore = null)
 
     constructor(context: Context) : this(
         db = resolveFirestoreOrNull(context),
-        restClient = resolveRestClient(context)
+        restClient = resolveRestClient(context),
+        settingsStore = RadarSettingsStore(context.applicationContext ?: context)
     )
 
     private fun messagesCollection(dbInstance: FirebaseFirestore, roomId: String) =
         dbInstance.collection("chat_rooms").document(roomId).collection("messages")
 
+    private fun moderationCollection(dbInstance: FirebaseFirestore) =
+        dbInstance.collection("chat_moderation")
+
     fun observeMessages(roomId: String): Flow<List<ChatMessage>> {
         val validRoom = ChatRoom.fromId(roomId)?.id ?: ChatRoom.GENERAL.id
-        val firestore = db
-        if (firestore != null) {
-            val path = "chat_rooms/$validRoom/messages"
-            return messagesCollection(firestore, validRoom)
-                .orderBy("createdAt", Query.Direction.DESCENDING)
-                .limit(100)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.documents.mapNotNull { doc ->
-                        doc.toObject(
-                            ChatMessage::class.java,
+        val hiddenFlow = settingsStore?.hiddenChatMessagesFlow ?: flowOf(emptyMap())
+        val baseFlow: Flow<List<ChatMessage>> = when {
+            db != null -> {
+                val path = "chat_rooms/$validRoom/messages"
+                messagesCollection(db, validRoom)
+                    .orderBy("createdAt", Query.Direction.DESCENDING)
+                    .limit(100)
+                    .snapshots()
+                    .map { snapshot ->
+                        snapshot.documents.mapNotNull { doc ->
+                            doc.toObject(
+                                ChatMessage::class.java,
+                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                            )
+                        }
+                    }
+                    .catch { e ->
+                        val firestoreError = generateSequence(e) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (firestoreError == null && e is CancellationException) throw e
+                        if (firestoreError != null) {
+                            handleFirestoreError(firestoreError, OperationType.LIST, path)
+                        }
+                        throw e
+                    }
+            }
+            restClient != null -> {
+                flow {
+                    var lastSuccessful: List<ChatMessage>? = null
+                    while (currentCoroutineContext().isActive) {
+                        try {
+                            val messages = restClient.fetchMessages(validRoom)
+                            lastSuccessful = messages
+                            emit(messages)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            if (lastSuccessful == null) throw e
+                        }
+                        withTimeoutOrNull(3_500L) {
+                            restRefreshSignal.first()
+                        }
+                    }
+                }
+            }
+            else -> flow { throw IllegalStateException("Клієнт чату не ініціалізовано") }
+        }
+
+        return combine(baseFlow, hiddenFlow) { messages, hiddenMap ->
+            if (hiddenMap.isEmpty()) {
+                messages
+            } else {
+                messages.map { msg ->
+                    val deletedByLocal = hiddenMap[msg.id]
+                    if (deletedByLocal != null && !msg.isDeleted) {
+                        msg.copy(
+                            isDeleted = true,
+                            deletedBy = deletedByLocal,
+                            text = "[Повідомлення видалено модератором]"
+                        )
+                    } else {
+                        msg
+                    }
+                }
+            }
+        }
+    }
+
+    fun observeMyModeration(senderId: String): Flow<ChatModerationStatus?> {
+        val cleanId = senderId.trim().take(64)
+        if (!cleanId.matches(Regex("^[a-zA-Z0-9_\\-]{4,64}$"))) {
+            return flowOf(null)
+        }
+        val localFlow = (settingsStore?.localChatModerationsFlow ?: flowOf(emptyList()))
+            .map { list -> list.firstOrNull { it.senderId == cleanId }?.toDomain() }
+
+        val cloudFlow: Flow<ChatModerationStatus?> = when {
+            db != null -> {
+                val docRef = moderationCollection(db).document(cleanId)
+                val path = docRef.path
+                docRef.snapshots()
+                    .map { snap ->
+                        if (!snap.exists()) null
+                        else snap.toObject(
+                            ChatModerationStatus::class.java,
                             DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                         )
                     }
-                }
-                .catch { e ->
-                    val firestoreError = generateSequence(e) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && e is CancellationException) throw e
-                    if (firestoreError != null) {
-                        handleFirestoreError(firestoreError, OperationType.LIST, path)
+                    .catch { e ->
+                        val firestoreError = generateSequence(e) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (firestoreError == null && e is CancellationException) throw e
+                        if (firestoreError != null) {
+                            runCatching { handleFirestoreError(firestoreError, OperationType.GET, path) }
+                        }
+                        emit(null)
                     }
-                    throw e
-                }
-        }
-
-        val rest = restClient
-            ?: return flow { throw IllegalStateException("Клієнт чату не ініціалізовано") }
-
-        return flow {
-            var lastSuccessful: List<ChatMessage>? = null
-            while (currentCoroutineContext().isActive) {
-                try {
-                    val messages = rest.fetchMessages(validRoom)
-                    lastSuccessful = messages
-                    emit(messages)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    // Surface initial connection error; keep already-loaded stream resilient on transient poll hiccups
-                    if (lastSuccessful == null) throw e
-                }
-                withTimeoutOrNull(3_500L) {
-                    restRefreshSignal.first()
+            }
+            restClient != null -> {
+                flow {
+                    while (currentCoroutineContext().isActive) {
+                        val status = runCatching { restClient.fetchModeration(cleanId) }.getOrNull()
+                        emit(status)
+                        withTimeoutOrNull(8_000L) {
+                            restRefreshSignal.first()
+                        }
+                    }
                 }
             }
+            else -> flowOf(null)
+        }
+
+        return combine(cloudFlow, localFlow) { cloud, local ->
+            val now = System.currentTimeMillis()
+            when {
+                cloud != null && cloud.isRestricted(now) -> cloud
+                local != null && local.isRestricted(now) -> local
+                else -> null
+            }
+        }
+    }
+
+    fun observeAllModerations(canModerate: Boolean): Flow<List<ChatModerationStatus>> {
+        if (!canModerate) return flowOf(emptyList())
+        val store = settingsStore ?: return flowOf(emptyList())
+        return store.localChatModerationsFlow.map { list ->
+            val now = System.currentTimeMillis()
+            list.map { it.toDomain() }
+                .filter { it.isRestricted(now) }
+                .sortedByDescending { it.updatedAtMillis }
         }
     }
 
@@ -106,7 +203,9 @@ class ChatRepository private constructor(
         roomId: String,
         senderId: String,
         senderName: String,
+        senderRole: UserRoleKind = UserRoleKind.USER,
         rawText: String,
+        replyTo: ChatMessage? = null,
         attachment: PendingSharedTarget? = null
     ): Result<Unit> {
         val validRoom = ChatRoom.fromId(roomId)?.id
@@ -117,11 +216,22 @@ class ChatRepository private constructor(
             return Result.failure(IllegalArgumentException("Некоректний ідентифікатор пристрою"))
         }
 
-        val cleanSenderName = senderName
-            .trim()
-            .replace(Regex("\\s+"), " ")
-            .take(60)
-            .ifBlank { "Спостерігач" }
+        val isMainAdmin = senderRole == UserRoleKind.MAIN_ADMIN
+        // Note: Firestore rules allow public chat posting without Google Sign-In when senderRole == 'USER'
+        // and senderName is not literal 'узшник'. Main Admin uses a distinct verified display badge here.
+        val cleanSenderName = if (isMainAdmin) {
+            "Адмін • ${AdminIdentityGuard.MAIN_ADMIN_NICKNAME}"
+        } else {
+            senderName
+                .trim()
+                .replace(Regex("\\s+"), " ")
+                .take(60)
+                .ifBlank { "Спостерігач" }
+        }
+
+        if (!isMainAdmin && isMainAdminNickSpoof(cleanSenderName, false)) {
+            return Result.failure(IllegalArgumentException("Нік «узшник» доступний лише головному адміну"))
+        }
 
         val cleanText = rawText.trim().take(600)
         if (cleanText.isEmpty()) {
@@ -132,6 +242,8 @@ class ChatRepository private constructor(
             it.coordinate.lat in 43.0..54.0 && it.coordinate.lon in 21.0..42.0
         }
 
+        val cloudRoleStr = UserRoleKind.USER.name
+
         val firestore = db
         if (firestore != null) {
             val docRef = messagesCollection(firestore, validRoom).document()
@@ -139,8 +251,20 @@ class ChatRepository private constructor(
             val payload = buildMap<String, Any?> {
                 put("senderId", cleanSenderId)
                 put("senderName", cleanSenderName)
+                put("senderRole", cloudRoleStr)
                 put("roomId", validRoom)
                 put("text", cleanText)
+                put("isDeleted", false)
+                if (replyTo != null && replyTo.id.isNotBlank()) {
+                    put("replyToMessageId", replyTo.id.take(128))
+                    put("replyToSenderName", replyTo.senderName.take(60).ifBlank { "Спостерігач" })
+                    val snippet = if (replyTo.isDeleted) {
+                        "Повідомлення видалено"
+                    } else {
+                        replyTo.text.replace(Regex("\\s+"), " ").take(120)
+                    }
+                    put("replyToSnippet", snippet.ifBlank { "..." })
+                }
                 if (validAttachment != null) {
                     val safeLabel = validAttachment.label.trim().take(100).ifBlank { "Ціль на мапі" }
                     put("attachedTargetLabel", safeLabel)
@@ -173,7 +297,9 @@ class ChatRepository private constructor(
                 roomId = validRoom,
                 senderId = cleanSenderId,
                 senderName = cleanSenderName,
+                senderRole = cloudRoleStr,
                 text = cleanText,
+                replyTo = replyTo,
                 attachment = validAttachment
             )
             restRefreshSignal.tryEmit(Unit)
@@ -184,6 +310,81 @@ class ChatRepository private constructor(
             Result.failure(e)
         }
     }
+
+    suspend fun softDeleteMessage(
+        roomId: String,
+        messageId: String,
+        actorName: String
+    ): Result<Unit> {
+        val store = settingsStore
+            ?: return Result.failure(IllegalStateException("Сховище модерації недоступне"))
+        if (ChatRoom.fromId(roomId) == null) {
+            return Result.failure(IllegalArgumentException("Невідома кімната чату"))
+        }
+        val cleanMsgId = messageId.trim()
+        if (cleanMsgId.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Некоректний ID повідомлення"))
+        }
+        store.hideChatMessage(cleanMsgId, actorName.trim().take(60).ifBlank { "Модератор" })
+        return Result.success(Unit)
+    }
+
+    suspend fun applyModeration(
+        targetSenderId: String,
+        targetSenderName: String,
+        muteDurationMillis: Long?,
+        ban: Boolean,
+        reason: String,
+        moderatorName: String
+    ): Result<Unit> {
+        val store = settingsStore
+            ?: return Result.failure(IllegalStateException("Сховище модерації недоступне"))
+        val cleanTargetId = targetSenderId.trim().take(64)
+        if (!cleanTargetId.matches(Regex("^[a-zA-Z0-9_\\-]{4,64}$"))) {
+            return Result.failure(IllegalArgumentException("Некоректний ID користувача"))
+        }
+        val now = System.currentTimeMillis()
+        val mutedUntil = if (!ban && muteDurationMillis != null && muteDurationMillis > 0L) {
+            now + muteDurationMillis
+        } else {
+            0L
+        }
+        store.upsertChatModeration(
+            LocalChatModerationRecord(
+                senderId = cleanTargetId,
+                senderName = targetSenderName.trim().take(60).ifBlank { "Спостерігач" },
+                banned = ban,
+                mutedUntilMillis = mutedUntil,
+                reason = reason.trim().take(160),
+                moderatorName = moderatorName.trim().take(60).ifBlank { "Модератор" },
+                updatedAtMillis = now
+            )
+        )
+        return Result.success(Unit)
+    }
+
+    suspend fun clearModeration(targetSenderId: String): Result<Unit> {
+        val store = settingsStore
+            ?: return Result.failure(IllegalStateException("Сховище модерації недоступне"))
+        val cleanTargetId = targetSenderId.trim().take(64)
+        if (!cleanTargetId.matches(Regex("^[a-zA-Z0-9_\\-]{4,64}$"))) {
+            return Result.failure(IllegalArgumentException("Некоректний ID користувача"))
+        }
+        store.removeChatModeration(cleanTargetId)
+        return Result.success(Unit)
+    }
+
+    private fun LocalChatModerationRecord.toDomain() = ChatModerationStatus(
+        id = senderId,
+        senderId = senderId,
+        senderName = senderName,
+        banned = banned,
+        mutedUntilMillis = mutedUntilMillis,
+        reason = reason,
+        moderatorUid = "local_operator",
+        moderatorName = moderatorName,
+        updatedAtMillis = updatedAtMillis
+    )
 
     companion object {
         private fun resolveFirestoreOrNull(context: Context): FirebaseFirestore? {

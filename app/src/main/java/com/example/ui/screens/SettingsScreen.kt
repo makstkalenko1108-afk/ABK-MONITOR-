@@ -28,8 +28,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Remove
@@ -41,6 +44,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -75,15 +79,22 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.alerts.RadarAlertEngine
+import com.example.data.firebase.UserRoleKind
 import com.example.data.geo.CityBoundary
 import com.example.data.geo.OblastBoundary
 import com.example.data.geo.RaionBoundary
 import com.example.data.model.AlertScopeMode
 import com.example.data.model.AlertSettings
 import com.example.data.model.AlertSoundProfile
+import com.example.data.model.AppLanguage
+import com.example.data.model.HomeLocation
+import com.example.data.model.MapThemeMode
+import com.example.data.model.SavedPlace
 import com.example.ui.RadarUiState
+import com.example.ui.auth.isMainAdminNickSpoof
 import com.example.ui.components.HomeLocationPickerSheet
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.RadarAmber
 import com.example.ui.theme.RadarBorderSubtle
 import com.example.ui.theme.RadarCyan
 import com.example.ui.theme.RadarDeepBg
@@ -98,6 +109,7 @@ import com.example.ui.theme.ThreatUavAmber
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @Composable
 fun SettingsScreen(
@@ -121,6 +133,12 @@ fun SettingsScreen(
     onTestNotification: () -> Unit,
     onExportChannelsJson: suspend () -> String,
     onImportChannelsJson: (String) -> Unit,
+    onUpdateCustomAlertRadiusKm: (Int) -> Unit = {},
+    onAddSavedPlace: (SavedPlace) -> Unit = {},
+    onRemoveSavedPlace: (String) -> Unit = {},
+    onSetMapThemeMode: (MapThemeMode) -> Unit = {},
+    onToggleEconomyMode: (Boolean) -> Unit = {},
+    onSetAppLanguage: (AppLanguage) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val settings = uiState.settings
@@ -132,6 +150,8 @@ fun SettingsScreen(
     var showImportDialog by remember { mutableStateOf(false) }
     var showExportDialog by remember { mutableStateOf<String?>(null) }
     var showHomePicker by remember { mutableStateOf(false) }
+    var showAddPlacePicker by remember { mutableStateOf(false) }
+    var newPlaceCategoryLabel by remember { mutableStateOf("Дім") }
 
     var hasNotifPermission by remember {
         mutableStateOf(
@@ -155,6 +175,8 @@ fun SettingsScreen(
     }
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
+    val isMainAdmin = uiState.currentUserRole == UserRoleKind.MAIN_ADMIN
+    val isNickSpoofed = isMainAdminNickSpoof(nicknameDraft, isMainAdmin)
 
     Column(
         modifier = modifier
@@ -175,12 +197,12 @@ fun SettingsScreen(
     ) {
         Text("Налаштування ABK_MONITOR", style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
         Text(
-            text = "Локація фільтрації тривог, нік у чаті, аудіо-профілі та продуктивність мапи",
+            text = "Локація, мульти-точки фільтрації, тема мапи, мова та аудіо-профілі",
             style = MaterialTheme.typography.bodySmall,
             color = TextSecondary
         )
 
-        // 00. Chat Nickname Card (No Auth Needed)
+        // 00. Chat Nickname Card (with strict main admin anti-spoofing guard)
         SettingsCard(
             title = "Нік у чаті (без авторизації)",
             icon = Icons.Default.Person
@@ -197,6 +219,15 @@ fun SettingsScreen(
                 label = { Text("Мій нік у чаті") },
                 placeholder = { Text("Напр.: Спостерігач Київ") },
                 singleLine = true,
+                isError = isNickSpoofed,
+                supportingText = if (isNickSpoofed) {
+                    {
+                        Text(
+                            text = "Нік «узшник» і схожі варіанти зарезервовано виключно за Головним адміном.",
+                            color = ThreatBallisticRed
+                        )
+                    }
+                } else null,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("chat_nickname_input")
@@ -211,8 +242,11 @@ fun SettingsScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(
                     onClick = { onUpdateChatNickname(nicknameDraft) },
+                    enabled = !isNickSpoofed,
                     colors = ButtonDefaults.buttonColors(containerColor = RadarCyan, contentColor = RadarDeepBg),
-                    modifier = Modifier.testTag("save_nickname_button")
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("save_nickname_button")
                 ) {
                     Text("Зберегти нік", fontWeight = FontWeight.SemiBold)
                 }
@@ -223,7 +257,9 @@ fun SettingsScreen(
                             onUpdateChatNickname("")
                         },
                         border = BorderStroke(1.dp, RadarBorderSubtle),
-                        modifier = Modifier.testTag("reset_nickname_button")
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("reset_nickname_button")
                     ) {
                         Text("Скинути", color = TextSecondary)
                     }
@@ -323,6 +359,148 @@ fun SettingsScreen(
                             Icon(Icons.Default.CheckCircle, contentDescription = null, tint = RadarCyan, modifier = Modifier.size(18.dp))
                         }
                     }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Власний радіус тривоги", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                Text(
+                    text = "${settings.customAlertRadiusKm} км",
+                    style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFontFamily),
+                    color = RadarCyan
+                )
+            }
+            Slider(
+                value = settings.customAlertRadiusKm.toFloat(),
+                onValueChange = { onUpdateCustomAlertRadiusKm(it.roundToInt().coerceIn(10, 120)) },
+                valueRange = 10f..120f,
+                colors = SliderDefaults.colors(
+                    thumbColor = RadarCyan,
+                    activeTrackColor = RadarCyan,
+                    inactiveTrackColor = RadarBorderSubtle
+                ),
+                modifier = Modifier.testTag("custom_alert_radius_slider")
+            )
+
+            HorizontalDivider(color = RadarBorderSubtle.copy(alpha = 0.45f))
+            Spacer(modifier = Modifier.height(8.dp))
+            Text("Збережені точки («Дім», «Робота», «Рідні»)", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf("Дім", "Робота", "Рідні").forEach { preset ->
+                    OutlinedButton(
+                        onClick = {
+                            newPlaceCategoryLabel = preset
+                            showAddPlacePicker = true
+                        },
+                        border = BorderStroke(1.dp, RadarCyan.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("add_saved_place_$preset")
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, tint = RadarCyan, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(preset, color = RadarCyan)
+                    }
+                }
+            }
+            if (settings.savedPlaces.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                settings.savedPlaces.forEach { place ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 3.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(place.label, style = MaterialTheme.typography.labelLarge, color = RadarGreen)
+                            Text("Радіус сповіщень: ${place.customRadiusKm} км", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                        }
+                        IconButton(
+                            onClick = { onRemoveSavedPlace(place.id) },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("remove_saved_place_${place.id}")
+                        ) {
+                            Icon(Icons.Default.DeleteOutline, contentDescription = "Видалити точку", tint = ThreatBallisticRed)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Theme, Economy & Language Card
+        SettingsCard(
+            title = "Тема мапи, економія та мова",
+            icon = Icons.Default.Palette
+        ) {
+            Text("Оформлення мапи", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                MapThemeMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = settings.layers.themeMode == mode,
+                        onClick = { onSetMapThemeMode(mode) },
+                        label = { Text(mode.labelUk, style = MaterialTheme.typography.labelMedium) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = RadarSurface,
+                            selectedContainerColor = RadarCyan.copy(alpha = 0.22f),
+                            labelColor = TextSecondary,
+                            selectedLabelColor = TextPrimary
+                        ),
+                        modifier = Modifier.testTag("settings_theme_${mode.name}")
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            AlertSwitchRow(
+                title = "Економний режим батареї й трафіку",
+                subtitle = "Рідший інтервал синхронізації та статичні індикатори без постійної пульсації",
+                checked = settings.economyModeEnabled,
+                testTag = "settings_economy_mode_switch"
+            ) { checked ->
+                onToggleEconomyMode(checked)
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Language, contentDescription = null, tint = RadarCyan, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Мова інтерфейсу", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AppLanguage.entries.forEach { lang ->
+                    FilterChip(
+                        selected = settings.appLanguage == lang,
+                        onClick = { onSetAppLanguage(lang) },
+                        label = { Text(lang.labelNative, style = MaterialTheme.typography.labelMedium) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = RadarSurface,
+                            selectedContainerColor = RadarGreen.copy(alpha = 0.22f),
+                            labelColor = TextSecondary,
+                            selectedLabelColor = TextPrimary
+                        ),
+                        modifier = Modifier.testTag("settings_language_${lang.code}")
+                    )
                 }
             }
         }
@@ -911,6 +1089,50 @@ fun SettingsScreen(
             onSelectOblast = onSetHomeOblast,
             onClearHome = onClearHomeLocation,
             onDismiss = { showHomePicker = false }
+        )
+    }
+
+    if (showAddPlacePicker) {
+        HomeLocationPickerSheet(
+            currentHome = HomeLocation(),
+            onSelectCity = { city ->
+                onAddSavedPlace(
+                    SavedPlace(
+                        id = "${newPlaceCategoryLabel}_${city.id}",
+                        label = "$newPlaceCategoryLabel: ${city.nameUk}",
+                        cityId = city.id,
+                        raionId = city.raionId,
+                        oblastId = city.oblastId,
+                        customRadiusKm = settings.customAlertRadiusKm
+                    )
+                )
+            },
+            onSelectRaion = { raion ->
+                onAddSavedPlace(
+                    SavedPlace(
+                        id = "${newPlaceCategoryLabel}_${raion.id}",
+                        label = "$newPlaceCategoryLabel: ${raion.nameUk}",
+                        raionId = raion.id,
+                        oblastId = raion.oblastId,
+                        customRadiusKm = settings.customAlertRadiusKm
+                    )
+                )
+            },
+            onSelectOblast = { oblast ->
+                onAddSavedPlace(
+                    SavedPlace(
+                        id = "${newPlaceCategoryLabel}_${oblast.id}",
+                        label = "$newPlaceCategoryLabel: ${oblast.nameUk}",
+                        oblastId = oblast.id,
+                        customRadiusKm = settings.customAlertRadiusKm
+                    )
+                )
+            },
+            onClearHome = {},
+            onDismiss = { showAddPlacePicker = false },
+            title = "Додати точку: $newPlaceCategoryLabel",
+            subtitle = "Оберіть місто, село або район для додаткового контролю",
+            showCurrentHomeBanner = false
         )
     }
 

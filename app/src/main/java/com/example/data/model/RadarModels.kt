@@ -76,6 +76,74 @@ enum class ReviewStatus {
     DISMISSED
 }
 
+enum class MapThemeMode(val labelUk: String) {
+    VIRAZH_GREEN("Тактичний зелений"),
+    DARK_TACTICAL("Темний планшет"),
+    LOW_LIGHT("Нічний огляд"),
+    TABLO_BIG_SCREEN("Режим «Табло»")
+}
+
+enum class AppLanguage(val code: String, val labelNative: String) {
+    UK("uk", "УКР"),
+    RU("ru", "РУС"),
+    EN("en", "ENG")
+}
+
+@Serializable
+data class SavedPlace(
+    val id: String,
+    val label: String,
+    val cityId: String? = null,
+    val raionId: String? = null,
+    val oblastId: String? = null,
+    val customRadiusKm: Int = 35
+)
+
+@Serializable
+data class MapErrorReport(
+    val id: String,
+    val targetId: String? = null,
+    val locationLabel: String,
+    val comment: String,
+    val reportedByUid: String = "",
+    val reportedByName: String = "",
+    val lat: Double? = null,
+    val lon: Double? = null,
+    val createdAtMillis: Long = 0L,
+    val status: String = "PENDING"
+)
+
+@Serializable
+data class OperatorPresenceInfo(
+    val uid: String,
+    val displayName: String,
+    val role: String = "OPERATOR",
+    val online: Boolean = true,
+    val lastSeenMillis: Long = 0L,
+    val activeScreen: String = ""
+)
+
+@Serializable
+data class OperatorAuditEntry(
+    val id: String,
+    val action: String,
+    val targetId: String? = null,
+    val summary: String,
+    val actorUid: String = "",
+    val actorName: String = "",
+    val timestampMillis: Long = 0L
+)
+
+@Serializable
+data class ManagedUserRole(
+    val uid: String,
+    val email: String = "",
+    val displayName: String = "",
+    val role: String = "OPERATOR",
+    val updatedAtMillis: Long = 0L,
+    val updatedByUid: String = ""
+)
+
 data class NeedsReviewMessageItem(
     val id: String,
     val rawText: String,
@@ -111,7 +179,10 @@ data class OperatorTrackMutation(
     val altitudeMeters: Int? = null,
     val splitIndex: Int? = null,
     val notes: String = "",
-    val createdAtMillis: Long = 0L
+    val createdAtMillis: Long = 0L,
+    val operatorUid: String = "",
+    val operatorName: String = "",
+    val expectedVersion: Long = 0L
 )
 
 enum class ChannelCategory(val labelRu: String) {
@@ -239,7 +310,12 @@ data class RadarTarget(
     val motionCue: MotionCue = MotionCue.STATIC,
     val turnTrend: TargetTurnTrend? = null,
     val previousHeadingDegrees: Float? = null,
-    val status: TrackStatus = TrackStatus.ACTIVE
+    val status: TrackStatus = TrackStatus.ACTIVE,
+    val editedByOperatorAtMillis: Long? = null,
+    val editedByOperatorName: String? = null,
+    val passedLocationLabels: List<String> = emptyList(),
+    val predictedDestinations: List<String> = emptyList(),
+    val cloudVersion: Long = 0L
 ) {
     val effectiveAltitudeMeters: Int
         get() = altitudeMeters ?: when {
@@ -247,6 +323,11 @@ data class RadarTarget(
             threatType == ThreatType.UAV -> 280
             else -> threatType.defaultAltitudeMeters
         }
+
+    val isUnconfirmed: Boolean
+        get() = sourceKind != TargetSourceKind.OPERATOR_HUMAN &&
+            corroboratingChannels.size < 2 &&
+            !isSimulated
 }
 
 data class TacticalEventMarker(
@@ -322,7 +403,13 @@ data class EndOfDaySummary(
     val downedCount: Int = 0,
     val pvoWorkCount: Int = 0,
     val explosionCount: Int = 0,
-    val peakHour: Int? = null
+    val exitedCount: Int = 0,
+    val peakHour: Int? = null,
+    val avgSpeedByType: Map<ThreatType, Int> = emptyMap(),
+    val avgAltitudeByType: Map<ThreatType, Int> = emptyMap(),
+    val nightTodayCount: Int = 0,
+    val nightPrevCount: Int = 0,
+    val nightOverNightDeltaPct: Int? = null
 )
 
 data class AnalyticsSnapshot(
@@ -330,7 +417,10 @@ data class AnalyticsSnapshot(
     val topRaions: List<RaionHitStat> = emptyList(),
     val kyivApproachCorridors: List<CorridorStat> = emptyList(),
     val dailySummary: EndOfDaySummary = EndOfDaySummary(),
-    val timelineEventsCount24h: Int = 0
+    val timelineEventsCount24h: Int = 0,
+    val hourlyHeatmap24h: List<Pair<Int, Int>> = emptyList(),
+    val forecastAccuracyPct: Int? = null,
+    val channelAvgLatencyMs: Map<String, Long> = emptyMap()
 )
 
 enum class AutoSyncHealth(val labelUk: String) {
@@ -392,7 +482,9 @@ data class MapLayersConfig(
     val isLightMapTheme: Boolean = false,
     val isVirazhMode: Boolean = true,
     val showVirazhFormulas: Boolean = true,
-    val showWeeklyHeatmap: Boolean = false
+    val showWeeklyHeatmap: Boolean = false,
+    val themeMode: MapThemeMode = MapThemeMode.VIRAZH_GREEN,
+    val showAlertRadiusRing: Boolean = true
 )
 
 enum class AlertSoundProfile(val labelRu: String) {
@@ -464,6 +556,12 @@ data class RadarSettings(
     val targetScale: Float = 1.45f,
     val animateTargetMotion: Boolean = true,
     val homeLocation: HomeLocation = HomeLocation(),
+    val customAlertRadiusKm: Int = 35,
+    val savedPlaces: List<SavedPlace> = emptyList(),
+    val appLanguage: AppLanguage = AppLanguage.UK,
+    val economyModeEnabled: Boolean = false,
+    val lastSafeCheckInMillis: Long? = null,
+    val lastSeenChangelogVersion: Int = 0,
     val layers: MapLayersConfig = MapLayersConfig(),
     val alerts: AlertSettings = AlertSettings()
 )

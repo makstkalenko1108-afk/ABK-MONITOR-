@@ -22,9 +22,19 @@ fun getOrCreateChatSenderId(context: Context): String {
     return generated
 }
 
-fun resolveChatDisplayName(nickname: String, senderId: String): String {
+fun isMainAdminNickSpoof(nickname: String, isMainAdmin: Boolean): Boolean {
+    return !isMainAdmin && AdminIdentityGuard.isReservedMainAdminNickname(nickname)
+}
+
+fun resolveChatDisplayName(
+    nickname: String,
+    senderId: String,
+    isMainAdmin: Boolean = false
+): String {
     val clean = nickname.trim().replace(Regex("\\s+"), " ").take(40)
-    if (clean.isNotEmpty()) return clean
+    if (clean.isNotEmpty() && !isMainAdminNickSpoof(clean, isMainAdmin)) {
+        return clean
+    }
     val suffix = senderId.takeLast(4).uppercase().ifBlank { "ABK" }
     return "Спостерігач-$suffix"
 }

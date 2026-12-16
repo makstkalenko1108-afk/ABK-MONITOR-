@@ -20,9 +20,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Height
 import androidx.compose.material.icons.filled.Home
@@ -74,6 +77,7 @@ import com.example.data.model.RadarTarget
 import com.example.data.model.RaionStatus
 import com.example.data.model.RegionAlertState
 import com.example.data.model.RegionStatus
+import com.example.data.model.SavedPlace
 import com.example.data.model.TargetSourceKind
 import com.example.data.model.TargetTurnTrend
 import com.example.data.telegram.TargetGeoParser
@@ -101,10 +105,17 @@ import kotlin.math.roundToInt
 fun TargetDetailCard(
     target: RadarTarget,
     homeLocation: HomeLocation,
+    customAlertRadiusKm: Int = 35,
+    savedPlaces: List<SavedPlace> = emptyList(),
     isFollowed: Boolean = false,
+    isOperatorUnlocked: Boolean = false,
+    isAiForecasting: Boolean = false,
     onToggleFollow: (RadarTarget) -> Unit = {},
     onEditTarget: (RadarTarget) -> Unit = {},
     onShareToChat: (RadarTarget) -> Unit,
+    onForecastWithAi: (RadarTarget) -> Unit = {},
+    onReportMapError: (RadarTarget) -> Unit = {},
+    onSoftDeleteTarget: (RadarTarget) -> Unit = {},
     onClose: () -> Unit
 ) {
     var nowMillis by remember(target.id) { mutableLongStateOf(System.currentTimeMillis()) }
@@ -124,14 +135,25 @@ fun TargetDetailCard(
     val oblastName = remember(target.oblastId) {
         target.oblastId?.let { OblastPolygonsData.findOblastById(it)?.nameUk }
     }
-    val relevance = remember(target, homeLocation) {
-        if (homeLocation.isConfigured) TargetGeoParser.evaluateHomeRelevance(target, homeLocation) else null
+    val relevance = remember(target, homeLocation, customAlertRadiusKm) {
+        if (homeLocation.isConfigured) TargetGeoParser.evaluateHomeRelevance(target, homeLocation, customAlertRadiusKm) else null
     }
     val distanceAndBearing = remember(target.coordinate, homeLocation) {
         TargetGeoParser.resolveHomeCoordinate(homeLocation)?.let { homeCoord ->
             val km = GeoMath.distanceKm(homeCoord, target.coordinate).roundToInt()
             val az = ((GeoMath.bearingDegrees(homeCoord, target.coordinate).roundToInt() % 360) + 360) % 360
             km to az
+        }
+    }
+    val placeEtas = remember(target.coordinate, target.calculatedSpeedKmh, savedPlaces) {
+        val spd = target.calculatedSpeedKmh.coerceAtLeast(120)
+        savedPlaces.mapNotNull { sp ->
+            val coord = TargetGeoParser.resolveHomeCoordinate(
+                HomeLocation(sp.cityId, sp.raionId, sp.oblastId, sp.label)
+            ) ?: return@mapNotNull null
+            val km = GeoMath.distanceKm(coord, target.coordinate).roundToInt()
+            val eta = ((km.toDouble() / spd) * 60.0).roundToInt().coerceAtLeast(1)
+            Triple(sp.label, km, eta)
         }
     }
     val nearestSettlement = remember(target.coordinate) {
@@ -258,7 +280,7 @@ fun TargetDetailCard(
                     }
                 }
 
-                // Quick Tactical Actions Bar: Follow Target / Share to Chat / Edit in Operator Console
+                // Quick Tactical Actions Bar: Follow Target / Share to Chat / AI Forecast / Report Error / Edit / Soft-Delete
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -272,6 +294,7 @@ fun TargetDetailCard(
                         shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(1.dp, followAccent.copy(alpha = 0.60f)),
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(10.dp))
                             .clickable { onToggleFollow(target) }
                             .testTag("follow_target_button")
@@ -301,6 +324,7 @@ fun TargetDetailCard(
                         shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(1.dp, RadarCyan.copy(alpha = 0.55f)),
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(10.dp))
                             .clickable { onShareToChat(target) }
                             .testTag("share_target_to_chat_button")
@@ -326,10 +350,71 @@ fun TargetDetailCard(
                     }
 
                     Surface(
+                        color = RadarGreen.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, RadarGreen.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(enabled = !isAiForecasting) { onForecastWithAi(target) }
+                            .testTag("ai_forecast_target_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AutoAwesome,
+                                contentDescription = "ІІ-прогноз курсу",
+                                tint = RadarGreen,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = if (isAiForecasting) "Прогноз..." else "ІІ-курс",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = RadarGreen
+                            )
+                        }
+                    }
+
+                    Surface(
+                        color = ThreatUavAmber.copy(alpha = 0.12f),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, ThreatUavAmber.copy(alpha = 0.50f)),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onReportMapError(target) }
+                            .testTag("report_map_error_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Flag,
+                                contentDescription = "Помилка на карті",
+                                tint = ThreatUavAmber,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Помилка",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = ThreatUavAmber
+                            )
+                        }
+                    }
+
+                    Surface(
                         color = RadarSurfaceHighlight.copy(alpha = 0.72f),
                         shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(1.dp, RadarBorderSubtle),
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(10.dp))
                             .clickable { onEditTarget(target) }
                             .testTag("edit_target_operator_button")
@@ -350,6 +435,75 @@ fun TargetDetailCard(
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = TextPrimary
+                            )
+                        }
+                    }
+
+                    if (isOperatorUnlocked) {
+                        Surface(
+                            color = ThreatBallisticRed.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, ThreatBallisticRed.copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onSoftDeleteTarget(target) }
+                                .testTag("soft_delete_target_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.DeleteOutline,
+                                    contentDescription = "Прибрати з мапи",
+                                    tint = ThreatBallisticRed,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Прибрати",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = ThreatBallisticRed
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Operator edit attribution & Confirmation badge
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val confColor = if (target.isUnconfirmed) ThreatUavAmber else RadarGreen
+                    Surface(
+                        color = confColor.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, confColor.copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            text = if (target.isUnconfirmed) "Непідтв. (1 канал • пунктир)" else "Підтверджено (${target.corroboratingChannels.size.coerceAtLeast(1)} кан.)",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = confColor,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                    if (target.editedByOperatorAtMillis != null) {
+                        Surface(
+                            color = RadarCyan.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, RadarCyan.copy(alpha = 0.45f))
+                        ) {
+                            Text(
+                                text = "змінено оператором • ${formatTimeHm(target.editedByOperatorAtMillis)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = RadarCyan,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
                         }
                     }
@@ -558,7 +712,8 @@ fun TargetDetailCard(
                     )
                 }
 
-                if (target.waypointLabels.isNotEmpty()) {
+                val passedLabels = target.passedLocationLabels.ifEmpty { target.waypointLabels }
+                if (passedLabels.isNotEmpty()) {
                     Surface(
                         color = RadarSurfaceHighlight.copy(alpha = 0.55f),
                         shape = RoundedCornerShape(10.dp),
@@ -579,13 +734,13 @@ fun TargetDetailCard(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "Історія маршруту (${target.waypointLabels.size})",
+                                    text = "Пролетів над (${passedLabels.size})",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = RadarCyan
                                 )
                             }
-                            val trailWithTimes = target.waypointLabels.mapIndexed { idx, lbl ->
+                            val trailWithTimes = passedLabels.mapIndexed { idx, lbl ->
                                 val ts = target.waypointTimestampsMillis.getOrNull(idx)
                                 if (ts != null && ts > 0L) "${formatTimeHm(ts)} $lbl" else lbl
                             }.joinToString(" → ")
@@ -595,6 +750,41 @@ fun TargetDetailCard(
                                 color = TextPrimary,
                                 maxLines = 3,
                                 overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                if (target.predictedDestinations.isNotEmpty()) {
+                    Surface(
+                        color = RadarGreen.copy(alpha = 0.12f),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, RadarGreen.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Ймовірно далі: ${target.predictedDestinations.joinToString(" → ")}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                            fontWeight = FontWeight.SemiBold,
+                            color = RadarGreen,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+
+                if (placeEtas.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        placeEtas.forEach { (placeName, km, eta) ->
+                            TelemetryChip(
+                                icon = Icons.Default.Home,
+                                text = "$placeName: $km км (~$eta хв)",
+                                accent = RadarAmber,
+                                mono = true
                             )
                         }
                     }

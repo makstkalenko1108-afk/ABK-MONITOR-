@@ -313,13 +313,19 @@ object TargetGeoParser {
     private val geoStopWords = setOf(
         "на", "у", "в", "до", "по", "над", "під", "под", "біля", "возле", "через",
         "район", "районі", "районе", "району", "область", "області", "области", "областью",
-        "бпла", "рбпла", "шахед", "шахіди", "шахеда", "шахедів", "дрон", "дрони", "дрона",
+        "бпла", "рбпла", "шахед", "шахіди", "шахеда", "шахедів", "дрон", "дрони", "дрона", "дронів",
         "ракета", "ракети", "ракеты", "балістика", "баллистика", "курс", "курсом", "вектор",
         "сторону", "напрямок", "направлении", "напрямку", "тривога", "тревога", "відбій", "отбой",
         "чисто", "загроза", "угроза", "увага", "внимание", "збили", "сбили", "збито", "сбито",
         "падає", "падает", "працює", "работает", "вибух", "взрыв", "приліт", "прилет",
-        "місто", "міста", "місті", "село", "села", "селі", "смт", "група", "группа",
-        "ціль", "цілі", "цель", "цели", "висота", "высота", "швидкість", "скорость"
+        "місто", "міста", "місті", "село", "села", "селі", "смт", "група", "групи", "группа", "группы", "груп",
+        "ціль", "цілі", "цель", "цели", "висота", "высота", "швидкість", "скорость",
+        "нові", "новий", "нова", "нових", "новые", "новый", "новая", "новых",
+        "повітряні", "повітряна", "повітряну", "воздушная", "воздушные", "актуальна", "поточна",
+        "чергова", "очередная", "багато", "много", "кілька", "несколько", "зараз", "сейчас", "наразі",
+        "летить", "летять", "летит", "прямує", "прямують", "рухається", "рухаються",
+        "обережно", "осторожно", "терміново", "срочно", "важливо", "важно", "далі", "далее",
+        "бік", "небо", "небі", "небе"
     )
 
     private val aliasIndex: Map<String, List<CityBoundary>> by lazy {
@@ -1088,7 +1094,8 @@ object TargetGeoParser {
         homeLocation: HomeLocation? = null,
         needsReviewCandidates: List<ParsedTelegramMessage> = emptyList(),
         reviewDecisions: Map<String, ReviewDecisionRecord> = emptyMap(),
-        operatorTrackMutations: List<OperatorTrackMutation> = emptyList()
+        operatorTrackMutations: List<OperatorTrackMutation> = emptyList(),
+        softDeletedTrackIds: Set<String> = emptySet()
     ): FusionResult {
         val targetCutoff = nowMillis - retentionMinutes * 60_000L
         val alertWindowCutoff = nowMillis - maxOf(retentionMinutes, 360) * 60_000L
@@ -1837,7 +1844,15 @@ object TargetGeoParser {
                 fallingAtMillis = track.fallingAtMillis,
                 motionCue = resolvedMotionCue,
                 turnTrend = computeTurnTrend(waypoints, computedHeadingDeg, resolvedCoord),
-                previousHeadingDegrees = prevHeadingDeg
+                previousHeadingDegrees = prevHeadingDeg,
+                passedLocationLabels = waypointLabels.distinct(),
+                predictedDestinations = computePredictedDestinations(
+                    coord = resolvedCoord,
+                    headingDeg = computedHeadingDeg,
+                    speedKmh = dynSpeedKmh,
+                    explicitDest = destLabel,
+                    currentCityId = newest.cityId
+                )
             )
         }
 
@@ -1898,7 +1913,9 @@ object TargetGeoParser {
                                 summary = mut.notes.ifBlank { "Точка треку (${city.nameUk})" }
                             )
                             combinedTargets[idx] = updated.copy(
-                                turnTrend = computeTurnTrend(updated.waypoints, updated.headingDegrees, updated.coordinate)
+                                turnTrend = computeTurnTrend(updated.waypoints, updated.headingDegrees, updated.coordinate),
+                                editedByOperatorAtMillis = mut.createdAtMillis,
+                                editedByOperatorName = mut.operatorName.ifBlank { "Оператор" }
                             )
                         }
                     }
@@ -1910,7 +1927,9 @@ object TargetGeoParser {
                             val b = combinedTargets[idxB]
                             val merged = mergeTwoTargets(a, b)
                             combinedTargets[idxA] = merged.copy(
-                                turnTrend = computeTurnTrend(merged.waypoints, merged.headingDegrees, merged.coordinate)
+                                turnTrend = computeTurnTrend(merged.waypoints, merged.headingDegrees, merged.coordinate),
+                                editedByOperatorAtMillis = mut.createdAtMillis,
+                                editedByOperatorName = mut.operatorName.ifBlank { "Оператор" }
                             )
                             combinedTargets.removeAt(idxB)
                         }
@@ -1923,11 +1942,15 @@ object TargetGeoParser {
                                 val splitAt = (mut.splitIndex ?: (t.waypoints.size / 2)).coerceIn(1, t.waypoints.size - 1)
                                 val (firstHalf, secondHalf) = splitTargetAtWaypoint(t, splitAt, mut.createdAtMillis)
                                 combinedTargets[idx] = firstHalf.copy(
-                                    turnTrend = computeTurnTrend(firstHalf.waypoints, firstHalf.headingDegrees, firstHalf.coordinate)
+                                    turnTrend = computeTurnTrend(firstHalf.waypoints, firstHalf.headingDegrees, firstHalf.coordinate),
+                                    editedByOperatorAtMillis = mut.createdAtMillis,
+                                    editedByOperatorName = mut.operatorName.ifBlank { "Оператор" }
                                 )
                                 combinedTargets.add(
                                     secondHalf.copy(
-                                        turnTrend = computeTurnTrend(secondHalf.waypoints, secondHalf.headingDegrees, secondHalf.coordinate)
+                                        turnTrend = computeTurnTrend(secondHalf.waypoints, secondHalf.headingDegrees, secondHalf.coordinate),
+                                        editedByOperatorAtMillis = mut.createdAtMillis,
+                                        editedByOperatorName = mut.operatorName.ifBlank { "Оператор" }
                                     )
                                 )
                             }
@@ -1936,15 +1959,31 @@ object TargetGeoParser {
                 }
             }
 
-        val rawTargets = combinedTargets.map { target ->
-            val computedStatus = when {
-                target.isDowned -> TrackStatus.SHOT
-                target.isFalling -> TrackStatus.FALLEN
-                (nowMillis - target.lastSeenMillis) > TrackingConfig.STALE_AFTER_MS -> TrackStatus.STALE
-                else -> TrackStatus.ACTIVE
+        val rawTargets = combinedTargets
+            .filterNot { it.id in softDeletedTrackIds }
+            .map { target ->
+                val computedStatus = when {
+                    target.isDowned -> TrackStatus.SHOT
+                    target.isFalling -> TrackStatus.FALLEN
+                    (nowMillis - target.lastSeenMillis) > TrackingConfig.STALE_AFTER_MS -> TrackStatus.STALE
+                    else -> TrackStatus.ACTIVE
+                }
+                val passed = (target.passedLocationLabels.ifEmpty { target.waypointLabels }).distinct()
+                val predicted = target.predictedDestinations.ifEmpty {
+                    computePredictedDestinations(
+                        coord = target.coordinate,
+                        headingDeg = target.headingDegrees,
+                        speedKmh = target.calculatedSpeedKmh,
+                        explicitDest = target.destinationLabel,
+                        currentCityId = target.cityId
+                    )
+                }
+                target.copy(
+                    status = computedStatus,
+                    passedLocationLabels = passed,
+                    predictedDestinations = predicted
+                )
             }
-            target.copy(status = computedStatus)
-        }
 
         // 5. Per-raion status combining discrete targets + Live persisted raion alerts + Telegram raion alerts (zero synthetic alert predictions)
         val raionStatuses = RaionBoundariesData.raions.associate { raion ->
@@ -2218,9 +2257,41 @@ object TargetGeoParser {
             ?: home.oblastId?.let { OblastPolygonsData.findOblastById(it)?.center }
     }
 
+    fun computePredictedDestinations(
+        coord: LatLon,
+        headingDeg: Float?,
+        speedKmh: Int,
+        explicitDest: String?,
+        currentCityId: String?
+    ): List<String> {
+        val out = LinkedHashSet<String>(3)
+        if (!explicitDest.isNullOrBlank()) {
+            out.add(explicitDest)
+        }
+        if (headingDeg != null) {
+            val maxRange = if (speedKmh >= 700) 260.0 else 135.0
+            CityGazetteerData.cities
+                .asSequence()
+                .filter { it.id != currentCityId }
+                .mapNotNull { city ->
+                    val dist = GeoMath.distanceKm(coord, city.center)
+                    if (dist !in 6.0..maxRange) return@mapNotNull null
+                    val brng = GeoMath.bearingDegrees(coord, city.center)
+                    val diff = GeoMath.angularDifferenceDegrees(headingDeg, brng)
+                    if (diff > 24f) return@mapNotNull null
+                    Triple(city.nameUk, dist, city.tier.ordinal)
+                }
+                .sortedWith(compareBy<Triple<String, Double, Int>> { it.third }.thenBy { it.second })
+                .take(3)
+                .forEach { out.add(it.first) }
+        }
+        return out.toList().take(3)
+    }
+
     fun evaluateHomeRelevance(
         target: RadarTarget,
-        home: com.example.data.model.HomeLocation
+        home: com.example.data.model.HomeLocation,
+        customRadiusKm: Int = 35
     ): com.example.data.model.HomeRelevance {
         if (!home.isConfigured) {
             return com.example.data.model.HomeRelevance(isRelevant = true, isDirectHit = false)
@@ -2255,7 +2326,7 @@ object TargetGeoParser {
             (homeRaion.nameUk.contains(target.destinationLabel, ignoreCase = true) ||
                 homeRaion.nameRu.contains(target.destinationLabel, ignoreCase = true))
         val waypointNearHome = homeCoord != null && target.waypoints.any { wp ->
-            GeoMath.distanceKm(wp, homeCoord) <= 24.0
+            GeoMath.distanceKm(wp, homeCoord) <= minOf(28.0, customRadiusKm.toDouble())
         }
 
         if (matchesDestCity || matchesDestRaion || waypointNearHome) {
@@ -2290,7 +2361,7 @@ object TargetGeoParser {
             }
         }
 
-        if (homeCoord != null && GeoMath.distanceKm(target.coordinate, homeCoord) <= 35.0) {
+        if (homeCoord != null && GeoMath.distanceKm(target.coordinate, homeCoord) <= customRadiusKm.toDouble()) {
             val spd = target.calculatedSpeedKmh.coerceAtLeast(120)
             val distKm = GeoMath.distanceKm(target.coordinate, homeCoord)
             val eta = ((distKm / spd) * 60.0).roundToInt().coerceAtLeast(1)
@@ -2298,7 +2369,7 @@ object TargetGeoParser {
                 isRelevant = true,
                 isDirectHit = false,
                 etaMinutes = eta,
-                reasonRu = "Поруч із вами (${distKm.roundToInt()} км)"
+                reasonRu = "В радіусі $customRadiusKm км (${distKm.roundToInt()} км)"
             )
         }
 

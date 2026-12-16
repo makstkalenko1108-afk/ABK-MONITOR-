@@ -67,11 +67,13 @@ import com.example.data.model.HeatmapPoint
 import com.example.data.model.HomeLocation
 import com.example.data.model.HomeRelevance
 import com.example.data.model.MapLayersConfig
+import com.example.data.model.MapThemeMode
 import com.example.data.model.MotionCue
 import com.example.data.model.RadarTarget
 import com.example.data.model.RaionStatus
 import com.example.data.model.RegionAlertState
 import com.example.data.model.RegionStatus
+import com.example.data.model.SavedPlace
 import com.example.data.model.TacticalEventMarker
 import com.example.data.telegram.TargetGeoParser
 import com.example.ui.MapFocusRequest
@@ -219,6 +221,9 @@ fun RadarMapCanvas(
     heatmapPoints: List<HeatmapPoint> = emptyList(),
     followedTargetId: String? = null,
     onBreakFollowMode: () -> Unit = {},
+    customAlertRadiusKm: Int = 35,
+    savedPlaces: List<SavedPlace> = emptyList(),
+    economyModeEnabled: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -231,7 +236,8 @@ fun RadarMapCanvas(
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     val zoomState = remember { mutableFloatStateOf(1.00f) }
     val panState = remember { mutableStateOf(Offset.Zero) }
-    val scaleFactor = targetScale.coerceIn(0.8f, 2.2f)
+    val tabloBoost = if (layers.themeMode == MapThemeMode.TABLO_BIG_SCREEN) 1.24f else 1.0f
+    val scaleFactor = (targetScale * tabloBoost).coerceIn(0.8f, 2.5f)
     val animScope = rememberCoroutineScope()
     val cameraAnim = remember { Animatable(0f) }
 
@@ -422,7 +428,7 @@ fun RadarMapCanvas(
     val virazhGridCache = remember(textMeasurer) { VirazhGridLayoutCache(textMeasurer) }
 
     // Pre-compute PreparedTargets, Launch Origin Labels, Virazh Formulas & Home Relevance outside 60fps draw loop
-    val preparedTargets = remember(targets, homeLocation, textMeasurer) {
+    val preparedTargets = remember(targets, homeLocation, customAlertRadiusKm, textMeasurer) {
         val wpStyle = TextStyle(
             fontFamily = JetBrainsMonoFontFamily,
             fontWeight = FontWeight.Medium,
@@ -453,7 +459,7 @@ fun RadarMapCanvas(
                 textMeasurer.measure("ПУСК: $origin", launchBadgeStyle)
             }
             val rel = if (homeLocation.isConfigured) {
-                TargetGeoParser.evaluateHomeRelevance(target, homeLocation)
+                TargetGeoParser.evaluateHomeRelevance(target, homeLocation, customAlertRadiusKm)
             } else null
 
             val etaSuffix = when {
@@ -630,16 +636,30 @@ fun RadarMapCanvas(
             )
         )
     }
-    val ring35Label = remember(textMeasurer) {
+    val customRadiusLabel = remember(customAlertRadiusKm, textMeasurer) {
         textMeasurer.measure(
-            text = "35 км",
+            text = "${customAlertRadiusKm} км",
             style = TextStyle(
                 fontFamily = JetBrainsMonoFontFamily,
                 fontWeight = FontWeight.Medium,
                 fontSize = 8.sp,
-                color = RadarAmber.copy(alpha = 0.72f)
+                color = RadarAmber.copy(alpha = 0.78f)
             )
         )
+    }
+    val preparedSavedPlaces = remember(savedPlaces, textMeasurer) {
+        val placeStyle = TextStyle(
+            fontFamily = JetBrainsMonoFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 8.5.sp,
+            color = TextPrimary
+        )
+        savedPlaces.mapNotNull { sp ->
+            val c = TargetGeoParser.resolveHomeCoordinate(
+                HomeLocation(sp.cityId, sp.raionId, sp.oblastId, sp.label)
+            ) ?: return@mapNotNull null
+            Triple(sp, toPlanarOffset(c.lat, c.lon), textMeasurer.measure(sp.label, placeStyle))
+        }
     }
     val selectedHomeDistLayout = remember(selectedTargetId, preparedTargets, homeCoord, homeLocation, textMeasurer) {
         val sel = selectedTargetId?.let { id -> preparedTargets.firstOrNull { it.target.id == id } }
@@ -739,10 +759,45 @@ fun RadarMapCanvas(
     val dashHomeRing2 = remember { PathEffect.dashPathEffect(floatArrayOf(9f, 8f)) }
     val dashTether = remember { PathEffect.dashPathEffect(floatArrayOf(8f, 6f)) }
 
-    val isVirazh = true
+    val dashUnconfirmed = remember { PathEffect.dashPathEffect(floatArrayOf(5f, 4f)) }
+
+    val themeMode = layers.themeMode
+    val isVirazh = themeMode == MapThemeMode.VIRAZH_GREEN || themeMode == MapThemeMode.TABLO_BIG_SCREEN
+    val isDarkTactical = themeMode == MapThemeMode.DARK_TACTICAL
+    val isLowLight = themeMode == MapThemeMode.LOW_LIGHT
     val useOsmTiles = false
     val isLight = false
-    val containerBg = VirazhBg
+    val containerBg = when (themeMode) {
+        MapThemeMode.VIRAZH_GREEN, MapThemeMode.TABLO_BIG_SCREEN -> VirazhBg
+        MapThemeMode.DARK_TACTICAL -> MapWaterFill
+        MapThemeMode.LOW_LIGHT -> Color(0xFF040605)
+    }
+    val themeWater = when (themeMode) {
+        MapThemeMode.VIRAZH_GREEN, MapThemeMode.TABLO_BIG_SCREEN -> VirazhWater
+        MapThemeMode.DARK_TACTICAL -> MapWaterDeep
+        MapThemeMode.LOW_LIGHT -> Color(0xFF050807)
+    }
+    val themeLand = when (themeMode) {
+        MapThemeMode.VIRAZH_GREEN, MapThemeMode.TABLO_BIG_SCREEN -> VirazhLand
+        MapThemeMode.DARK_TACTICAL -> MapLandBase
+        MapThemeMode.LOW_LIGHT -> Color(0xFF0A100D)
+    }
+    val themeGrid = when (themeMode) {
+        MapThemeMode.VIRAZH_GREEN, MapThemeMode.TABLO_BIG_SCREEN -> VirazhGridStroke
+        MapThemeMode.DARK_TACTICAL -> MapGridStroke
+        MapThemeMode.LOW_LIGHT -> Color(0x141F5E46)
+    }
+    val themeOblastStroke = when (themeMode) {
+        MapThemeMode.VIRAZH_GREEN, MapThemeMode.TABLO_BIG_SCREEN -> VirazhBorderOblast
+        MapThemeMode.DARK_TACTICAL -> MapOblastStroke
+        MapThemeMode.LOW_LIGHT -> Color(0x6E1B5E46)
+    }
+    val themeRaionStroke = when (themeMode) {
+        MapThemeMode.VIRAZH_GREEN, MapThemeMode.TABLO_BIG_SCREEN -> VirazhBorderRaion
+        MapThemeMode.DARK_TACTICAL -> MapRaionStroke
+        MapThemeMode.LOW_LIGHT -> Color(0x451B5E46)
+    }
+    val themeAlertAlphaMul = if (isLowLight) 0.58f else 1.0f
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -871,7 +926,7 @@ fun RadarMapCanvas(
                 drawPath(
                     path = staticGeo.seaPath,
                     brush = Brush.verticalGradient(
-                        colors = listOf(VirazhWater, VirazhBg),
+                        colors = listOf(themeWater, containerBg),
                         startY = MERCATOR_HEIGHT_RATIO * 0.45f,
                         endY = MERCATOR_HEIGHT_RATIO * 1.48f
                     )
@@ -892,10 +947,10 @@ fun RadarMapCanvas(
                 if (layers.showRiversAndGrid) {
                     val gridW = 0.75f * invScale
                     staticGeo.latGridLines.forEach { (p1, p2, _) ->
-                        drawLine(VirazhGridStroke, p1, p2, strokeWidth = gridW)
+                        drawLine(themeGrid, p1, p2, strokeWidth = gridW)
                     }
                     staticGeo.lonGridLines.forEach { (p1, p2, _) ->
-                        drawLine(VirazhGridStroke, p1, p2, strokeWidth = gridW)
+                        drawLine(themeGrid, p1, p2, strokeWidth = gridW)
                     }
                 }
 
@@ -903,12 +958,12 @@ fun RadarMapCanvas(
                 if (staticGeo.hasOsmOblastPolygons) {
                     staticGeo.oblasts.forEach { po ->
                         if (po.oblast.id != "kyiv_city" && vp.overlaps(po.bounds)) {
-                            drawPath(path = po.path, color = VirazhLand)
+                            drawPath(path = po.path, color = themeLand)
                         }
                     }
                     staticGeo.oblasts.firstOrNull { it.oblast.id == "kyiv_city" }?.let { kyivPo ->
                         if (vp.overlaps(kyivPo.bounds)) {
-                            drawPath(path = kyivPo.path, color = VirazhLand)
+                            drawPath(path = kyivPo.path, color = themeLand)
                         }
                     }
                 } else {
@@ -919,7 +974,7 @@ fun RadarMapCanvas(
                     )
                     drawPath(
                         path = staticGeo.nationalBorderPath,
-                        color = VirazhLand
+                        color = themeLand
                     )
                 }
 
@@ -1022,11 +1077,7 @@ fun RadarMapCanvas(
                         } else {
                             0.74f
                         }
-                        val baseRaionStroke = when {
-                            isVirazh -> VirazhBorderRaion
-                            isLight -> LightMapRaionStroke
-                            else -> MapRaionStroke
-                        }
+                        val baseRaionStroke = themeRaionStroke
                         val strokeColor = when {
                             isSelected -> RadarAmber
                             isHomeRaion && (!layers.showAlertFills || state == RegionAlertState.CLEAR) -> RadarGreen
@@ -1109,7 +1160,7 @@ fun RadarMapCanvas(
                             isWatchlisted -> RadarCyan
                             layers.showAlertFills && status?.alertState == RegionAlertState.CRITICAL -> Color(0xCCAA2D40)
                             layers.showAlertFills && status?.alertState == RegionAlertState.WARNING -> Color(0xCCE0B22E)
-                            else -> VirazhBorderOblast
+                            else -> themeOblastStroke
                         }
                         val strokeWidth = if (isSelected) 2.6f else if (isWatchlisted) 2.0f else 1.45f
                         drawPath(
@@ -1248,18 +1299,18 @@ fun RadarMapCanvas(
                 }
             }
 
-            // Home 15 km / 35 km Safety Rings
-            if (homeBeaconPlanar != null && homeCoord != null && homeLocation.isConfigured) {
+            // Home 15 km + Custom Alert Radius Safety Rings
+            if (layers.showAlertRadiusRing && homeBeaconPlanar != null && homeCoord != null && homeLocation.isConfigured) {
                 val homePos = proj.toScreen(homeBeaconPlanar)
                 val refScreen = proj.toScreen(toPlanarOffset(homeCoord.lat, homeCoord.lon + 0.25))
                 val refDistKm = com.example.data.geo.GeoMath.distanceKm(homeCoord, LatLon(homeCoord.lat, homeCoord.lon + 0.25))
                 val pxPerKm = if (refDistKm > 0.1) hypot(refScreen.x - homePos.x, refScreen.y - homePos.y) / refDistKm.toFloat() else 0f
                 if (isInsideCanvas(homePos, size, margin = 240f) && pxPerKm > 0.2f) {
                     val r15 = 15f * pxPerKm
-                    val r35 = 35f * pxPerKm
-                    if (r15 >= 24f && r15 <= size.maxDimension * 1.4f) {
+                    val rCustom = customAlertRadiusKm.coerceIn(10, 120).toFloat() * pxPerKm
+                    if (r15 >= 24f && r15 <= size.maxDimension * 1.4f && customAlertRadiusKm != 15) {
                         drawCircle(
-                            color = RadarGreen.copy(alpha = 0.28f),
+                            color = RadarGreen.copy(alpha = 0.28f * themeAlertAlphaMul),
                             radius = r15,
                             center = homePos,
                             style = Stroke(width = 1.2f, pathEffect = dashHomeRing1)
@@ -1271,19 +1322,29 @@ fun RadarMapCanvas(
                             }
                         }
                     }
-                    if (r35 >= 42f && r35 <= size.maxDimension * 1.6f) {
+                    if (rCustom >= 28f && rCustom <= size.maxDimension * 1.8f) {
                         drawCircle(
-                            color = RadarAmber.copy(alpha = 0.20f),
-                            radius = r35,
+                            color = RadarAmber.copy(alpha = 0.30f * themeAlertAlphaMul),
+                            radius = rCustom,
                             center = homePos,
-                            style = Stroke(width = 1.1f, pathEffect = dashHomeRing2)
+                            style = Stroke(width = 1.35f, pathEffect = dashHomeRing2)
                         )
-                        if (r35 >= 62f) {
-                            val lblPos = Offset(homePos.x - ring35Label.size.width / 2f, homePos.y - r35 - ring35Label.size.height - 2f)
+                        if (rCustom >= 48f) {
+                            val lblPos = Offset(homePos.x - customRadiusLabel.size.width / 2f, homePos.y - rCustom - customRadiusLabel.size.height - 2f)
                             if (isInsideCanvas(lblPos, size, margin = 20f)) {
-                                drawText(ring35Label, topLeft = lblPos)
+                                drawText(customRadiusLabel, topLeft = lblPos)
                             }
                         }
+                    }
+                }
+            }
+
+            // Additional Saved Places pins ("Дім", "Робота", "Рідні")
+            if (z >= 1.1f && preparedSavedPlaces.isNotEmpty()) {
+                preparedSavedPlaces.forEach { (_, spPlanar, spLayout) ->
+                    val spScreen = proj.toScreen(spPlanar)
+                    if (isInsideCanvas(spScreen, size, margin = 50f)) {
+                        drawSavedPlacePin(center = spScreen, labelLayout = spLayout, accent = RadarCyan)
                     }
                 }
             }
@@ -1368,8 +1429,8 @@ fun RadarMapCanvas(
                     val z = zoomState.floatValue
                     val pan = panState.value
                     val proj = computeCameraProjection(size, z, pan)
-                    val pulse = pulsePhaseState.value
-                    val activeMotion = if (animateTargetMotion) motionPhaseState.value else 0f
+                    val pulse = if (economyModeEnabled) 0.22f else pulsePhaseState.value
+                    val activeMotion = if (animateTargetMotion && !economyModeEnabled) motionPhaseState.value else 0f
                     val glideT = glideAnim.value.coerceIn(0f, 1f)
 
                     // Virazh-Planshet PVO Azimuthal Range Rings & Degree Grid (static, no spinning sweep)
@@ -1638,7 +1699,7 @@ fun RadarMapCanvas(
                             }
                         }
 
-                        // Speed-colored curved contrail behind moving targets (richer + forward beam on selection)
+                        // Speed-colored curved contrail behind moving targets (dashed if unconfirmed, richer + forward beam on selection)
                         if (layers.showTrajectoryVectors && smoothHeading != null) {
                             val trailLen = (if (isSelected) 64f else 36f) *
                                 z.coerceIn(0.85f, 1.70f) *
@@ -1649,7 +1710,8 @@ fun RadarMapCanvas(
                                 color = trailColor.copy(alpha = (if (isSelected) 0.95f else 0.56f) * glyphAlpha),
                                 lengthPx = trailLen,
                                 curveBendSign = if (idx % 2 == 0) 1f else -1f,
-                                wavePhase = pulse
+                                wavePhase = pulse,
+                                isDashed = target.isUnconfirmed
                             )
                             val isFast = target.calculatedSpeedKmh >= 650 || target.isHighSpeed || target.isReactiveUav
                             if (layers.showPredictionCones && target.calculatedSpeedKmh > 0 && isSelected) {
@@ -1682,8 +1744,10 @@ fun RadarMapCanvas(
                             headingDeg = renderHeading ?: 45f,
                             color = threatColor,
                             scale = scaleFactor * 0.92f,
-                            alpha = glyphAlpha,
-                            isLightMap = false
+                            alpha = glyphAlpha * themeAlertAlphaMul,
+                            isLightMap = false,
+                            isUnconfirmed = target.isUnconfirmed,
+                            dashedStrokeEffect = dashUnconfirmed
                         )
 
                         // Pulsing takedown cross indicator while blinking

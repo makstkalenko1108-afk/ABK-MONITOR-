@@ -127,10 +127,18 @@ private data class NavTabItem(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.example.data.firebase.configureAppCheck(this, intent)
         enableEdgeToEdge()
+        val initialLat = intent?.data?.getQueryParameter("lat")?.toDoubleOrNull()
+        val initialLon = intent?.data?.getQueryParameter("lon")?.toDoubleOrNull()
+        val initialZoom = intent?.data?.getQueryParameter("z")?.toFloatOrNull()
         setContent {
             SkyRadarTheme {
-                SkyRadarApp()
+                SkyRadarApp(
+                    initialDeepLinkLat = initialLat,
+                    initialDeepLinkLon = initialLon,
+                    initialDeepLinkZoom = initialZoom
+                )
             }
         }
     }
@@ -138,7 +146,10 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun SkyRadarApp(
-    viewModel: RadarViewModel = viewModel()
+    viewModel: RadarViewModel = viewModel(),
+    initialDeepLinkLat: Double? = null,
+    initialDeepLinkLon: Double? = null,
+    initialDeepLinkZoom: Float? = null
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -157,6 +168,10 @@ fun SkyRadarApp(
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(initialDeepLinkLat, initialDeepLinkLon, initialDeepLinkZoom) {
+        viewModel.consumeDeepLink(initialDeepLinkLat, initialDeepLinkLon, initialDeepLinkZoom)
     }
 
     LaunchedEffect(uiState.statusBanner) {
@@ -252,9 +267,12 @@ fun SkyRadarApp(
                             ) {
                                 tabs.forEach { tab ->
                                     val selected = currentDestination?.hasRoute(tab.route::class) == true
+                                    val operatorBadgeCount = uiState.pendingDisputesCount +
+                                        uiState.pendingNeedsReviewCount +
+                                        uiState.pendingMapReportsCount
                                     val badgeCount = when (tab.route) {
                                         RouteRadar -> radarBadgeCount
-                                        RouteOperator -> uiState.pendingDisputesCount
+                                        RouteOperator -> operatorBadgeCount
                                         else -> 0
                                     }
                                     NavigationBarItem(
@@ -307,9 +325,12 @@ fun SkyRadarApp(
                     ) {
                         tabs.forEach { tab ->
                             val selected = currentDestination?.hasRoute(tab.route::class) == true
+                            val operatorBadgeCount = uiState.pendingDisputesCount +
+                                uiState.pendingNeedsReviewCount +
+                                uiState.pendingMapReportsCount
                             val badgeCount = when (tab.route) {
                                 RouteRadar -> radarBadgeCount
-                                RouteOperator -> uiState.pendingDisputesCount
+                                RouteOperator -> operatorBadgeCount
                                 else -> 0
                             }
                             NavigationRailItem(
@@ -360,6 +381,7 @@ fun SkyRadarApp(
                                 onQuickLocateCity = { viewModel.focusAndSelectCity(it) },
                                 onQuickLocateRaion = { viewModel.focusAndSelectRaion(it) },
                                 onQuickLocateOblast = { viewModel.focusAndSelectOblast(it) },
+                                onFocusCoordinate = { coord, zoom -> viewModel.focusOnCoordinate(coord, zoom) },
                                 onSetHomeCity = { viewModel.setHomeCity(it) },
                                 onSetHomeRaion = { viewModel.setHomeRaion(it) },
                                 onSetHomeOblast = { viewModel.setHomeOblast(it) },
@@ -399,7 +421,21 @@ fun SkyRadarApp(
                                 onSeekTimeline = { viewModel.seekTimeline(it) },
                                 onCycleTimelineSpeed = { viewModel.cycleTimelineSpeed() },
                                 onStopTimelinePlayback = { viewModel.stopTimelinePlayback() },
-                                onToggleHeatmap = { viewModel.toggleWeeklyHeatmap(it) }
+                                onToggleHeatmap = { viewModel.toggleWeeklyHeatmap(it) },
+                                onSetMapThemeMode = { viewModel.setMapThemeMode(it) },
+                                onToggleEconomyMode = { viewModel.toggleEconomyMode(it) },
+                                onMarkSafeCheckIn = { viewModel.markSafeCheckIn() },
+                                onMarkChangelogSeen = { viewModel.markChangelogSeen() },
+                                onFetchNearbyShelters = { viewModel.fetchNearbySheltersAroundHome() },
+                                onDismissNearbyShelters = { viewModel.dismissNearbyShelters() },
+                                onSubmitMapErrorReport = { targetId, locLabel, comment, lat, lon ->
+                                    viewModel.submitMapErrorReport(targetId, locLabel, comment, lat, lon)
+                                },
+                                onSoftDeleteTarget = { target -> viewModel.softDeleteTrack(target.id) },
+                                onUndoSoftDelete = { viewModel.undoSoftDeleteTrack() },
+                                onClearLastDeletedUndo = { viewModel.clearLastDeletedUndoPrompt() },
+                                onForecastTargetWithAi = { target -> viewModel.forecastTargetDestinationsWithAi(target) },
+                                onBuildShareViewUri = { viewModel.buildShareViewUri() }
                             )
                         }
                         composable<RouteFeed> {
@@ -426,6 +462,12 @@ fun SkyRadarApp(
                                 onJumpToTargetOnRadar = { coord ->
                                     viewModel.focusOnCoordinate(coord, zoom = 2.8f)
                                     navigateToTab(RouteRadar)
+                                },
+                                currentUserRole = uiState.currentUserRole,
+                                isOperatorUnlocked = uiState.isOperatorUnlocked,
+                                onOpenOperatorConsole = {
+                                    pendingEditTarget = null
+                                    navigateToTab(RouteOperator)
                                 }
                             )
                         }
@@ -474,7 +516,13 @@ fun SkyRadarApp(
                                 onPreviewVoicePhrase = { viewModel.previewVoice(it) },
                                 onTestNotification = { viewModel.testNotification() },
                                 onExportChannelsJson = { viewModel.exportChannelsJson() },
-                                onImportChannelsJson = { viewModel.importChannelsJson(it) }
+                                onImportChannelsJson = { viewModel.importChannelsJson(it) },
+                                onUpdateCustomAlertRadiusKm = { viewModel.updateCustomAlertRadiusKm(it) },
+                                onAddSavedPlace = { viewModel.addSavedPlace(it) },
+                                onRemoveSavedPlace = { viewModel.removeSavedPlace(it) },
+                                onSetMapThemeMode = { viewModel.setMapThemeMode(it) },
+                                onToggleEconomyMode = { viewModel.toggleEconomyMode(it) },
+                                onSetAppLanguage = { viewModel.setAppLanguage(it) }
                             )
                         }
                         composable<RouteAnalytics> {
@@ -493,7 +541,9 @@ fun SkyRadarApp(
                                     viewModel.focusOnCoordinate(coord, zoom)
                                     exitToRadar()
                                 },
-                                onBackToRadar = { exitToRadar() }
+                                onBackToRadar = { exitToRadar() },
+                                onGenerateAiNightSummary = { viewModel.generateAiNightSummary() },
+                                onExportCsv = { viewModel.exportAnalyticsCsv() }
                             )
                         }
                         composable<RouteOperator> {
@@ -514,7 +564,29 @@ fun SkyRadarApp(
                                 onBackToRadar = { exitToRadar() },
                                 isUnlocked = uiState.isOperatorUnlocked,
                                 onUnlock = { viewModel.verifyAndUnlockOperator(it) },
-                                onLock = { viewModel.lockOperator() }
+                                onLock = { viewModel.lockOperator() },
+                                onAppendWaypoint = { trackId, city, destCity, alt, notes ->
+                                    viewModel.appendWaypointToTrack(trackId, city, destCity, alt, notes)
+                                },
+                                onMergeTracks = { primaryId, secondaryId ->
+                                    viewModel.mergeTracks(primaryId, secondaryId)
+                                },
+                                onSplitTrack = { trackId -> viewModel.splitTrack(trackId) },
+                                onSoftDeleteTrack = { trackId -> viewModel.softDeleteTrack(trackId) },
+                                onUndoSoftDelete = { viewModel.undoSoftDeleteTrack() },
+                                onClearLastDeletedUndo = { viewModel.clearLastDeletedUndoPrompt() },
+                                onConfirmNeedsReview = { msgId, city, attachId, threatType ->
+                                    viewModel.confirmNeedsReview(msgId, city, attachId, threatType)
+                                },
+                                onDismissNeedsReview = { msgId -> viewModel.dismissNeedsReview(msgId) },
+                                onParseNeedsReviewWithAi = { item -> viewModel.parseNeedsReviewWithAi(item) },
+                                onCheckAiMergeSuggestion = { viewModel.checkAiMergeSuggestion() },
+                                onDismissAiMergeSuggestion = { viewModel.dismissAiMergeSuggestion() },
+                                onResolveMapErrorReport = { reportId, status ->
+                                    viewModel.resolveMapErrorReport(reportId, status)
+                                },
+                                onClaimMainAdmin = { code -> viewModel.claimMainAdmin(code) },
+                                onUpdateAdminCode = { newCode -> viewModel.updateAdminCode(newCode) }
                             )
                         }
                     }

@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.geo.CityGazetteerData
@@ -13,15 +14,33 @@ import com.example.data.geo.RaionBoundariesData
 import com.example.data.model.AlertScopeMode
 import com.example.data.model.AlertSettings
 import com.example.data.model.AlertSoundProfile
+import com.example.data.model.AppLanguage
 import com.example.data.model.HomeLocation
+import com.example.data.model.MapErrorReport
 import com.example.data.model.MapLayersConfig
+import com.example.data.model.MapThemeMode
+import com.example.data.model.OperatorAuditEntry
 import com.example.data.model.OperatorTrackMutation
 import com.example.data.model.RadarSettings
 import com.example.data.model.ReviewDecisionRecord
+import com.example.data.model.SavedPlace
+import com.example.ui.auth.AdminIdentityGuard
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+
+@Serializable
+data class LocalChatModerationRecord(
+    val senderId: String,
+    val senderName: String = "",
+    val banned: Boolean = false,
+    val mutedUntilMillis: Long = 0L,
+    val reason: String = "",
+    val moderatorName: String = "",
+    val updatedAtMillis: Long = 0L
+)
 
 private val Context.radarDataStore by preferencesDataStore(name = "skyradar_settings")
 
@@ -43,6 +62,16 @@ class RadarSettingsStore(private val context: Context) {
         val HOME_RAION_ID = stringPreferencesKey("home_raion_id")
         val HOME_OBLAST_ID = stringPreferencesKey("home_oblast_id")
         val HOME_DISPLAY_LABEL = stringPreferencesKey("home_display_label")
+
+        val CUSTOM_ALERT_RADIUS_KM = intPreferencesKey("custom_alert_radius_km")
+        val SAVED_PLACES_JSON = stringPreferencesKey("saved_places_json")
+        val MAP_THEME_MODE = stringPreferencesKey("map_theme_mode")
+        val LAYER_ALERT_RADIUS_RING = booleanPreferencesKey("layer_alert_radius_ring")
+        val APP_LANGUAGE = stringPreferencesKey("app_language")
+        val ECONOMY_MODE = booleanPreferencesKey("economy_mode")
+        val LAST_SAFE_CHECKIN_MILLIS = longPreferencesKey("last_safe_checkin_millis")
+        val LAST_SEEN_CHANGELOG_VERSION = intPreferencesKey("last_seen_changelog_version")
+        val SOFT_DELETED_TRACK_IDS_JSON = stringPreferencesKey("soft_deleted_track_ids_json")
 
         val LAYER_OSM_BASEMAP = booleanPreferencesKey("layer_osm_basemap")
         val LAYER_NATIONAL = booleanPreferencesKey("layer_national_border")
@@ -81,6 +110,12 @@ class RadarSettingsStore(private val context: Context) {
         val ALERT_QUIET_ALLOW_CRITICAL = booleanPreferencesKey("alert_quiet_allow_critical")
         val OPERATOR_TRACK_MUTATIONS_JSON = stringPreferencesKey("operator_track_mutations_json")
         val REVIEW_DECISIONS_JSON = stringPreferencesKey("review_decisions_json")
+        val MAIN_ADMIN_CLAIMED = booleanPreferencesKey("main_admin_claimed")
+        val ADMIN_CODE_HASH = stringPreferencesKey("admin_code_hash")
+        val MAP_ERROR_REPORTS_JSON = stringPreferencesKey("map_error_reports_json")
+        val OPERATOR_AUDIT_LOG_JSON = stringPreferencesKey("operator_audit_log_json")
+        val CHAT_HIDDEN_MESSAGES_JSON = stringPreferencesKey("chat_hidden_messages_json")
+        val CHAT_LOCAL_MODERATIONS_JSON = stringPreferencesKey("chat_local_moderations_json")
     }
 
     val settingsFlow: Flow<RadarSettings> = context.radarDataStore.data.map { prefs ->
@@ -113,6 +148,16 @@ class RadarSettingsStore(private val context: Context) {
         }
 
         val storedTitle = prefs[Keys.RADAR_TITLE]?.takeIf { it.isNotBlank() && it != "SKYRADAR" } ?: "ABK_MONITOR"
+        val themeMode = prefs[Keys.MAP_THEME_MODE]?.let { raw ->
+            runCatching { MapThemeMode.valueOf(raw) }.getOrNull()
+        } ?: MapThemeMode.VIRAZH_GREEN
+        val appLanguage = prefs[Keys.APP_LANGUAGE]?.let { raw ->
+            runCatching { AppLanguage.valueOf(raw) }.getOrNull()
+        } ?: AppLanguage.UK
+        val savedPlaces = prefs[Keys.SAVED_PLACES_JSON].orEmpty().let { raw ->
+            if (raw.isBlank()) emptyList()
+            else runCatching { json.decodeFromString<List<SavedPlace>>(raw) }.getOrDefault(emptyList())
+        }
 
         RadarSettings(
             radarTitle = storedTitle,
@@ -128,6 +173,12 @@ class RadarSettingsStore(private val context: Context) {
             targetScale = (prefs[Keys.TARGET_SCALE] ?: 1.45f).coerceIn(0.8f, 2.2f),
             animateTargetMotion = prefs[Keys.ANIMATE_TARGET_MOTION] ?: true,
             homeLocation = homeLocation,
+            customAlertRadiusKm = (prefs[Keys.CUSTOM_ALERT_RADIUS_KM] ?: 35).coerceIn(10, 120),
+            savedPlaces = savedPlaces,
+            appLanguage = appLanguage,
+            economyModeEnabled = prefs[Keys.ECONOMY_MODE] ?: false,
+            lastSafeCheckInMillis = prefs[Keys.LAST_SAFE_CHECKIN_MILLIS]?.takeIf { it > 0L },
+            lastSeenChangelogVersion = prefs[Keys.LAST_SEEN_CHANGELOG_VERSION] ?: 0,
             layers = MapLayersConfig(
                 showOsmBaseMap = false,
                 showNationalBorder = prefs[Keys.LAYER_NATIONAL] ?: true,
@@ -142,7 +193,9 @@ class RadarSettingsStore(private val context: Context) {
                 isLightMapTheme = false,
                 isVirazhMode = true,
                 showVirazhFormulas = prefs[Keys.LAYER_VIRAZH_FORMULAS] ?: true,
-                showWeeklyHeatmap = prefs[Keys.LAYER_WEEKLY_HEATMAP] ?: false
+                showWeeklyHeatmap = prefs[Keys.LAYER_WEEKLY_HEATMAP] ?: false,
+                themeMode = themeMode,
+                showAlertRadiusRing = prefs[Keys.LAYER_ALERT_RADIUS_RING] ?: true
             ),
             alerts = AlertSettings(
                 soundAlertsEnabled = prefs[Keys.ALERT_SOUND_ENABLED] ?: true,
@@ -165,6 +218,12 @@ class RadarSettingsStore(private val context: Context) {
         )
     }
 
+    val softDeletedTrackIdsFlow: Flow<Set<String>> = context.radarDataStore.data.map { prefs ->
+        val raw = prefs[Keys.SOFT_DELETED_TRACK_IDS_JSON].orEmpty()
+        if (raw.isBlank()) emptySet()
+        else runCatching { json.decodeFromString<List<String>>(raw).toSet() }.getOrDefault(emptySet())
+    }
+
     val operatorTrackMutationsFlow: Flow<List<OperatorTrackMutation>> = context.radarDataStore.data.map { prefs ->
         val raw = prefs[Keys.OPERATOR_TRACK_MUTATIONS_JSON].orEmpty()
         if (raw.isBlank()) emptyList()
@@ -177,6 +236,28 @@ class RadarSettingsStore(private val context: Context) {
         else runCatching {
             json.decodeFromString<List<ReviewDecisionRecord>>(raw).associateBy { it.messageId }
         }.getOrDefault(emptyMap())
+    }
+
+    suspend fun softDeleteTrackId(trackId: String) {
+        context.radarDataStore.edit { prefs ->
+            val current = prefs[Keys.SOFT_DELETED_TRACK_IDS_JSON].orEmpty().let { raw ->
+                if (raw.isBlank()) emptyList()
+                else runCatching { json.decodeFromString<List<String>>(raw) }.getOrDefault(emptyList())
+            }
+            val next = (current.filter { it != trackId } + trackId).takeLast(120)
+            prefs[Keys.SOFT_DELETED_TRACK_IDS_JSON] = json.encodeToString(next)
+        }
+    }
+
+    suspend fun restoreTrackId(trackId: String) {
+        context.radarDataStore.edit { prefs ->
+            val current = prefs[Keys.SOFT_DELETED_TRACK_IDS_JSON].orEmpty().let { raw ->
+                if (raw.isBlank()) emptyList()
+                else runCatching { json.decodeFromString<List<String>>(raw) }.getOrDefault(emptyList())
+            }
+            val next = current.filter { it != trackId }
+            prefs[Keys.SOFT_DELETED_TRACK_IDS_JSON] = json.encodeToString(next)
+        }
     }
 
     suspend fun addOperatorTrackMutation(mutation: OperatorTrackMutation) {
@@ -200,6 +281,134 @@ class RadarSettingsStore(private val context: Context) {
             val cutoff = System.currentTimeMillis() - 12 * 60 * 60_000L
             val next = (current.filter { it.updatedAtMillis >= cutoff && it.messageId != record.messageId } + record).takeLast(200)
             prefs[Keys.REVIEW_DECISIONS_JSON] = json.encodeToString(next)
+        }
+    }
+
+    val mainAdminClaimedFlow: Flow<Boolean> = context.radarDataStore.data.map { prefs ->
+        prefs[Keys.MAIN_ADMIN_CLAIMED] ?: false
+    }
+
+    val adminCodeHashFlow: Flow<String?> = context.radarDataStore.data.map { prefs ->
+        prefs[Keys.ADMIN_CODE_HASH]?.takeIf { it.isNotBlank() }
+    }
+
+    val mapErrorReportsFlow: Flow<List<MapErrorReport>> = context.radarDataStore.data.map { prefs ->
+        val raw = prefs[Keys.MAP_ERROR_REPORTS_JSON].orEmpty()
+        if (raw.isBlank()) emptyList()
+        else runCatching {
+            json.decodeFromString<List<MapErrorReport>>(raw).sortedByDescending { it.createdAtMillis }
+        }.getOrDefault(emptyList())
+    }
+
+    val operatorAuditLogFlow: Flow<List<OperatorAuditEntry>> = context.radarDataStore.data.map { prefs ->
+        val raw = prefs[Keys.OPERATOR_AUDIT_LOG_JSON].orEmpty()
+        if (raw.isBlank()) emptyList()
+        else runCatching {
+            json.decodeFromString<List<OperatorAuditEntry>>(raw).sortedByDescending { it.timestampMillis }
+        }.getOrDefault(emptyList())
+    }
+
+    val hiddenChatMessagesFlow: Flow<Map<String, String>> = context.radarDataStore.data.map { prefs ->
+        val raw = prefs[Keys.CHAT_HIDDEN_MESSAGES_JSON].orEmpty()
+        if (raw.isBlank()) emptyMap()
+        else runCatching { json.decodeFromString<Map<String, String>>(raw) }.getOrDefault(emptyMap())
+    }
+
+    val localChatModerationsFlow: Flow<List<LocalChatModerationRecord>> = context.radarDataStore.data.map { prefs ->
+        val raw = prefs[Keys.CHAT_LOCAL_MODERATIONS_JSON].orEmpty()
+        if (raw.isBlank()) emptyList()
+        else runCatching { json.decodeFromString<List<LocalChatModerationRecord>>(raw) }.getOrDefault(emptyList())
+    }
+
+    suspend fun claimMainAdmin(accessCode: String, defaultOperatorCode: String): Boolean {
+        val clean = accessCode.trim()
+        if (clean.isEmpty()) return false
+        val inputHash = AdminIdentityGuard.sha256Hex(clean)
+        var verified = false
+        context.radarDataStore.edit { prefs ->
+            val storedHash = prefs[Keys.ADMIN_CODE_HASH]?.takeIf { it.isNotBlank() }
+                ?: AdminIdentityGuard.sha256Hex(defaultOperatorCode)
+            if (inputHash == storedHash) {
+                prefs[Keys.ADMIN_CODE_HASH] = storedHash
+                prefs[Keys.MAIN_ADMIN_CLAIMED] = true
+                verified = true
+            }
+        }
+        return verified
+    }
+
+    suspend fun updateAdminCode(newCode: String) {
+        val clean = newCode.trim()
+        if (clean.length < 6) return
+        context.radarDataStore.edit { prefs ->
+            prefs[Keys.ADMIN_CODE_HASH] = AdminIdentityGuard.sha256Hex(clean)
+            prefs[Keys.MAIN_ADMIN_CLAIMED] = true
+        }
+    }
+
+    suspend fun addMapErrorReport(report: MapErrorReport) {
+        context.radarDataStore.edit { prefs ->
+            val current = prefs[Keys.MAP_ERROR_REPORTS_JSON].orEmpty().let { raw ->
+                if (raw.isBlank()) emptyList()
+                else runCatching { json.decodeFromString<List<MapErrorReport>>(raw) }.getOrDefault(emptyList())
+            }
+            val next = (listOf(report) + current.filter { it.id != report.id }).take(80)
+            prefs[Keys.MAP_ERROR_REPORTS_JSON] = json.encodeToString(next)
+        }
+    }
+
+    suspend fun updateMapErrorReportStatus(reportId: String, status: String) {
+        context.radarDataStore.edit { prefs ->
+            val current = prefs[Keys.MAP_ERROR_REPORTS_JSON].orEmpty().let { raw ->
+                if (raw.isBlank()) emptyList()
+                else runCatching { json.decodeFromString<List<MapErrorReport>>(raw) }.getOrDefault(emptyList())
+            }
+            val next = current.map { if (it.id == reportId) it.copy(status = status) else it }
+            prefs[Keys.MAP_ERROR_REPORTS_JSON] = json.encodeToString(next)
+        }
+    }
+
+    suspend fun appendOperatorAudit(entry: OperatorAuditEntry) {
+        context.radarDataStore.edit { prefs ->
+            val current = prefs[Keys.OPERATOR_AUDIT_LOG_JSON].orEmpty().let { raw ->
+                if (raw.isBlank()) emptyList()
+                else runCatching { json.decodeFromString<List<OperatorAuditEntry>>(raw) }.getOrDefault(emptyList())
+            }
+            val next = (listOf(entry) + current.filter { it.id != entry.id }).take(150)
+            prefs[Keys.OPERATOR_AUDIT_LOG_JSON] = json.encodeToString(next)
+        }
+    }
+
+    suspend fun hideChatMessage(messageId: String, deletedBy: String) {
+        context.radarDataStore.edit { prefs ->
+            val current = prefs[Keys.CHAT_HIDDEN_MESSAGES_JSON].orEmpty().let { raw ->
+                if (raw.isBlank()) emptyMap()
+                else runCatching { json.decodeFromString<Map<String, String>>(raw) }.getOrDefault(emptyMap())
+            }
+            val next = (current + (messageId to deletedBy.ifBlank { "Модератор" }))
+            val trimmed = if (next.size > 300) next.entries.drop(next.size - 300).associate { it.toPair() } else next
+            prefs[Keys.CHAT_HIDDEN_MESSAGES_JSON] = json.encodeToString(trimmed)
+        }
+    }
+
+    suspend fun upsertChatModeration(record: LocalChatModerationRecord) {
+        context.radarDataStore.edit { prefs ->
+            val current = prefs[Keys.CHAT_LOCAL_MODERATIONS_JSON].orEmpty().let { raw ->
+                if (raw.isBlank()) emptyList()
+                else runCatching { json.decodeFromString<List<LocalChatModerationRecord>>(raw) }.getOrDefault(emptyList())
+            }
+            val next = (current.filter { it.senderId != record.senderId } + record).takeLast(120)
+            prefs[Keys.CHAT_LOCAL_MODERATIONS_JSON] = json.encodeToString(next)
+        }
+    }
+
+    suspend fun removeChatModeration(senderId: String) {
+        context.radarDataStore.edit { prefs ->
+            val current = prefs[Keys.CHAT_LOCAL_MODERATIONS_JSON].orEmpty().let { raw ->
+                if (raw.isBlank()) emptyList()
+                else runCatching { json.decodeFromString<List<LocalChatModerationRecord>>(raw) }.getOrDefault(emptyList())
+            }
+            prefs[Keys.CHAT_LOCAL_MODERATIONS_JSON] = json.encodeToString(current.filter { it.senderId != senderId })
         }
     }
 
@@ -236,6 +445,56 @@ class RadarSettingsStore(private val context: Context) {
         context.radarDataStore.edit { it[Keys.ANIMATE_TARGET_MOTION] = enabled }
     }
 
+    suspend fun updateCustomAlertRadiusKm(radiusKm: Int) {
+        context.radarDataStore.edit { it[Keys.CUSTOM_ALERT_RADIUS_KM] = radiusKm.coerceIn(10, 120) }
+    }
+
+    suspend fun addOrUpdateSavedPlace(place: SavedPlace) {
+        context.radarDataStore.edit { prefs ->
+            val current = prefs[Keys.SAVED_PLACES_JSON].orEmpty().let { raw ->
+                if (raw.isBlank()) emptyList()
+                else runCatching { json.decodeFromString<List<SavedPlace>>(raw) }.getOrDefault(emptyList())
+            }
+            val next = (current.filter { it.id != place.id } + place).take(12)
+            prefs[Keys.SAVED_PLACES_JSON] = json.encodeToString(next)
+        }
+    }
+
+    suspend fun removeSavedPlace(placeId: String) {
+        context.radarDataStore.edit { prefs ->
+            val current = prefs[Keys.SAVED_PLACES_JSON].orEmpty().let { raw ->
+                if (raw.isBlank()) emptyList()
+                else runCatching { json.decodeFromString<List<SavedPlace>>(raw) }.getOrDefault(emptyList())
+            }
+            prefs[Keys.SAVED_PLACES_JSON] = json.encodeToString(current.filter { it.id != placeId })
+        }
+    }
+
+    suspend fun updateMapThemeMode(mode: MapThemeMode) {
+        context.radarDataStore.edit { it[Keys.MAP_THEME_MODE] = mode.name }
+    }
+
+    suspend fun updateAppLanguage(language: AppLanguage) {
+        context.radarDataStore.edit { it[Keys.APP_LANGUAGE] = language.name }
+    }
+
+    suspend fun updateEconomyMode(enabled: Boolean) {
+        context.radarDataStore.edit { prefs ->
+            prefs[Keys.ECONOMY_MODE] = enabled
+            if (enabled) {
+                prefs[Keys.REFRESH_INTERVAL] = maxOf(prefs[Keys.REFRESH_INTERVAL] ?: 6, 15)
+            }
+        }
+    }
+
+    suspend fun recordSafeCheckIn(timestampMillis: Long = System.currentTimeMillis()) {
+        context.radarDataStore.edit { it[Keys.LAST_SAFE_CHECKIN_MILLIS] = timestampMillis }
+    }
+
+    suspend fun markChangelogSeen(version: Int) {
+        context.radarDataStore.edit { it[Keys.LAST_SEEN_CHANGELOG_VERSION] = version }
+    }
+
     suspend fun updateHomeLocation(home: HomeLocation, autoScope: Boolean = true) {
         context.radarDataStore.edit { prefs ->
             prefs[Keys.HOME_CITY_ID] = home.cityId.orEmpty()
@@ -256,6 +515,9 @@ class RadarSettingsStore(private val context: Context) {
 
     suspend fun updateLayers(transform: (MapLayersConfig) -> MapLayersConfig) {
         context.radarDataStore.edit { prefs ->
+            val currentTheme = prefs[Keys.MAP_THEME_MODE]?.let { raw ->
+                runCatching { MapThemeMode.valueOf(raw) }.getOrNull()
+            } ?: MapThemeMode.VIRAZH_GREEN
             val current = MapLayersConfig(
                 showOsmBaseMap = false,
                 showNationalBorder = prefs[Keys.LAYER_NATIONAL] ?: true,
@@ -270,7 +532,9 @@ class RadarSettingsStore(private val context: Context) {
                 isLightMapTheme = false,
                 isVirazhMode = true,
                 showVirazhFormulas = prefs[Keys.LAYER_VIRAZH_FORMULAS] ?: true,
-                showWeeklyHeatmap = prefs[Keys.LAYER_WEEKLY_HEATMAP] ?: false
+                showWeeklyHeatmap = prefs[Keys.LAYER_WEEKLY_HEATMAP] ?: false,
+                themeMode = currentTheme,
+                showAlertRadiusRing = prefs[Keys.LAYER_ALERT_RADIUS_RING] ?: true
             )
             val next = transform(current)
             prefs[Keys.LAYER_OSM_BASEMAP] = false
@@ -289,6 +553,8 @@ class RadarSettingsStore(private val context: Context) {
             prefs[Keys.LAYER_VIRAZH_MODE] = true
             prefs[Keys.LAYER_VIRAZH_FORMULAS] = next.showVirazhFormulas
             prefs[Keys.LAYER_WEEKLY_HEATMAP] = next.showWeeklyHeatmap
+            prefs[Keys.MAP_THEME_MODE] = next.themeMode.name
+            prefs[Keys.LAYER_ALERT_RADIUS_RING] = next.showAlertRadiusRing
             prefs[Keys.MIGRATED_VIRAZH_V3] = true
             prefs[Keys.MIGRATED_GREEN_FAST_V5] = true
         }

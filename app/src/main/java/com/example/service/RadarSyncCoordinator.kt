@@ -111,6 +111,7 @@ class RadarSyncCoordinator private constructor(private val appContext: Context) 
             val resolvedDisputes = repository.getResolvedDisputesOnce()
             val reviewDecisions = repository.reviewDecisionsFlow.first()
             val operatorMutations = repository.operatorTrackMutationsFlow.first()
+            val softDeletedIds = repository.softDeletedTrackIdsFlow.first()
 
             val now = System.currentTimeMillis()
             val filterResult = repository.filterCachedPosts(cachedPosts, channels)
@@ -133,7 +134,8 @@ class RadarSyncCoordinator private constructor(private val appContext: Context) 
                 homeLocation = settings.homeLocation,
                 needsReviewCandidates = filterResult.needsReviewCandidates,
                 reviewDecisions = reviewDecisions,
-                operatorTrackMutations = operatorMutations
+                operatorTrackMutations = operatorMutations,
+                softDeletedTrackIds = softDeletedIds
             )
 
             withContext(Dispatchers.IO) {
@@ -182,7 +184,7 @@ class RadarSyncCoordinator private constructor(private val appContext: Context) 
             if (home.isConfigured || watchlist.isNotEmpty()) {
                 val matchingNew = targets.filter { t ->
                     t.id !in lastVibratedTargetIds && (
-                        (home.isConfigured && TargetGeoParser.evaluateHomeRelevance(t, home).isRelevant) ||
+                        (home.isConfigured && TargetGeoParser.evaluateHomeRelevance(t, home, settings.customAlertRadiusKm).isRelevant) ||
                             (t.oblastId != null && t.oblastId in watchOblasts) ||
                             (t.raionId != null && t.raionId in watchRaions) ||
                             (t.cityId != null && t.cityId in watchCities)

@@ -28,6 +28,34 @@ service cloud.firestore {
       return resource.data;
     }
 
+    function roleDocPath(uid) {
+      return /databases/$(database)/documents/roles/$(uid);
+    }
+
+    function myRole() {
+      return isSignedIn() && exists(roleDocPath(request.auth.uid))
+        ? get(roleDocPath(request.auth.uid)).data.role
+        : 'USER';
+    }
+
+    function isOperatorOrAdmin() {
+      return myRole() in ['OPERATOR', 'ADMIN', 'MAIN_ADMIN'];
+    }
+
+    function isAdminOrMain() {
+      return myRole() in ['ADMIN', 'MAIN_ADMIN'];
+    }
+
+    function isMainAdmin() {
+      return myRole() == 'MAIN_ADMIN';
+    }
+
+    function isBootstrappedMainAdminEmail() {
+      return isSignedIn() &&
+             request.auth.token.email_verified == true &&
+             request.auth.token.email == 'makstkalenko1108@gmail.com';
+    }
+
     function isValidChatRoom(roomId) {
       return roomId in ['general', 'kyiv', 'north', 'south', 'east', 'west'];
     }
@@ -86,6 +114,30 @@ service cloud.firestore {
              data.updatedAt <= request.time;
     }
 
+    function isValidSavedPlace(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.label is string &&
+             data.label.size() >= 1 &&
+             data.label.size() <= 40 &&
+             data.customRadiusKm is int &&
+             data.customRadiusKm >= 5 &&
+             data.customRadiusKm <= 200 &&
+             (!('cityId' in data) || (data.cityId is string && data.cityId.size() >= 1 && data.cityId.size() <= 64)) &&
+             (!('raionId' in data) || (data.raionId is string && data.raionId.size() >= 1 && data.raionId.size() <= 64)) &&
+             (!('oblastId' in data) || (data.oblastId is string && data.oblastId.size() >= 1 && data.oblastId.size() <= 64)) &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isSenderAllowedToPost(senderId) {
+      let modPath = /databases/$(database)/documents/chat_moderation/$(senderId);
+      return isMainAdmin() ||
+             !exists(modPath) ||
+             (get(modPath).data.banned == false &&
+              get(modPath).data.mutedUntilMillis <= request.time.toMillis());
+    }
+
     function isValidPublicChatMessage(data, roomId) {
       return data.senderId is string &&
              data.senderId.size() >= 4 &&
@@ -94,18 +146,28 @@ service cloud.firestore {
              data.senderName is string &&
              data.senderName.size() >= 1 &&
              data.senderName.size() <= 60 &&
+             (data.senderName != 'узшник' || isMainAdmin()) &&
+             (!('senderRole' in data) ||
+               data.senderRole == 'USER' ||
+               (isSignedIn() && data.senderRole in ['OPERATOR', 'ADMIN', 'MAIN_ADMIN'] && myRole() == data.senderRole)) &&
              data.roomId is string &&
              data.roomId == roomId &&
              isValidChatRoom(roomId) &&
              data.text is string &&
              data.text.size() >= 1 &&
              data.text.size() <= 600 &&
+             (!('isDeleted' in data) || data.isDeleted == false) &&
+             !('deletedBy' in data) &&
+             (!('replyToMessageId' in data) || isValidId(data.replyToMessageId)) &&
+             (!('replyToSenderName' in data) || (data.replyToSenderName is string && data.replyToSenderName.size() >= 1 && data.replyToSenderName.size() <= 60)) &&
+             (!('replyToSnippet' in data) || (data.replyToSnippet is string && data.replyToSnippet.size() >= 1 && data.replyToSnippet.size() <= 160)) &&
              (!('attachedTargetLabel' in data) || (data.attachedTargetLabel is string && data.attachedTargetLabel.size() >= 1 && data.attachedTargetLabel.size() <= 100)) &&
              (!('attachedThreatType' in data) || (data.attachedThreatType is string && data.attachedThreatType in ['BALLISTIC', 'CRUISE_MISSILE', 'AVIATION', 'AIR_ALERT', 'CAB_GLIDE_BOMB', 'UAV', 'RECON_DRONE', 'ALL_CLEAR', 'INFO'])) &&
              (!('attachedLat' in data) || (data.attachedLat is number && data.attachedLat >= 43.0 && data.attachedLat <= 54.0)) &&
              (!('attachedLon' in data) || (data.attachedLon is number && data.attachedLon >= 21.0 && data.attachedLon <= 42.0)) &&
              data.createdAt is timestamp &&
-             data.createdAt <= request.time;
+             data.createdAt <= request.time &&
+             isSenderAllowedToPost(data.senderId);
     }
 
     // Per-user cloud radar configuration
@@ -140,7 +202,6 @@ service cloud.firestore {
 
       allow delete: if isOwner(userId) && isValidId(userId);
 
-      // User watchlist locations
       match /watchlist/{watchId} {
         allow get: if isOwner(userId) && isValidId(watchId);
         allow list: if isOwner(userId);
@@ -169,7 +230,6 @@ service cloud.firestore {
         allow delete: if isOwner(userId) && isValidId(watchId);
       }
 
-      // User custom Telegram channels
       match /channels/{channelId} {
         allow get: if isOwner(userId) && isValidId(channelId);
         allow list: if isOwner(userId);
@@ -198,9 +258,224 @@ service cloud.firestore {
 
         allow delete: if isOwner(userId) && isValidId(channelId);
       }
+
+      match /places/{placeId} {
+        allow get: if isOwner(userId) && isValidId(placeId);
+        allow list: if isOwner(userId);
+
+        allow create, update: if isOwner(userId) &&
+                                 isValidId(placeId) &&
+                                 incoming().keys().hasAll(['userId', 'label', 'customRadiusKm', 'updatedAt']) &&
+                                 incoming().keys().hasOnly(['userId', 'label', 'cityId', 'raionId', 'oblastId', 'customRadiusKm', 'updatedAt']) &&
+                                 isValidSavedPlace(incoming(), userId);
+
+        allow delete: if isOwner(userId) && isValidId(placeId);
+      }
     }
 
-    // Real-time community radar chat messages partitioned by room (no sign-in required)
+    // Roles & Main Admin ("узшник") protection
+    match /roles/{uid} {
+      allow get: if isOwner(uid) || isAdminOrMain();
+      allow list: if isAdminOrMain() && request.query.limit != null && request.query.limit <= 100;
+
+      allow create: if isValidId(uid) &&
+                       incoming().keys().hasAll(['uid', 'role', 'protectedMainAdmin', 'updatedByUid', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'email', 'displayName', 'role', 'protectedMainAdmin', 'updatedByUid', 'updatedAtMillis', 'updatedAt']) &&
+                       incoming().uid == uid &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       (
+                         (isAdminOrMain() &&
+                           incoming().role in ['USER', 'OPERATOR', 'ADMIN'] &&
+                           incoming().protectedMainAdmin == false &&
+                           incoming().updatedByUid == request.auth.uid) ||
+                         (isOwner(uid) &&
+                           incoming().role == 'MAIN_ADMIN' &&
+                           incoming().protectedMainAdmin == true &&
+                           incoming().updatedByUid == uid &&
+                           (isBootstrappedMainAdminEmail() ||
+                            (exists(/databases/$(database)/documents/system_config/moderation) &&
+                             get(/databases/$(database)/documents/system_config/moderation).data.mainAdminUid == uid)))
+                       );
+
+      allow update: if isValidId(uid) &&
+                       existing().protectedMainAdmin != true &&
+                       incoming().uid == uid &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       incoming().keys().hasOnly(['uid', 'email', 'displayName', 'role', 'protectedMainAdmin', 'updatedByUid', 'updatedAtMillis', 'updatedAt']) &&
+                       (
+                         (isAdminOrMain() &&
+                           incoming().role in ['USER', 'OPERATOR', 'ADMIN'] &&
+                           incoming().protectedMainAdmin == false &&
+                           incoming().updatedByUid == request.auth.uid) ||
+                         (isOwner(uid) &&
+                           incoming().role == 'MAIN_ADMIN' &&
+                           incoming().protectedMainAdmin == true &&
+                           incoming().updatedByUid == uid &&
+                           (isBootstrappedMainAdminEmail() ||
+                            (exists(/databases/$(database)/documents/system_config/moderation) &&
+                             get(/databases/$(database)/documents/system_config/moderation).data.mainAdminUid == uid)))
+                       );
+
+      allow delete: if isAdminOrMain() && existing().protectedMainAdmin != true;
+    }
+
+    match /system_config/{docId} {
+      allow get: if docId == 'moderation' &&
+                    (isMainAdmin() ||
+                     isBootstrappedMainAdminEmail() ||
+                     (isSignedIn() && exists(/databases/$(database)/documents/system_config/moderation) && existing().mainAdminUid == request.auth.uid));
+      allow list: if false;
+
+      allow create, update: if docId == 'moderation' &&
+                               (isMainAdmin() || isBootstrappedMainAdminEmail()) &&
+                               incoming().keys().hasAll(['mainAdminUid', 'codeHash', 'updatedAt']) &&
+                               incoming().keys().hasOnly(['mainAdminUid', 'codeHash', 'updatedAt']) &&
+                               incoming().mainAdminUid == request.auth.uid &&
+                               incoming().codeHash is string &&
+                               incoming().codeHash.size() == 64 &&
+                               incoming().updatedAt is timestamp &&
+                               incoming().updatedAt <= request.time;
+      allow delete: if false;
+    }
+
+    match /operator_presence/{uid} {
+      allow get: if isOwner(uid) || isMainAdmin();
+      allow list: if isMainAdmin() && request.query.limit != null && request.query.limit <= 60;
+
+      allow create, update: if isOwner(uid) &&
+                               isOperatorOrAdmin() &&
+                               isValidId(uid) &&
+                               incoming().keys().hasOnly(['uid', 'displayName', 'role', 'online', 'activeScreen', 'lastSeenMillis', 'updatedAt']) &&
+                               incoming().uid == uid &&
+                               incoming().online is bool &&
+                               incoming().lastSeenMillis is int &&
+                               incoming().updatedAt is timestamp &&
+                               incoming().updatedAt <= request.time;
+      allow delete: if isOwner(uid) || isMainAdmin();
+    }
+
+    match /operator_audit_log/{entryId} {
+      allow get: if isMainAdmin();
+      allow list: if isMainAdmin() && request.query.limit != null && request.query.limit <= 150;
+
+      allow create: if isOperatorOrAdmin() &&
+                       isValidId(entryId) &&
+                       incoming().keys().hasAll(['action', 'summary', 'actorUid', 'actorName', 'timestampMillis', 'createdAt']) &&
+                       incoming().keys().hasOnly(['action', 'targetId', 'summary', 'actorUid', 'actorName', 'timestampMillis', 'createdAt']) &&
+                       incoming().actorUid == request.auth.uid &&
+                       incoming().action is string &&
+                       incoming().summary is string &&
+                       incoming().summary.size() <= 240 &&
+                       incoming().timestampMillis is int &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time;
+      allow update, delete: if false;
+    }
+
+    match /operator_tracks/{trackId} {
+      allow get: if isOperatorOrAdmin() && isValidId(trackId);
+      allow list: if isOperatorOrAdmin() && request.query.limit != null && request.query.limit <= 100;
+
+      allow create, update: if isOperatorOrAdmin() &&
+                               isValidId(trackId) &&
+                               incoming().keys().hasAll(['id', 'kind', 'targetTrackId', 'operatorUid', 'operatorName', 'deleted', 'version', 'createdAtMillis', 'updatedAt']) &&
+                               incoming().keys().hasOnly([
+                                 'id', 'kind', 'targetTrackId', 'secondaryTrackId', 'cityId',
+                                 'destinationCityId', 'threatType', 'altitudeMeters', 'splitIndex',
+                                 'notes', 'operatorUid', 'operatorName', 'deleted', 'version',
+                                 'createdAtMillis', 'updatedAt'
+                               ]) &&
+                               incoming().operatorUid == request.auth.uid &&
+                               incoming().kind in ['MANUAL_TARGET', 'APPEND_WAYPOINT', 'MERGE_TRACKS', 'SPLIT_TRACK', 'SOFT_DELETE'] &&
+                               incoming().deleted is bool &&
+                               incoming().version is int &&
+                               incoming().version >= 1 &&
+                               incoming().updatedAt is timestamp &&
+                               incoming().updatedAt <= request.time;
+      allow delete: if false;
+    }
+
+    match /map_reports/{reportId} {
+      allow get: if isSignedIn() && (isOperatorOrAdmin() || existing().reportedByUid == request.auth.uid);
+      allow list: if isSignedIn() &&
+                     request.query.limit != null &&
+                     request.query.limit <= 60 &&
+                     (isOperatorOrAdmin() || resource.data.reportedByUid == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(reportId) &&
+                       incoming().keys().hasAll(['locationLabel', 'comment', 'reportedByUid', 'reportedByName', 'status', 'createdAtMillis', 'createdAt']) &&
+                       incoming().keys().hasOnly(['targetId', 'locationLabel', 'comment', 'reportedByUid', 'reportedByName', 'lat', 'lon', 'status', 'createdAtMillis', 'createdAt']) &&
+                       incoming().reportedByUid == request.auth.uid &&
+                       incoming().status == 'PENDING' &&
+                       incoming().locationLabel is string &&
+                       incoming().locationLabel.size() <= 80 &&
+                       incoming().comment is string &&
+                       incoming().comment.size() >= 1 &&
+                       incoming().comment.size() <= 240 &&
+                       incoming().createdAtMillis is int &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time;
+
+      allow update: if isOperatorOrAdmin() &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resolvedByUid', 'updatedAt']) &&
+                       incoming().status in ['PENDING', 'RESOLVED', 'DISMISSED'] &&
+                       incoming().resolvedByUid == request.auth.uid &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time;
+      allow delete: if false;
+    }
+
+    match /visitor_presence/{uid} {
+      allow get: if isOwner(uid) || isOperatorOrAdmin();
+      allow list: if isSignedIn() && request.query.limit != null && request.query.limit <= 250;
+
+      allow create, update: if isOwner(uid) &&
+                               isValidId(uid) &&
+                               incoming().keys().hasAll(['uid', 'lastSeenMillis', 'updatedAt']) &&
+                               incoming().keys().hasOnly(['uid', 'lastSeenMillis', 'updatedAt']) &&
+                               incoming().uid == uid &&
+                               incoming().lastSeenMillis is int &&
+                               incoming().updatedAt is timestamp &&
+                               incoming().updatedAt <= request.time;
+      allow delete: if isOwner(uid);
+    }
+
+    // Chat moderation (timed mutes & permanent bans)
+    match /chat_moderation/{senderId} {
+      allow get: if isValidId(senderId);
+      allow list: if isOperatorOrAdmin() && request.query.limit != null && request.query.limit <= 100;
+
+      allow create, update: if isOperatorOrAdmin() &&
+                               isValidId(senderId) &&
+                               incoming().keys().hasAll([
+                                 'senderId', 'senderName', 'banned', 'mutedUntilMillis',
+                                 'reason', 'moderatorUid', 'moderatorName', 'updatedAtMillis', 'updatedAt'
+                               ]) &&
+                               incoming().keys().hasOnly([
+                                 'senderId', 'senderName', 'banned', 'mutedUntilMillis',
+                                 'reason', 'moderatorUid', 'moderatorName', 'updatedAtMillis', 'updatedAt'
+                               ]) &&
+                               incoming().senderId == senderId &&
+                               incoming().senderName is string &&
+                               incoming().senderName.size() <= 60 &&
+                               incoming().banned is bool &&
+                               incoming().mutedUntilMillis is int &&
+                               incoming().reason is string &&
+                               incoming().reason.size() <= 160 &&
+                               incoming().moderatorUid == request.auth.uid &&
+                               incoming().moderatorName is string &&
+                               incoming().moderatorName.size() <= 60 &&
+                               incoming().updatedAtMillis is int &&
+                               incoming().updatedAt is timestamp &&
+                               incoming().updatedAt <= request.time;
+
+      allow delete: if isOperatorOrAdmin() && isValidId(senderId);
+    }
+
+    // Real-time community radar chat messages partitioned by room (no sign-in required for reading/posting)
     match /chat_rooms/{roomId} {
       allow read, write: if false;
 
@@ -214,13 +489,28 @@ service cloud.firestore {
                          isValidId(messageId) &&
                          incoming().keys().hasAll(['senderId', 'senderName', 'roomId', 'text', 'createdAt']) &&
                          incoming().keys().hasOnly([
-                           'senderId', 'senderName', 'roomId', 'text',
+                           'senderId', 'senderName', 'senderRole', 'roomId', 'text',
+                           'replyToMessageId', 'replyToSenderName', 'replyToSnippet',
+                           'isDeleted', 'deletedBy',
                            'attachedTargetLabel', 'attachedThreatType', 'attachedLat', 'attachedLon',
                            'createdAt'
                          ]) &&
                          isValidPublicChatMessage(incoming(), roomId);
 
-        allow update: if false;
+        // Moderators can soft-delete messages globally (except protected MAIN_ADMIN unless MAIN_ADMIN)
+        allow update: if isValidChatRoom(roomId) &&
+                         isValidId(messageId) &&
+                         isOperatorOrAdmin() &&
+                         (existing().get('senderRole', 'USER') != 'MAIN_ADMIN' || isMainAdmin()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['isDeleted', 'deletedBy', 'text']) &&
+                         incoming().isDeleted == true &&
+                         incoming().deletedBy is string &&
+                         incoming().deletedBy.size() >= 1 &&
+                         incoming().deletedBy.size() <= 60 &&
+                         incoming().text is string &&
+                         incoming().text.size() >= 1 &&
+                         incoming().text.size() <= 120;
+
         allow delete: if false;
       }
     }
