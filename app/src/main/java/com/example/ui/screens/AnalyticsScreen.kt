@@ -439,7 +439,7 @@ fun AnalyticsScreen(
                 ) {
                     if (analytics.topRaions.isEmpty()) {
                         Text(
-                            text = "Статистика по районах накопичується автоматично під час роботи моніторингу (або увімкніть Демо на радарі для прикладу).",
+                            text = "Статистика по районах накопичується автоматично під час роботи моніторингу.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
@@ -536,7 +536,7 @@ fun AnalyticsScreen(
                 ) {
                     if (summary.avgSpeedByType.isEmpty() && summary.avgAltitudeByType.isEmpty()) {
                         Text(
-                            text = "Швидкість і висота з'являться після фіксації маршрутів або в Демо-режимі.",
+                            text = "Швидкість і висота з'являться після фіксації активних маршрутів.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )

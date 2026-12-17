@@ -1,17 +1,25 @@
 package com.example
 
 import com.example.data.geo.CityGazetteerData
+import com.example.data.geo.LatLon
 import com.example.data.geo.OblastPolygonsData
 import com.example.data.geo.RaionBoundariesData
+import com.example.data.geo.UkrainianHighwaysData
 import com.example.data.local.CachedPostEntity
+import com.example.data.local.HistoricalEventEntity
 import com.example.data.model.ChannelCategory
 import com.example.data.model.LiveRegionAlert
+import com.example.data.model.RadarTarget
 import com.example.data.model.RegionAlertState
+import com.example.data.model.TargetSourceKind
 import com.example.data.model.TelegramChannelInfo
 import com.example.data.model.ThreatType
 import com.example.data.telegram.AutonomousTelegramFilterEngine
 import com.example.data.telegram.DefaultChannelsCatalog
+import com.example.data.telegram.FilterRejectionReason
 import com.example.data.telegram.TargetGeoParser
+import com.example.data.telegram.TrackingConfig
+import com.example.ui.components.computeTargetMotionState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -400,13 +408,18 @@ class TargetGeoParserTest {
     }
 
     @Test
-    fun showcaseMessagesProduceValidTargetsAndMixedAlertStates() {
+    fun multipleChannelReportsProduceValidTargetsAndMixedAlertStates() {
         val now = 1_700_000_000_000L
-        val msgs = TargetGeoParser.generateShowcaseMessages(now)
-        assertTrue(msgs.any { it.channelUsername == "ukrainealarmsignal" })
+        val msgs = listOf(
+            TargetGeoParser.parseMessage("s1", "abk_monitor", "ABK_MONITOR", null, "3х БпЛА в районі Бровари, курс на Київ", now - 60_000L),
+            TargetGeoParser.parseMessage("s2", "kpszsu", "ПС ЗСУ", null, "Крилата ракета через Біла Церква, курс на Житомир", now - 40_000L),
+            TargetGeoParser.parseMessage("s3", "abk_monitor", "ABK_MONITOR", null, "Пуск балістики з Криму у напрямку Дніпро", now - 25_000L),
+            TargetGeoParser.parseMessage("s4", "ukrainealarmsignal", "єТривога", null, "Повітряна тривога! Київська область", now - 20_000L),
+            TargetGeoParser.parseMessage("s5", "abk_monitor", "ABK_MONITOR", null, "2х БпЛА в районі Миргород, курс на Полтава", now - 15_000L)
+        )
         val fusion = TargetGeoParser.fuseTargets(
             messages = msgs,
-            channelWeights = mapOf("ukrainealarmsignal" to 1.65f, "abk_monitor" to 2.0f),
+            channelWeights = mapOf("ukrainealarmsignal" to 1.65f, "abk_monitor" to 2.0f, "kpszsu" to 1.8f),
             nowMillis = now,
             retentionMinutes = 35
         )
@@ -1225,7 +1238,50 @@ class TargetGeoParserTest {
     @Test
     fun analyticsEngineComputesHeatmapCorridorsTopRaionsSummaryAndTimeline() {
         val now = 1_700_000_000_000L
-        val events = com.example.data.repository.AnalyticsEngine.generateDemoHistoricalEvents(now)
+        val events = listOf(
+            HistoricalEventEntity(
+                id = "ev1",
+                trackId = "trk_uav_1",
+                threatType = ThreatType.UAV.name,
+                eventKind = "TRACK",
+                quantity = 3,
+                lat = 50.511,
+                lon = 30.790,
+                headingDegrees = 250f,
+                speedKmh = 185,
+                altitudeMeters = 280,
+                oblastId = "kyiv",
+                raionId = "r_kyiv_brovary",
+                cityId = "brovary",
+                locationLabel = "Бровари",
+                destinationLabel = "Київ",
+                sourceChannel = "abk_monitor",
+                sourceKind = TargetSourceKind.AUTO_ROBOT.name,
+                summary = "БпЛА Бровари -> Київ",
+                timestampMillis = now - 3_600_000L
+            ),
+            HistoricalEventEntity(
+                id = "ev2",
+                trackId = "trk_bal_1",
+                threatType = ThreatType.BALLISTIC.name,
+                eventKind = "EXPLOSION_IMPACT",
+                quantity = 1,
+                lat = 50.4501,
+                lon = 30.5234,
+                headingDegrees = 315f,
+                speedKmh = 2800,
+                altitudeMeters = 4000,
+                oblastId = "kyiv_city",
+                raionId = null,
+                cityId = "kyiv",
+                locationLabel = "Київ",
+                destinationLabel = null,
+                sourceChannel = "kpszsu",
+                sourceKind = TargetSourceKind.AUTO_ROBOT.name,
+                summary = "Вибух у Києві",
+                timestampMillis = now - 2_000_000L
+            )
+        )
         val snapshot = com.example.data.repository.AnalyticsEngine.computeAnalyticsSnapshot(events, now)
 
         assertTrue("Expected 7d heatmap points", snapshot.heatmapPoints.isNotEmpty())
@@ -1242,6 +1298,143 @@ class TargetGeoParserTest {
         assertTrue("Expected reconstructed timeline targets", timelineTargets.isNotEmpty())
         assertEquals("abk4308_tyv", com.example.ui.RadarViewModel.OPERATOR_ACCESS_CODE)
     }
+
+    @Test
+    fun newsOrAftermathFilterRejectsCasualtyNewsAndAcceptsLiveBallisticWarning() {
+        val now = 1_700_000_000_000L
+        val channel = TelegramChannelInfo(
+            username = "abk_monitor",
+            title = "ABK_MONITOR",
+            category = ChannelCategory.NATIONAL,
+            isEnabled = true
+        )
+        val posts = listOf(
+            CachedPostEntity(
+                id = "news_1",
+                channelUsername = "abk_monitor",
+                channelTitle = "ABK_MONITOR",
+                rawText = "Через балістичний удар у Києві загинули двоє людей, рятувальники ДСНС гасять пожежу",
+                timestampMillis = now - 60_000L
+            ),
+            CachedPostEntity(
+                id = "live_1",
+                channelUsername = "abk_monitor",
+                channelTitle = "ABK_MONITOR",
+                rawText = "Балістика на Київ! Усі в укриття!",
+                timestampMillis = now - 30_000L
+            )
+        )
+        val result = AutonomousTelegramFilterEngine.processBatch(
+            posts = posts,
+            channels = listOf(channel),
+            referenceNowMillis = now
+        )
+        assertEquals(1, result.parsedMessages.size)
+        assertEquals("live_1", result.parsedMessages.first().id)
+        assertEquals(ThreatType.BALLISTIC, result.parsedMessages.first().threatType)
+
+        assertEquals(1, result.rejectedMessages.size)
+        assertEquals("news_1", result.rejectedMessages.first().id)
+        assertEquals(FilterRejectionReason.NEWS_OR_AFTERMATH.name, result.rejectedMessages.first().reasonCode)
+    }
+
+    @Test
+    fun parsesKyivMicrodistrictsHighwaysAndCorridorDisambiguation() {
+        val now = 1_700_000_000_000L
+        val sovkyMsg = TargetGeoParser.parseMessage(
+            id = "md_1",
+            channelUsername = "chyste_nebo_kyiv",
+            channelTitle = "Чисте небо",
+            regionHint = "kyiv_city",
+            rawText = "БпЛА на Совках, курс на Теремки",
+            timestampMillis = now - 30_000L
+        )
+        assertEquals("kyiv_sovky", sovkyMsg.cityId)
+        assertEquals("kyiv_teremky", sovkyMsg.targetCityId)
+
+        val highwayMsg = TargetGeoParser.parseMessage(
+            id = "hw_1",
+            channelUsername = "abk_monitor",
+            channelTitle = "ABK_MONITOR",
+            regionHint = null,
+            rawText = "Шахед біля траси М-06, рух на захід",
+            timestampMillis = now - 20_000L
+        )
+        assertEquals(ThreatType.UAV, highwayMsg.threatType)
+        assertNotNull(highwayMsg.coordinate)
+        assertTrue(highwayMsg.cityNameRu?.contains("М-06") == true)
+
+        val corridorMsg = TargetGeoParser.parseMessage(
+            id = "cor_1",
+            channelUsername = "kpszsu",
+            channelTitle = "ПС ЗСУ",
+            regionHint = null,
+            rawText = "Крилата ракета Львів -> Хмельницький",
+            timestampMillis = now - 10_000L
+        )
+        assertEquals("lviv", corridorMsg.cityId)
+        assertEquals("khmelnytskyi", corridorMsg.targetCityId)
+        assertNotNull(corridorMsg.headingDegrees)
+    }
+
+    @Test
+    fun deadReckoningExtrapolatesGrowsUncertaintyStopsOnFallingAndClampsAtBorder() {
+        val now = 1_700_000_000_000L
+        val target = RadarTarget(
+            id = "trk_dr_1",
+            threatType = ThreatType.UAV,
+            quantity = 1,
+            coordinate = LatLon(50.4501, 30.5234),
+            oblastId = "kyiv_city",
+            raionId = null,
+            cityId = "kyiv",
+            locationLabel = "Київ",
+            destinationLabel = "Житомир",
+            headingDegrees = 270f,
+            headingLabel = "→ Житомир",
+            firstSeenMillis = now - 180_000L,
+            lastSeenMillis = now - 120_000L, // 2 minutes stale
+            confidence = 0.9f,
+            corroboratingChannels = listOf("abk_monitor"),
+            latestSummary = "БпЛА курс на Житомир",
+            calculatedSpeedKmh = 180
+        )
+
+        val activeExtra = computeTargetMotionState(target, 0f, animate = true, nowMillis = now)
+        assertTrue(activeExtra.isExtrapolated)
+        assertTrue(activeExtra.isDashedExtrapolated)
+        assertFalse(activeExtra.isUnknownPosition)
+        assertTrue(activeExtra.uncertaintyRadiusKm > TrackingConfig.UNCERTAINTY_BASE_KM)
+        assertTrue("Target moving west should decrease longitude", activeExtra.coord.lon < target.coordinate.lon)
+
+        val fallingStopped = computeTargetMotionState(
+            target.copy(isFalling = true),
+            0f,
+            animate = true,
+            nowMillis = now
+        )
+        assertFalse(fallingStopped.isExtrapolated)
+        assertEquals(target.coordinate, fallingStopped.coord)
+
+        val unknownOld = computeTargetMotionState(
+            target.copy(lastSeenMillis = now - (TrackingConfig.EXTRAPOLATION_MAX_AGE_MS + 60_000L)),
+            0f,
+            animate = true,
+            nowMillis = now
+        )
+        assertTrue(unknownOld.isUnknownPosition)
+
+        val borderTarget = target.copy(
+            coordinate = LatLon(51.45, 23.68),
+            headingDegrees = 270f,
+            calculatedSpeedKmh = 600,
+            lastSeenMillis = now - 300_000L
+        )
+        val clamped = computeTargetMotionState(borderTarget, 0f, animate = true, nowMillis = now)
+        assertTrue(clamped.exitedBorder)
+        assertTrue(UkrainianHighwaysData.isInsideUkraineBounds(clamped.coord))
+    }
 }
+
 
 

@@ -18,17 +18,18 @@ kyiv_sviatoshynskyi	Святошин	Святошин	kyiv_city	r_kyiv_sviatoshy
 kyiv_akademmistechko	Академгородок	Академмістечко	kyiv_city	r_kyiv_sviatoshynskyi	50.465	30.354	VILLAGE	2.4	академгородок,академмістечко,біличі,новобіличі
 kyiv_borshchahivka	Борщаговка	Борщагівка	kyiv_city	r_kyiv_sviatoshynskyi	50.432	30.376	VILLAGE	2.8	борщаговка,борщагівка,борщагівці,борщаговке,південна борщагівка
 kyiv_solomianskyi	Соломенка	Солом'янка	kyiv_city	r_kyiv_solomianskyi	50.428	30.468	DISTRICT_TOWN	3.0	солом'янський,соломенский,солом'янці,соломенке,караваєві дачі
-kyiv_zhuliany	Жуляны	Жуляни	kyiv_city	r_kyiv_solomianskyi	50.402	30.443	VILLAGE	2.5	жуляни,жуляны,аеропорт київ,відрадний
-kyiv_holosiivskyi	Голосеево	Голосієво	kyiv_city	r_kyiv_holosiivskyi	50.391	30.506	DISTRICT_TOWN	3.4	голосіївський,голосеевский,голосієві,деміївка
-kyiv_teremky	Теремки	Теремки	kyiv_city	r_kyiv_holosiivskyi	50.368	30.453	VILLAGE	2.6	теремках,теремки-1,теремки-2,феофанія
+kyiv_sovky	Совки	Совки	kyiv_city	r_kyiv_solomianskyi	50.415	30.483	VILLAGE	2.0	совки,совках,совкам,на совках,у совках,совок
+kyiv_zhuliany	Жуляны	Жуляни	kyiv_city	r_kyiv_solomianskyi	50.402	30.443	VILLAGE	2.5	жуляни,жуляны,аеропорт київ,відрадний,відрадному
+kyiv_holosiivskyi	Голосеево	Голосієво	kyiv_city	r_kyiv_holosiivskyi	50.391	30.506	DISTRICT_TOWN	3.4	голосіївський,голосеевский,голосієві,голосієво,деміївка,деміївці
+kyiv_teremky	Теремки	Теремки	kyiv_city	r_kyiv_holosiivskyi	50.368	30.453	VILLAGE	2.6	теремки,теремках,теремків,на теремках,теремки-1,теремки-2,феофанія
 kyiv_korchuvate	Корчеватое	Корчувате	kyiv_city	r_kyiv_holosiivskyi	50.356	30.548	VILLAGE	2.5	корчувате,корчеватое,конча-заспа,пирогів
-kyiv_pozniaky	Позняки	Позняки	kyiv_city	r_kyiv_darnytskyi	50.399	30.633	DISTRICT_TOWN	2.6	позняках,позняки,дарницький,дарницкий
-kyiv_osokorky	Осокорки	Осокорки	kyiv_city	r_kyiv_darnytskyi	50.378	30.618	VILLAGE	2.6	осокорках,осокорки
+kyiv_pozniaky	Позняки	Позняки	kyiv_city	r_kyiv_darnytskyi	50.399	30.633	DISTRICT_TOWN	2.6	позняки,позняках,на позняках,дарницький,дарницкий,дарниця
+kyiv_osokorky	Осокорки	Осокорки	kyiv_city	r_kyiv_darnytskyi	50.378	30.618	VILLAGE	2.6	осокорки,осокорках,на осокорках
 kyiv_kharkivskyi_masyv	Харьковский массив	Харківський масив	kyiv_city	r_kyiv_darnytskyi	50.408	30.659	VILLAGE	2.4	харківський масив,харьковский массив,червоний хутір
 kyiv_bortnychi	Бортничи	Бортничі	kyiv_city	r_kyiv_darnytskyi	50.375	30.692	VILLAGE	2.6	бортничах,бортничі
 kyiv_dniprovskyi	Дарница (Левобережная)	Дніпровський р-н (Лівобережна)	kyiv_city	r_kyiv_dniprovskyi	50.452	30.602	DISTRICT_TOWN	3.2	дніпровський р-н,лівобережна,левобережная,лівобережний,левобережный,гідропарк
 kyiv_dvrz	ДВРЗ	ДВРЗ	kyiv_city	r_kyiv_dniprovskyi	50.452	30.668	VILLAGE	2.2	дврз,стара дарниця
-kyiv_rusanivka	Русановка	Русанівка	kyiv_city	r_kyiv_dniprovskyi	50.438	30.594	VILLAGE	2.0	русанівці,русановке,березняки,березняках
+kyiv_rusanivka	Русановка	Русанівка	kyiv_city	r_kyiv_dniprovskyi	50.438	30.594	VILLAGE	2.0	русанівка,русановка,русанівці,русановке,березняки,березняках,на березняках
 kyiv_voskresenka	Воскресенка	Воскресенка	kyiv_city	r_kyiv_dniprovskyi	50.483	30.602	VILLAGE	2.4	воскресенці,воскресенке,райдужний,радужный
 kyiv_troieshchyna	Троещина	Троєщина	kyiv_city	r_kyiv_desnianskyi	50.522	30.612	DISTRICT_TOWN	3.6	троєщина,троещина,троєщину,троещину,троєщині,троещине,на троєщині,на троещине,деснянський,деснянский
 kyiv_lisovyi_masyv	Лесной массив	Лісовий масив	kyiv_city	r_kyiv_desnianskyi	50.473	30.635	VILLAGE	2.4	лісовий масив,лесной массив,биківня,быковня

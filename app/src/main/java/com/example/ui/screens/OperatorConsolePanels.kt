@@ -66,6 +66,7 @@ import com.example.data.geo.CityGazetteerData
 import com.example.data.model.MapErrorReport
 import com.example.data.model.NeedsReviewMessageItem
 import com.example.data.model.RadarTarget
+import com.example.data.model.RejectedMessageItem
 import com.example.data.model.ReviewStatus
 import com.example.data.model.ThreatType
 import com.example.ui.RadarUiState
@@ -91,7 +92,8 @@ internal fun OperatorNeedsReviewTab(
     onConfirmNeedsReview: (String, CityBoundary, String?, ThreatType?) -> Unit,
     onDismissNeedsReview: (String) -> Unit,
     onParseWithAi: (NeedsReviewMessageItem) -> Unit,
-    onResolveMapReport: (String, String) -> Unit
+    onResolveMapReport: (String, String) -> Unit,
+    onForcePromoteRejected: (RejectedMessageItem) -> Unit = {}
 ) {
     val pendingReviews = remember(uiState.needsReviewMessages) {
         uiState.needsReviewMessages.filter { it.status == ReviewStatus.PENDING }
@@ -179,6 +181,101 @@ internal fun OperatorNeedsReviewTab(
                     onResolve = { onResolveMapReport(report.id, "RESOLVED") },
                     onDismiss = { onResolveMapReport(report.id, "DISMISSED") }
                 )
+            }
+        }
+
+        item {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Відхилені системою (новини / шум) (${uiState.rejectedMessages.size})",
+                style = MaterialTheme.typography.titleSmall,
+                color = TextSecondary,
+                fontWeight = FontWeight.Bold
+            )
+        }
+
+        if (uiState.rejectedMessages.isEmpty()) {
+            item {
+                Surface(
+                    color = RadarSurfaceElevated,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, RadarBorderSubtle),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Відхилених новинних чи шумових постів зараз немає.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
+            }
+        } else {
+            items(uiState.rejectedMessages.take(30), key = { "rej_${it.id}" }) { rej ->
+                RejectedMessageCard(
+                    item = rej,
+                    onForcePromote = { onForcePromoteRejected(rej) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RejectedMessageCard(
+    item: RejectedMessageItem,
+    onForcePromote: () -> Unit
+) {
+    Surface(
+        color = RadarSurfaceElevated,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, RadarBorderSubtle)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "@${item.channelUsername} • ${formatTimeHm(item.timestampMillis)}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = RadarCyan,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Surface(
+                    color = ThreatUavAmber.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(6.dp),
+                    border = BorderStroke(1.dp, ThreatUavAmber.copy(alpha = 0.45f))
+                ) {
+                    Text(
+                        text = item.reasonLabelUk.ifBlank { item.reasonCode },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ThreatUavAmber,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
+            Text(
+                text = item.rawText,
+                style = MaterialTheme.typography.bodySmall,
+                color = TextPrimary,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis
+            )
+            OutlinedButton(
+                onClick = onForcePromote,
+                border = BorderStroke(1.dp, RadarGreen.copy(alpha = 0.65f)),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("force_promote_rejected_${item.id}")
+            ) {
+                Icon(Icons.Default.Check, contentDescription = null, tint = RadarGreen, modifier = Modifier.size(14.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Усе ж ціль", color = RadarGreen, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
             }
         }
     }

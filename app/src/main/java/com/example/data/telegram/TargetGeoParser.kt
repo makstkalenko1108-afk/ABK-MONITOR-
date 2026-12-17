@@ -6,6 +6,7 @@ import com.example.data.geo.GeoMath
 import com.example.data.geo.LatLon
 import com.example.data.geo.OblastPolygonsData
 import com.example.data.geo.RaionBoundariesData
+import com.example.data.geo.UkrainianHighwaysData
 import com.example.data.model.DisputeResolutionStatus
 import com.example.data.model.DisputedMessageItem
 import com.example.data.model.HomeLocation
@@ -47,6 +48,15 @@ object TrackingConfig {
     const val AVIATION_MAX_SPEED_KMH: Double = 1600.0
     const val BALLISTIC_MAX_SPEED_KMH: Double = 4500.0
 
+    // Dead-reckoning & smooth motion parameters
+    const val EXTRAPOLATION_START_AFTER_MS: Long = 25_000L
+    const val EXTRAPOLATION_DASHED_AFTER_MS: Long = 90_000L
+    const val EXTRAPOLATION_MAX_AGE_MS: Long = 18 * 60_000L
+    const val UNCERTAINTY_BASE_KM: Double = 2.0
+    const val UNCERTAINTY_GROWTH_KM_PER_MIN: Double = 0.65
+    const val TURN_RATE_MAX_DEG_PER_SEC: Float = 18f
+    const val CATCHUP_LERP_FACTOR: Double = 0.16
+
     fun maxTrackSpeedKmh(
         threatType: ThreatType,
         isReactiveUav: Boolean = false,
@@ -60,6 +70,20 @@ object TrackingConfig {
         threatType == ThreatType.AVIATION -> AVIATION_MAX_SPEED_KMH
         threatType == ThreatType.BALLISTIC -> BALLISTIC_MAX_SPEED_KMH
         else -> DEFAULT_UAV_MAX_SPEED_KMH
+    }
+
+    fun defaultCruiseSpeedKmh(
+        threatType: ThreatType,
+        isReactiveUav: Boolean = false
+    ): Int = when {
+        threatType == ThreatType.UAV && isReactiveUav -> 360
+        threatType == ThreatType.UAV -> 165
+        threatType == ThreatType.RECON_DRONE -> 115
+        threatType == ThreatType.CRUISE_MISSILE -> 840
+        threatType == ThreatType.CAB_GLIDE_BOMB -> 620
+        threatType == ThreatType.AVIATION -> 920
+        threatType == ThreatType.BALLISTIC -> 3600
+        else -> 165
     }
 }
 
@@ -531,6 +555,7 @@ object TargetGeoParser {
             }
         }
         if (hasOblast) return true
+        if (UkrainianHighwaysData.findHighwayInText(lower) != null) return true
         return findMentionedCities(lower, emptySet()).isNotEmpty()
     }
 
@@ -666,10 +691,19 @@ object TargetGeoParser {
         val mentionedCities = findMentionedCities(lower, preferredOblasts)
         var primaryCity = mentionedCities.firstOrNull()
         var targetCity: CityBoundary? = null
+        val matchedHighway = if (primaryCity == null && explicitlyMatchedRaions.isEmpty()) {
+            UkrainianHighwaysData.findHighwayInText(lower)
+        } else {
+            null
+        }
+        val highwayNearestRaion = matchedHighway?.second?.let { anchor ->
+            RaionBoundariesData.findNearestRaion(anchor, preferredOblasts.firstOrNull())
+        }
 
         val hasAnyExplicitGeo = primaryCity != null ||
             explicitlyMatchedRaions.isNotEmpty() ||
-            explicitlyMatchedOblasts.isNotEmpty()
+            explicitlyMatchedOblasts.isNotEmpty() ||
+            matchedHighway != null
 
         val usableInheritedThreat = inheritedThreatType?.takeIf {
             it != ThreatType.INFO && it != ThreatType.ALL_CLEAR && it != ThreatType.AIR_ALERT
@@ -742,6 +776,7 @@ object TargetGeoParser {
         val rawMatchedOblast = primaryCity?.oblastId?.let { OblastPolygonsData.findOblastById(it) }
             ?: explicitlyMatchedRaions.firstOrNull()?.oblastId?.let { OblastPolygonsData.findOblastById(it) }
             ?: explicitlyMatchedOblasts.firstOrNull()
+            ?: highwayNearestRaion?.oblastId?.let { OblastPolygonsData.findOblastById(it) }
             ?: if (canInheritLocation) inheritedOblastId?.let { OblastPolygonsData.findOblastById(it) } else { null }
                 ?: if (threatType != ThreatType.INFO) regionHint?.let { OblastPolygonsData.findOblastById(it) } else { null }
 
@@ -754,13 +789,15 @@ object TargetGeoParser {
         val mentionedOblastIds = (
             explicitlyMatchedOblasts.map { it.id } +
                 mentionedCities.map { it.oblastId } +
-                explicitlyMatchedRaions.map { it.oblastId }
+                explicitlyMatchedRaions.map { it.oblastId } +
+                listOfNotNull(highwayNearestRaion?.oblastId)
             ).distinct().ifEmpty {
             listOfNotNull(matchedOblast?.id)
         }
 
         val coordinate = primaryCity?.center
             ?: explicitlyMatchedRaions.firstOrNull()?.center
+            ?: matchedHighway?.second
             ?: explicitlyMatchedOblasts.firstOrNull()?.center
             ?: (if (canInheritLocation) inheritedCoordinate else null)
             ?: rawMatchedOblast?.center
@@ -771,12 +808,15 @@ object TargetGeoParser {
             }
 
         val resolvedCityId = primaryCity?.id ?: if (canInheritLocation) inheritedCityId else null
-        val resolvedCityName = primaryCity?.nameUk ?: if (canInheritLocation) inheritedCityName else null
+        val resolvedCityName = primaryCity?.nameUk
+            ?: matchedHighway?.let { "Траса ${it.first.code}" }
+            ?: if (canInheritLocation) inheritedCityName else null
 
         val resolvedRaionId = when {
             primaryCity != null && primaryCity.id != "kyiv" -> primaryCity.raionId
             explicitlyMatchedRaions.isNotEmpty() -> explicitlyMatchedRaions.first().id
             primaryCity != null -> primaryCity.raionId
+            highwayNearestRaion != null -> highwayNearestRaion.id
             canInheritLocation && inheritedRaionId != null -> inheritedRaionId
             else -> coordinate?.let { RaionBoundariesData.findNearestRaion(it, matchedOblast?.id)?.id }
         }
@@ -869,9 +909,28 @@ object TargetGeoParser {
     ): CityBoundary {
         if (candidates.size == 1) return candidates.first()
         candidates.firstOrNull { it.oblastId in preferredOblasts }?.let { return it }
+        // Major regional hub / capital / metropolis wins against small same-name village unless context locks that oblast
+        val majorHub = candidates
+            .filter { it.tier.ordinal <= com.example.data.geo.CityTier.REGIONAL_HUB.ordinal }
+            .minByOrNull { it.tier.ordinal }
         val contextOblasts = contextCities.map { it.oblastId }.toSet()
-        candidates.firstOrNull { it.oblastId in contextOblasts }?.let { return it }
-        // Prefer larger administrative tier / Kyiv Oblast hub if still ambiguous
+        val sameOblastCandidates = candidates.filter { it.oblastId in contextOblasts }
+        if (sameOblastCandidates.isNotEmpty() && majorHub == null) {
+            return sameOblastCandidates.minBy { it.tier.ordinal }
+        }
+        val anchor = contextCities.lastOrNull()
+        if (anchor != null) {
+            return candidates.minWith(
+                compareBy<CityBoundary> { cand ->
+                    // Score tier prominence combined with corridor distance plausibility from anchor
+                    val tierPenalty = cand.tier.ordinal * 45.0
+                    val distKm = GeoMath.distanceKm(anchor.center, cand.center)
+                    val sameOblastBonus = if (cand.oblastId == anchor.oblastId && majorHub == null) -55.0 else 0.0
+                    tierPenalty + distKm * 0.25 + sameOblastBonus
+                }.thenBy { if (it.oblastId == "kyiv_oblast" || it.oblastId == "kyiv_city") 0 else 1 }
+            )
+        }
+        if (majorHub != null) return majorHub
         return candidates.minWith(
             compareBy<CityBoundary> { it.tier.ordinal }
                 .thenBy { if (it.oblastId == "kyiv_oblast" || it.oblastId == "kyiv_city") 0 else 1 }
@@ -2440,37 +2499,5 @@ object TargetGeoParser {
     ): Boolean {
         val homeCityId = home.cityId ?: return false
         return target.targetCityId != null && target.targetCityId == homeCityId
-    }
-
-    fun generateShowcaseMessages(nowMillis: Long): List<ParsedTelegramMessage> {
-        val scenarios = listOf(
-            1 to "ukrainealarmsignal" to "Загроза балістики з Курська у напрямку Суми та Полтава!",
-            1 to "ukrainealarmsignal" to "РБпЛА в районі Київ, курс на Ірпінь!",
-            1 to "ukrainealarmsignal" to "🟡 Загроза БпЛА в Сумський район та Конотопський район!",
-            1 to "ukrainealarmsignal" to "🔴 Повітряна тривога в Ізюмський район, Куп'янський район, Покровський район, Краматорський район, Запорізький район!",
-            1 to "ukrainealarmsignal" to "🟡 Загроза БпЛА: Харківський район та Богодухівський район",
-            1 to "abk_monitor" to "2х БпЛА в районі Куп'янськ, курс на Харків",
-            2 to "abk_monitor" to "3х БпЛА над Слов'янськ -> Покровськ -> Павлоград",
-            1 to "abk_monitor" to "Крилата ракета в районі Краматорськ, курс на Дніпро!",
-            1 to "abk_monitor" to "Крилата ракета в районі Херсон, курс на Миколаїв!",
-            2 to "abk_monitor" to "2х БпЛА з боку Очаків у напрямку Одеса",
-            2 to "ukrainealarmsignal" to "🔴 Повітряна тривога в Донецька область та Запорізька область",
-            3 to "abk_monitor" to "2х ударних БпЛА у районі Кременчук, курс на Черкаси",
-            4 to "abk_monitor" to "Розвід-БпЛА Орлан у районі Кривий Ріг",
-            6 to "ukrainealarmsignal" to "🟢 Відбій тривоги в Львівська область, чисто"
-        )
-        return scenarios.mapIndexed { idx, (meta, text) ->
-            val (minsAgo, ch) = meta
-            val chTitle = "ABK_MONITOR"
-            parseMessage(
-                id = "demo_abk_$idx",
-                channelUsername = ch,
-                channelTitle = chTitle,
-                regionHint = null,
-                rawText = text,
-                timestampMillis = nowMillis - minsAgo * 60_000L,
-                isSimulated = true
-            )
-        }
     }
 }

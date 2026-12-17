@@ -22,8 +22,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.geo.GeoMath
 import com.example.data.geo.LatLon
+import com.example.data.geo.UkrainianHighwaysData
+import com.example.data.model.CorridorStat
 import com.example.data.model.RadarTarget
 import com.example.data.model.ThreatType
+import com.example.data.model.TrackStatus
+import com.example.data.telegram.TrackingConfig
 import com.example.ui.theme.InterFontFamily
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.RadarAmber
@@ -169,20 +173,119 @@ internal fun computeCameraProjection(
 internal data class TargetMotionState(
     val coord: LatLon,
     val headingDeg: Float?,
-    val opacity: Float
+    val opacity: Float,
+    val isExtrapolated: Boolean = false,
+    val isDashedExtrapolated: Boolean = false,
+    val uncertaintyRadiusKm: Double = 0.0,
+    val isUnknownPosition: Boolean = false,
+    val exitedBorder: Boolean = false
 )
 
-private fun easeInOutCubic(t: Float): Float {
-    val c = t.coerceIn(0f, 1f)
-    return if (c < 0.5f) 4f * c * c * c else 1f - ((-2f * c + 2f).let { it * it * it } / 2f)
+internal fun projectCoordinate(origin: LatLon, headingDeg: Float, distanceKm: Double): LatLon {
+    if (distanceKm <= 0.001) return origin
+    val bearingRad = Math.toRadians(headingDeg.toDouble())
+    val angularDist = distanceKm / 6371.0
+    val lat1 = Math.toRadians(origin.lat)
+    val lon1 = Math.toRadians(origin.lon)
+
+    val sinLat1 = sin(lat1)
+    val cosLat1 = cos(lat1)
+    val sinAd = sin(angularDist)
+    val cosAd = cos(angularDist)
+
+    val lat2 = kotlin.math.asin((sinLat1 * cosAd + cosLat1 * sinAd * cos(bearingRad)).coerceIn(-1.0, 1.0))
+    val lon2 = lon1 + atan2(
+        sin(bearingRad) * sinAd * cosLat1,
+        cosAd - sinLat1 * sin(lat2)
+    )
+    return LatLon(Math.toDegrees(lat2), Math.toDegrees(lon2))
 }
 
 internal fun computeTargetMotionState(
     target: RadarTarget,
     @Suppress("UNUSED_PARAMETER") globalMotionPhase: Float,
-    @Suppress("UNUSED_PARAMETER") animate: Boolean
+    animate: Boolean,
+    nowMillis: Long = System.currentTimeMillis()
 ): TargetMotionState {
-    return TargetMotionState(target.coordinate, target.headingDegrees, 1f)
+    val heading = target.headingDegrees
+    if (!animate ||
+        target.isDowned ||
+        target.isFalling ||
+        target.status == TrackStatus.STALE ||
+        target.threatType == ThreatType.ALL_CLEAR ||
+        target.threatType == ThreatType.AIR_ALERT ||
+        target.threatType == ThreatType.INFO ||
+        heading == null
+    ) {
+        return TargetMotionState(
+            coord = target.coordinate,
+            headingDeg = heading,
+            opacity = if (target.status == TrackStatus.STALE) 0.45f else 1f
+        )
+    }
+
+    val elapsedMs = (nowMillis - target.lastSeenMillis).coerceAtLeast(0L)
+    val uncertaintyKm = if (elapsedMs >= TrackingConfig.EXTRAPOLATION_START_AFTER_MS) {
+        val cappedMinutes = min(elapsedMs, TrackingConfig.EXTRAPOLATION_MAX_AGE_MS) / 60_000.0
+        TrackingConfig.UNCERTAINTY_BASE_KM + cappedMinutes * TrackingConfig.UNCERTAINTY_GROWTH_KM_PER_MIN
+    } else {
+        0.0
+    }
+
+    if (elapsedMs > TrackingConfig.EXTRAPOLATION_MAX_AGE_MS) {
+        return TargetMotionState(
+            coord = target.coordinate,
+            headingDeg = heading,
+            opacity = 0.40f,
+            isExtrapolated = true,
+            isDashedExtrapolated = true,
+            uncertaintyRadiusKm = uncertaintyKm,
+            isUnknownPosition = true
+        )
+    }
+
+    if (elapsedMs < TrackingConfig.EXTRAPOLATION_START_AFTER_MS) {
+        return TargetMotionState(coord = target.coordinate, headingDeg = heading, opacity = 1f)
+    }
+
+    val rawSpeed = if (target.calculatedSpeedKmh > 0) {
+        target.calculatedSpeedKmh.toDouble()
+    } else {
+        TrackingConfig.defaultCruiseSpeedKmh(target.threatType, target.isReactiveUav).toDouble()
+    }
+    val speedKmh = rawSpeed.coerceAtMost(
+        TrackingConfig.maxTrackSpeedKmh(target.threatType, target.isReactiveUav, target.isHighSpeed)
+    )
+    val extraHours = (elapsedMs - TrackingConfig.EXTRAPOLATION_START_AFTER_MS) / 3_600_000.0
+    val rawDistanceKm = speedKmh * extraHours
+    var candidate = projectCoordinate(target.coordinate, heading, rawDistanceKm)
+    var exitedBorder = false
+    if (!UkrainianHighwaysData.isInsideUkraineBounds(candidate)) {
+        exitedBorder = true
+        var lo = 0.0
+        var hi = rawDistanceKm
+        repeat(7) {
+            val mid = (lo + hi) * 0.5
+            val probe = projectCoordinate(target.coordinate, heading, mid)
+            if (UkrainianHighwaysData.isInsideUkraineBounds(probe)) {
+                lo = mid
+            } else {
+                hi = mid
+            }
+        }
+        candidate = projectCoordinate(target.coordinate, heading, lo)
+    }
+
+    return TargetMotionState(
+        coord = candidate,
+        headingDeg = heading,
+        opacity = if (exitedBorder) 0.50f else 1f,
+        isExtrapolated = true,
+        isDashedExtrapolated = elapsedMs >= TrackingConfig.EXTRAPOLATION_DASHED_AFTER_MS,
+        uncertaintyRadiusKm = uncertaintyKm,
+        isUnknownPosition = false,
+        exitedBorder = exitedBorder
+    )
 }
 
 internal fun computeDisplayCoordinate(
@@ -1453,5 +1556,92 @@ internal fun DrawScope.drawHeatmapOverlay(
         )
     }
 }
+
+internal fun DrawScope.drawUncertaintyCircle(
+    center: Offset,
+    radiusPx: Float,
+    color: Color,
+    dashEffect: PathEffect,
+    alpha: Float = 0.65f
+) {
+    if (radiusPx < 10f || radiusPx > size.maxDimension * 0.85f) return
+    val a = alpha.coerceIn(0.15f, 0.9f)
+    drawCircle(
+        color = color.copy(alpha = 0.06f * a),
+        radius = radiusPx,
+        center = center
+    )
+    drawCircle(
+        color = color.copy(alpha = 0.50f * a),
+        radius = radiusPx,
+        center = center,
+        style = Stroke(width = 1.3f, pathEffect = dashEffect)
+    )
+}
+
+internal fun DrawScope.drawHighwaysLayer(
+    highwayPaths: List<Pair<String, Path>>,
+    invScale: Float,
+    isVirazh: Boolean
+) {
+    if (highwayPaths.isEmpty()) return
+    val haloColor = if (isVirazh) Color(0x3D14532D) else Color(0x401E293B)
+    val roadColor = if (isVirazh) Color(0x9E4ADE80) else Color(0x9E38BDF8)
+    for ((_, roadPath) in highwayPaths) {
+        drawPath(
+            path = roadPath,
+            color = haloColor,
+            style = Stroke(width = 3.2f * invScale, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        drawPath(
+            path = roadPath,
+            color = roadColor,
+            style = Stroke(width = 1.35f * invScale, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+    }
+}
+
+internal fun DrawScope.drawApproachCorridorsLayer(
+    corridors: List<CorridorStat>,
+    kyivScreen: Offset,
+    pxPerKm: Float,
+    isVirazh: Boolean,
+    dashEffect: PathEffect,
+    getLabelLayout: (String) -> TextLayoutResult
+) {
+    if (corridors.isEmpty() || pxPerKm <= 0.04f) return
+    val maxShare = corridors.maxOfOrNull { it.sharePercent }?.coerceAtLeast(1) ?: 1
+    val rayColor = if (isVirazh) Color(0xFF34D399) else Color(0xFFFB923C)
+    for (stat in corridors.take(6)) {
+        val ratio = (stat.sharePercent.toFloat() / maxShare.toFloat()).coerceIn(0.25f, 1f)
+        val distKm = 65f + ratio * 95f
+        val rad = Math.toRadians((stat.azimuthDegrees - 90f).toDouble())
+        val startOffset = Offset(
+            x = kyivScreen.x + (cos(rad) * (distKm * pxPerKm)).toFloat(),
+            y = kyivScreen.y + (sin(rad) * (distKm * pxPerKm)).toFloat()
+        )
+        val endOffset = Offset(
+            x = kyivScreen.x + (cos(rad) * (18f * pxPerKm)).toFloat(),
+            y = kyivScreen.y + (sin(rad) * (18f * pxPerKm)).toFloat()
+        )
+        if (!isInsideCanvas(startOffset, size, 120f) && !isInsideCanvas(endOffset, size, 120f)) continue
+        drawLine(
+            color = rayColor.copy(alpha = 0.25f + ratio * 0.35f),
+            start = startOffset,
+            end = endOffset,
+            strokeWidth = 2.0f + ratio * 2.5f,
+            cap = StrokeCap.Round,
+            pathEffect = dashEffect
+        )
+        val lbl = getLabelLayout("${stat.sectorLabel} ${stat.sharePercent}%")
+        drawCachedPillTag(
+            layout = lbl,
+            anchor = startOffset,
+            accentColor = rayColor,
+            scale = 0.80f
+        )
+    }
+}
+
 
 

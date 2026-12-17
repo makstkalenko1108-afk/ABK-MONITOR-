@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DoNotDisturbOn
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Flag
@@ -116,6 +117,7 @@ fun TargetDetailCard(
     onForecastWithAi: (RadarTarget) -> Unit = {},
     onReportMapError: (RadarTarget) -> Unit = {},
     onSoftDeleteTarget: (RadarTarget) -> Unit = {},
+    onMarkAsNotTarget: (RadarTarget) -> Unit = {},
     onClose: () -> Unit
 ) {
     var nowMillis by remember(target.id) { mutableLongStateOf(System.currentTimeMillis()) }
@@ -435,6 +437,36 @@ fun TargetDetailCard(
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = TextPrimary
+                            )
+                        }
+                    }
+
+                    Surface(
+                        color = ThreatBallisticRed.copy(alpha = 0.12f),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, ThreatBallisticRed.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onMarkAsNotTarget(target) }
+                            .testTag("target_not_target_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DoNotDisturbOn,
+                                contentDescription = "Це не ціль",
+                                tint = ThreatBallisticRed,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Це не ціль",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = ThreatBallisticRed
                             )
                         }
                     }

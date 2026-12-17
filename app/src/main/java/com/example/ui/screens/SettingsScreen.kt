@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -124,7 +125,6 @@ fun SettingsScreen(
     onUpdateRefreshInterval: (Int) -> Unit,
     onUpdateRetentionMinutes: (Int) -> Unit,
     onUpdateVibrateWatchlist: (Boolean) -> Unit,
-    onUpdateDemoMode: (Boolean) -> Unit,
     onUpdateTargetScale: (Float) -> Unit,
     onUpdateAnimateTargetMotion: (Boolean) -> Unit,
     onUpdateAlertSettings: ((AlertSettings) -> AlertSettings) -> Unit,
@@ -1002,9 +1002,9 @@ fun SettingsScreen(
             }
         }
 
-        // 3. Branding & Demo
+        // 3. HUD Branding
         SettingsCard(
-            title = "Назва HUD і Демо-режим",
+            title = "Назва HUD",
             icon = Icons.Default.Settings
         ) {
             OutlinedTextField(
@@ -1023,23 +1023,6 @@ fun SettingsScreen(
                 modifier = Modifier.testTag("save_title_button")
             ) {
                 Text("Зберегти назву", fontWeight = FontWeight.SemiBold)
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Демо-режим (симуляція цілей)", style = MaterialTheme.typography.titleSmall, color = ThreatUavAmber)
-                    Text("Навчальна обстановка для перевірки фільтра по вашому місту та ETA", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                }
-                Switch(
-                    checked = settings.isDemoMode,
-                    onCheckedChange = onUpdateDemoMode,
-                    modifier = Modifier.testTag("demo_mode_switch")
-                )
             }
         }
 
@@ -1076,6 +1059,30 @@ fun SettingsScreen(
                     Text("Імпорт JSON", color = TextPrimary)
                 }
             }
+        }
+
+        // 5. Disclaimer, Privacy & Attribution
+        SettingsCard(
+            title = "Інформація, конфіденційність та джерела",
+            icon = Icons.Default.Shield
+        ) {
+            Text(
+                text = "Важливе застереження: ABK_MONITOR є неофіційним OSINT-інструментом моніторингу. Дані можуть запізнюватися або містити похибку. Завжди керуйтеся офіційними сигналами Повітряних сил ЗСУ, ДСНС та додатком «Повітряна тривога».",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextPrimary
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "Джерела: публічні Telegram-канали моніторингу; межі населених пунктів та укриття © OpenStreetMap contributors (ODbL).",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "Конфіденційність: обране місто, збережені точки та налаштування сповіщень зберігаються локально на пристрої у DataStore/Room. Повідомлення спільного чату синхронізуються через Firebase Firestore.",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
         }
 
         Spacer(modifier = Modifier.height(20.dp))

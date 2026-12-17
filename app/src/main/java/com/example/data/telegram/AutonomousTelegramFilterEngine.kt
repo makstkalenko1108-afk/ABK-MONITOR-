@@ -3,15 +3,17 @@ package com.example.data.telegram
 import com.example.data.local.CachedPostEntity
 import com.example.data.model.AutonomousFilterStats
 import com.example.data.model.ParsedTelegramMessage
+import com.example.data.model.RejectedMessageItem
 import com.example.data.model.TelegramChannelInfo
 import com.example.data.model.ThreatType
 
-enum class FilterRejectionReason {
-    CHANNEL_DISABLED,
-    NOISE_PROMO,
-    RETROSPECTIVE_SUMMARY,
-    NO_THREAT_KEYWORD,
-    NO_GEO_MATCH
+enum class FilterRejectionReason(val labelUk: String) {
+    CHANNEL_DISABLED("Канал вимкнено"),
+    NOISE_PROMO("Реклама / збір"),
+    RETROSPECTIVE_SUMMARY("Підсумкове зведення"),
+    NEWS_OR_AFTERMATH("Новина / Наслідки атаки"),
+    NO_THREAT_KEYWORD("Немає ознак повітряної загрози"),
+    NO_GEO_MATCH("Не знайдено прив'язки на карті")
 }
 
 data class FilterPostDecision(
@@ -19,13 +21,15 @@ data class FilterPostDecision(
     val rejectionReason: FilterRejectionReason? = null,
     val segments: List<ParsedTelegramMessage> = emptyList(),
     val matchedKeywords: List<String> = emptyList(),
-    val unlocatedCandidates: List<ParsedTelegramMessage> = emptyList()
+    val unlocatedCandidates: List<ParsedTelegramMessage> = emptyList(),
+    val bestRejectedCandidate: ParsedTelegramMessage? = null
 )
 
 data class AutonomousFilterBatchResult(
     val parsedMessages: List<ParsedTelegramMessage>,
     val stats: AutonomousFilterStats,
-    val needsReviewCandidates: List<ParsedTelegramMessage> = emptyList()
+    val needsReviewCandidates: List<ParsedTelegramMessage> = emptyList(),
+    val rejectedMessages: List<RejectedMessageItem> = emptyList()
 )
 
 /**
@@ -56,6 +60,23 @@ object AutonomousTelegramFilterEngine {
     private val retrospectivePluralCountRegex = Regex(
         """(?:збито|знищено|сбито|уничтожено|подавлено)\s+\d{2,}\s*(?:бпла|шахед|шахід|дрон|ракет|ціл|цел)|(?:із|из)\s+\d+\s+(?:бпла|шахед|ракет)""",
         RegexOption.IGNORE_CASE
+    )
+
+    private val newsAftermathTokens = listOf(
+        "загинул", "загиблих", "загинув", "загинула", "погиб", "постраждал", "пострадавш",
+        "поранен", "ранен", "травмован", "жертв", "руйнуван", "зруйнован", "разрушен",
+        "пошкоджен", "поврежден", "ушкоджен", "рятувальник", "спасател", "дснс", "гсчс",
+        "пожеж", "пожар", "наслідк", "последств", "ліквідац", "ликвидац",
+        "після удару", "после удара", "після атаки", "после атаки",
+        "через балістичн", "через ракетн", "через атаку", "через удар",
+        "внаслідок удар", "внаслідок атак", "в результате удар", "в результате атак",
+        "повідомив", "повідомляє", "сообщил", "сообщает", "мер міста", "голова ова", "начальник ова"
+    )
+
+    private val strictLiveFlightTokens = listOf(
+        "курс", "курсом", "летит", "летять", "прямує", "прямують", "наближа",
+        "в повітрі", "в воздухе", "пуск ", "пуски ", "зліт ", "взлет ",
+        "у бік", "в сторону", "напрямок на", "направление на", "->", "→"
     )
 
     private val liveTakedownTokens = listOf(
@@ -131,13 +152,25 @@ object AutonomousTelegramFilterEngine {
         return false
     }
 
+    fun isNewsOrAftermathReport(lower: String): Boolean {
+        val hasAftermathSignal = newsAftermathTokens.any { lower.contains(it) }
+        if (!hasAftermathSignal) return false
+        val hasStrictLiveFlight = strictLiveFlightTokens.any { lower.contains(it) }
+        val hasExplicitActiveAlert = lower.contains("повітряна тривога") ||
+            lower.contains("воздушная тревога") ||
+            lower.contains("оголошено тривогу") ||
+            lower.contains("нова ціль") ||
+            lower.contains("повторна тривога")
+        return !hasStrictLiveFlight && !hasExplicitActiveAlert
+    }
+
     fun isLiveTakedownText(lower: String): Boolean {
-        if (isBatchRetrospectiveSummary(lower)) return false
+        if (isBatchRetrospectiveSummary(lower) || isNewsOrAftermathReport(lower)) return false
         return liveTakedownTokens.any { lower.contains(it) }
     }
 
     fun isLiveTacticalSignalText(lower: String): Boolean {
-        if (isBatchRetrospectiveSummary(lower)) return false
+        if (isBatchRetrospectiveSummary(lower) || isNewsOrAftermathReport(lower)) return false
         return liveFallingTokens.any { lower.contains(it) } ||
             livePvoTokens.any { lower.contains(it) } ||
             liveExplosionTokens.any { lower.contains(it) }
@@ -159,6 +192,7 @@ object AutonomousTelegramFilterEngine {
         val channelMap = channels.associateBy { it.username.lowercase() }
         val parsedMessages = mutableListOf<ParsedTelegramMessage>()
         val needsReviewCandidates = mutableListOf<ParsedTelegramMessage>()
+        val rejectedMessages = mutableListOf<RejectedMessageItem>()
         val keywordCounts = mutableMapOf<String, Int>()
         var filteredNoiseCount = 0
         var splitClausesCount = 0
@@ -261,6 +295,21 @@ object AutonomousTelegramFilterEngine {
                 }
             } else {
                 filteredNoiseCount++
+                val reason = decision.rejectionReason ?: FilterRejectionReason.NO_THREAT_KEYWORD
+                if (!isAuthAlertChannel && reason != FilterRejectionReason.CHANNEL_DISABLED) {
+                    rejectedMessages.add(
+                        RejectedMessageItem(
+                            id = post.id,
+                            channelUsername = post.channelUsername,
+                            channelTitle = ch?.title ?: post.channelTitle,
+                            rawText = cleanedPreview,
+                            timestampMillis = post.timestampMillis,
+                            reasonCode = reason.name,
+                            reasonLabelUk = reason.labelUk,
+                            parsedCandidate = decision.bestRejectedCandidate
+                        )
+                    )
+                }
             }
         }
 
@@ -280,7 +329,10 @@ object AutonomousTelegramFilterEngine {
                 activePopularChannelsCount = activePopular,
                 topMatchedKeywords = topKeywords
             ),
-            needsReviewCandidates = needsReviewCandidates.sortedByDescending { it.timestampMillis }
+            needsReviewCandidates = needsReviewCandidates.sortedByDescending { it.timestampMillis },
+            rejectedMessages = rejectedMessages
+                .sortedByDescending { it.timestampMillis }
+                .take(60)
         )
     }
 
@@ -318,6 +370,25 @@ object AutonomousTelegramFilterEngine {
             return FilterPostDecision(accepted = false, rejectionReason = FilterRejectionReason.NOISE_PROMO)
         }
 
+        // 1b. Відсіюємо новини про наслідки / постраждалих / загиблих без активної цілі в повітрі
+        if (isNewsOrAftermathReport(lowerFull)) {
+            val candidate = TargetGeoParser.parseMessage(
+                id = id,
+                channelUsername = channelUsername,
+                channelTitle = channelTitle,
+                regionHint = regionHint,
+                rawText = cleanedText,
+                timestampMillis = timestampMillis,
+                isSimulated = isSimulated,
+                replyToPostId = replyToPostId
+            )
+            return FilterPostDecision(
+                accepted = false,
+                rejectionReason = FilterRejectionReason.NEWS_OR_AFTERMATH,
+                bestRejectedCandidate = candidate
+            )
+        }
+
         // 2. Розбиваємо багаторядкові зведення на незалежні сегменти цілей (якщо їх кілька)
         val candidateClauses = extractActionableClauses(cleanedText)
 
@@ -325,14 +396,21 @@ object AutonomousTelegramFilterEngine {
         val unlocatedCandidates = mutableListOf<ParsedTelegramMessage>()
         val collectedKeywords = LinkedHashSet<String>()
         var lastRejection: FilterRejectionReason? = null
+        var lastRejectedParsed: ParsedTelegramMessage? = null
 
         candidateClauses.forEachIndexed { idx, clauseText ->
             val clauseLower = clauseText.lowercase()
             val clauseLiveAction = liveThreatActionTokens.any { clauseLower.contains(it) } ||
                 isLiveTacticalSignalText(clauseLower)
             val isSummary = isBatchRetrospectiveSummary(clauseLower)
+            val isNews = isNewsOrAftermathReport(clauseLower)
             val isLiveTakedown = isLiveTakedownText(clauseLower)
             val hasExplicitClear = clauseLower.contains("відбій") || clauseLower.contains("отбой")
+
+            if (isNews) {
+                lastRejection = FilterRejectionReason.NEWS_OR_AFTERMATH
+                return@forEachIndexed
+            }
 
             if (isSummary && !clauseLiveAction && !hasExplicitClear) {
                 lastRejection = FilterRejectionReason.RETROSPECTIVE_SUMMARY
@@ -366,6 +444,7 @@ object AutonomousTelegramFilterEngine {
                 collectedKeywords.addAll(parsed.matchedKeywords)
             } else {
                 lastRejection = actionable
+                lastRejectedParsed = parsed
                 if (actionable == FilterRejectionReason.NO_GEO_MATCH &&
                     !isSummary &&
                     !isPromo &&
@@ -387,7 +466,8 @@ object AutonomousTelegramFilterEngine {
             return FilterPostDecision(
                 accepted = false,
                 rejectionReason = lastRejection ?: FilterRejectionReason.NO_THREAT_KEYWORD,
-                unlocatedCandidates = unlocatedCandidates
+                unlocatedCandidates = unlocatedCandidates,
+                bestRejectedCandidate = lastRejectedParsed
             )
         }
 

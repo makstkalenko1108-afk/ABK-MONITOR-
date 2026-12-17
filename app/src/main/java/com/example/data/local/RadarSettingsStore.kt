@@ -54,9 +54,9 @@ class RadarSettingsStore(private val context: Context) {
         val REFRESH_INTERVAL = intPreferencesKey("refresh_interval_sec")
         val RETENTION_MINUTES = intPreferencesKey("retention_minutes")
         val VIBRATE_WATCHLIST = booleanPreferencesKey("vibrate_watchlist")
-        val DEMO_MODE = booleanPreferencesKey("demo_mode")
         val TARGET_SCALE = floatPreferencesKey("target_scale")
         val ANIMATE_TARGET_MOTION = booleanPreferencesKey("animate_target_motion")
+        val HUD_COLLAPSED = booleanPreferencesKey("hud_collapsed")
 
         val HOME_CITY_ID = stringPreferencesKey("home_city_id")
         val HOME_RAION_ID = stringPreferencesKey("home_raion_id")
@@ -80,6 +80,8 @@ class RadarSettingsStore(private val context: Context) {
         val LAYER_CITY_BORDERS = booleanPreferencesKey("layer_city_borders")
         val LAYER_CITY_LABELS = booleanPreferencesKey("layer_city_labels")
         val LAYER_RIVERS_GRID = booleanPreferencesKey("layer_rivers_grid")
+        val LAYER_HIGHWAYS = booleanPreferencesKey("layer_highways")
+        val LAYER_APPROACH_CORRIDORS = booleanPreferencesKey("layer_approach_corridors")
         val LAYER_VECTORS = booleanPreferencesKey("layer_vectors")
         val LAYER_ALERT_FILLS = booleanPreferencesKey("layer_alert_fills")
         val LAYER_PREDICTION_CONES = booleanPreferencesKey("layer_prediction_cones")
@@ -169,7 +171,6 @@ class RadarSettingsStore(private val context: Context) {
             },
             targetRetentionMinutes = prefs[Keys.RETENTION_MINUTES] ?: 35,
             vibrateOnWatchlistThreat = prefs[Keys.VIBRATE_WATCHLIST] ?: true,
-            isDemoMode = prefs[Keys.DEMO_MODE] ?: false,
             targetScale = (prefs[Keys.TARGET_SCALE] ?: 1.45f).coerceIn(0.8f, 2.2f),
             animateTargetMotion = prefs[Keys.ANIMATE_TARGET_MOTION] ?: true,
             homeLocation = homeLocation,
@@ -177,6 +178,7 @@ class RadarSettingsStore(private val context: Context) {
             savedPlaces = savedPlaces,
             appLanguage = appLanguage,
             economyModeEnabled = prefs[Keys.ECONOMY_MODE] ?: false,
+            isHudCollapsed = prefs[Keys.HUD_COLLAPSED] ?: true,
             lastSafeCheckInMillis = prefs[Keys.LAST_SAFE_CHECKIN_MILLIS]?.takeIf { it > 0L },
             lastSeenChangelogVersion = prefs[Keys.LAST_SEEN_CHANGELOG_VERSION] ?: 0,
             layers = MapLayersConfig(
@@ -185,10 +187,12 @@ class RadarSettingsStore(private val context: Context) {
                 showOblastBorders = prefs[Keys.LAYER_OBLASTS] ?: true,
                 showRaionBorders = prefs[Keys.LAYER_RAIONS] ?: true,
                 showCityBoundaries = prefs[Keys.LAYER_CITY_BORDERS] ?: false,
-                showCityLabels = prefs[Keys.LAYER_CITY_LABELS] ?: false,
+                showCityLabels = prefs[Keys.LAYER_CITY_LABELS] ?: true,
                 showRiversAndGrid = prefs[Keys.LAYER_RIVERS_GRID] ?: true,
+                showHighways = prefs[Keys.LAYER_HIGHWAYS] ?: false,
+                showApproachCorridors = prefs[Keys.LAYER_APPROACH_CORRIDORS] ?: false,
                 showTrajectoryVectors = prefs[Keys.LAYER_VECTORS] ?: true,
-                showAlertFills = false,
+                showAlertFills = prefs[Keys.LAYER_ALERT_FILLS] ?: false,
                 showPredictionCones = prefs[Keys.LAYER_PREDICTION_CONES] ?: true,
                 isLightMapTheme = false,
                 isVirazhMode = true,
@@ -433,8 +437,8 @@ class RadarSettingsStore(private val context: Context) {
         context.radarDataStore.edit { it[Keys.VIBRATE_WATCHLIST] = enabled }
     }
 
-    suspend fun updateDemoMode(enabled: Boolean) {
-        context.radarDataStore.edit { it[Keys.DEMO_MODE] = enabled }
+    suspend fun updateHudCollapsed(collapsed: Boolean) {
+        context.radarDataStore.edit { it[Keys.HUD_COLLAPSED] = collapsed }
     }
 
     suspend fun updateTargetScale(scale: Float) {
@@ -524,10 +528,12 @@ class RadarSettingsStore(private val context: Context) {
                 showOblastBorders = prefs[Keys.LAYER_OBLASTS] ?: true,
                 showRaionBorders = prefs[Keys.LAYER_RAIONS] ?: true,
                 showCityBoundaries = prefs[Keys.LAYER_CITY_BORDERS] ?: false,
-                showCityLabels = prefs[Keys.LAYER_CITY_LABELS] ?: false,
+                showCityLabels = prefs[Keys.LAYER_CITY_LABELS] ?: true,
                 showRiversAndGrid = prefs[Keys.LAYER_RIVERS_GRID] ?: true,
+                showHighways = prefs[Keys.LAYER_HIGHWAYS] ?: false,
+                showApproachCorridors = prefs[Keys.LAYER_APPROACH_CORRIDORS] ?: false,
                 showTrajectoryVectors = prefs[Keys.LAYER_VECTORS] ?: true,
-                showAlertFills = false,
+                showAlertFills = prefs[Keys.LAYER_ALERT_FILLS] ?: false,
                 showPredictionCones = prefs[Keys.LAYER_PREDICTION_CONES] ?: true,
                 isLightMapTheme = false,
                 isVirazhMode = true,
@@ -544,8 +550,10 @@ class RadarSettingsStore(private val context: Context) {
             prefs[Keys.LAYER_CITY_BORDERS] = next.showCityBoundaries
             prefs[Keys.LAYER_CITY_LABELS] = next.showCityLabels
             prefs[Keys.LAYER_RIVERS_GRID] = next.showRiversAndGrid
+            prefs[Keys.LAYER_HIGHWAYS] = next.showHighways
+            prefs[Keys.LAYER_APPROACH_CORRIDORS] = next.showApproachCorridors
             prefs[Keys.LAYER_VECTORS] = next.showTrajectoryVectors
-            prefs[Keys.LAYER_ALERT_FILLS] = false
+            prefs[Keys.LAYER_ALERT_FILLS] = next.showAlertFills
             prefs[Keys.MIGRATED_NO_ALERT_FILLS_V4] = true
             prefs[Keys.LAYER_PREDICTION_CONES] = next.showPredictionCones
             prefs[Keys.LAYER_LIGHT_MAP_THEME] = false

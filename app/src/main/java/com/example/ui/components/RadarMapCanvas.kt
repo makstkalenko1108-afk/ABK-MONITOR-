@@ -56,6 +56,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.geo.CityBoundary
+import com.example.data.geo.CityGazetteerData
+import com.example.data.geo.CityTier
 import com.example.data.geo.GeoMath
 import com.example.data.geo.LatLon
 import com.example.data.geo.OblastBoundary
@@ -63,6 +65,8 @@ import com.example.data.geo.OblastPolygonsData
 import com.example.data.geo.OsmBoundaryCache
 import com.example.data.geo.RaionBoundariesData
 import com.example.data.geo.RaionBoundary
+import com.example.data.geo.UkrainianHighwaysData
+import com.example.data.model.CorridorStat
 import com.example.data.model.HeatmapPoint
 import com.example.data.model.HomeLocation
 import com.example.data.model.HomeRelevance
@@ -133,7 +137,10 @@ import com.example.ui.theme.VirazhWarningFill
 import com.example.ui.theme.VirazhWatchFill
 import com.example.ui.theme.VirazhWater
 import com.example.ui.util.compassDirectionShort
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.hypot
 import kotlin.math.min
@@ -149,7 +156,7 @@ private data class PreparedOblast(
     val path: Path,
     val bounds: Rect,
     val center: Offset,
-    val regionNameLayout: TextLayoutResult
+    val displayRegion: String
 )
 
 private data class PreparedRaion(
@@ -158,7 +165,14 @@ private data class PreparedRaion(
     val path: Path,
     val bounds: Rect,
     val center: Offset,
-    val nameLayout: TextLayoutResult
+    val displayName: String
+)
+
+private data class PreparedCityLabel(
+    val id: String,
+    val nameUk: String,
+    val planarPos: Offset,
+    val tier: CityTier
 )
 
 private data class PreparedTarget(
@@ -177,7 +191,7 @@ private data class PreparedTarget(
 )
 
 private data class NeighborLabelItem(
-    val layout: TextLayoutResult,
+    val name: String,
     val planarPos: Offset
 )
 
@@ -224,6 +238,7 @@ fun RadarMapCanvas(
     customAlertRadiusKm: Int = 35,
     savedPlaces: List<SavedPlace> = emptyList(),
     economyModeEnabled: Boolean = false,
+    approachCorridors: List<CorridorStat> = emptyList(),
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -285,25 +300,138 @@ fun RadarMapCanvas(
         }
     }
 
-    // Pre-build ALL static cartographic Paths, Bounds & TextLayouts; re-builds automatically if OSM geoBoundaries update arrives
-    val staticGeo = remember(textMeasurer, adminGeoSnapshot) {
-        val labelShadow = Shadow(color = Color(0xF0040912), blurRadius = 4f)
+    // Build static cartographic Paths, Bounds & settlement lists off main thread so frame 1 never hits SurfaceSyncGroup 1000ms timeout
+    val staticGeoState = produceState<StaticGeoBundle?>(initialValue = null, adminGeoSnapshot) {
+        value = withContext(Dispatchers.Default) {
+            val seaPts = OblastPolygonsData.seaBasinPolygon.map { toPlanarOffset(it.lat, it.lon) }
+            val (seaPath, _) = buildPolygonPathAndBounds(seaPts)
 
-        val seaPts = OblastPolygonsData.seaBasinPolygon.map { toPlanarOffset(it.lat, it.lon) }
-        val (seaPath, _) = buildPolygonPathAndBounds(seaPts)
+            val natPts = OblastPolygonsData.nationalBorder.map { toPlanarOffset(it.lat, it.lon) }
+            val (natPath, _) = buildPolygonPathAndBounds(natPts)
 
-        val natPts = OblastPolygonsData.nationalBorder.map { toPlanarOffset(it.lat, it.lon) }
-        val (natPath, _) = buildPolygonPathAndBounds(natPts)
+            val waterBodyPaths = OblastPolygonsData.waterBodies.map { poly ->
+                buildPolygonPathAndBounds(poly.map { toPlanarOffset(it.lat, it.lon) })
+            }
 
-        val waterBodyPaths = OblastPolygonsData.waterBodies.map { poly ->
-            buildPolygonPathAndBounds(poly.map { toPlanarOffset(it.lat, it.lon) })
+            val neighborPaths = OblastPolygonsData.neighborBorderLines.map { line ->
+                buildPolylinePath(line.map { toPlanarOffset(it.lat, it.lon) })
+            }
+
+            val neighborLabels = neighborCountryCoords.map { (name, coord) ->
+                NeighborLabelItem(
+                    name = name,
+                    planarPos = toPlanarOffset(coord.lat, coord.lon)
+                )
+            }
+
+            val blackSeaPos = toPlanarOffset(44.45, 31.10)
+            val azovSeaPos = toPlanarOffset(46.02, 36.45)
+
+            val oblasts = OblastPolygonsData.oblasts.map { ob ->
+                val ringsLatLon = adminGeoSnapshot.oblastPolygons[ob.id] ?: listOf(ob.polygon)
+                val planarRings = ringsLatLon.map { ring -> ring.map { toPlanarOffset(it.lat, it.lon) } }
+                val (path, bounds) = buildMultiPolygonPathAndBounds(planarRings)
+                val displayRegion = ob.nameUk
+                    .replace(" область", "")
+                    .replace("м. ", "")
+                    .uppercase()
+                PreparedOblast(
+                    oblast = ob,
+                    planarRings = planarRings,
+                    path = path,
+                    bounds = bounds,
+                    center = toPlanarOffset(ob.center.lat, ob.center.lon),
+                    displayRegion = displayRegion
+                )
+            }
+
+            val raions = RaionBoundariesData.raions.map { rn ->
+                val ringsLatLon = adminGeoSnapshot.raionPolygons[rn.id] ?: listOf(rn.polygon)
+                val planarRings = ringsLatLon.map { ring -> ring.map { toPlanarOffset(it.lat, it.lon) } }
+                val (path, bounds) = buildMultiPolygonPathAndBounds(planarRings)
+                PreparedRaion(
+                    raion = rn,
+                    planarRings = planarRings,
+                    path = path,
+                    bounds = bounds,
+                    center = toPlanarOffset(rn.center.lat, rn.center.lon),
+                    displayName = rn.nameUk.replace(" р-н", "")
+                )
+            }
+
+            val rivers = OblastPolygonsData.majorRivers.map { river ->
+                (river.name == "Дніпро") to buildPolylinePath(river.points.map { toPlanarOffset(it.lat, it.lon) })
+            }
+
+            val highwayPaths = UkrainianHighwaysData.routes.map { route ->
+                route.code to buildPolylinePath(route.points.map { toPlanarOffset(it.lat, it.lon) })
+            }
+            val highwayAnchors = UkrainianHighwaysData.routes.map { route ->
+                val mid = route.points[route.points.size / 2]
+                route.code to toPlanarOffset(mid.lat, mid.lon)
+            }
+
+            val cityLabels = CityGazetteerData.cities
+                .filter { it.oblastId != "kyiv_city" || it.id == "kyiv" }
+                .sortedBy { it.tier.ordinal }
+                .map { c ->
+                    PreparedCityLabel(
+                        id = c.id,
+                        nameUk = c.nameUk,
+                        planarPos = toPlanarOffset(c.center.lat, c.center.lon),
+                        tier = c.tier
+                    )
+                }
+
+            val latGridLines = listOf(45.0, 46.5, 48.0, 49.5, 51.0, 52.5).map { lat ->
+                Triple(
+                    toPlanarOffset(lat, 21.85),
+                    toPlanarOffset(lat, 40.50),
+                    "${lat.toInt()}°N"
+                )
+            }
+            val lonGridLines = listOf(22.0, 25.0, 28.0, 31.0, 34.0, 37.0, 40.0).map { lon ->
+                Triple(
+                    toPlanarOffset(44.20, lon),
+                    toPlanarOffset(52.55, lon),
+                    "${lon.toInt()}°E"
+                )
+            }
+
+            StaticGeoBundle(
+                seaPath = seaPath,
+                nationalBorderPath = natPath,
+                waterBodyPaths = waterBodyPaths,
+                neighborPaths = neighborPaths,
+                neighborLabels = neighborLabels,
+                blackSeaPos = blackSeaPos,
+                azovSeaPos = azovSeaPos,
+                oblasts = oblasts,
+                raions = raions,
+                rivers = rivers,
+                highwayPaths = highwayPaths,
+                highwayAnchors = highwayAnchors,
+                cityLabels = cityLabels,
+                latGridLines = latGridLines,
+                lonGridLines = lonGridLines,
+                ukraineRadarOrigin = toPlanarOffset(48.62, 31.35),
+                kyivCenterPlanar = toPlanarOffset(50.4501, 30.5234),
+                hasOsmOblastPolygons = adminGeoSnapshot.oblastPolygons.size >= 20
+            )
         }
-
-        val neighborPaths = OblastPolygonsData.neighborBorderLines.map { line ->
-            buildPolylinePath(line.map { toPlanarOffset(it.lat, it.lon) })
+    }
+    val staticGeo = staticGeoState.value
+    val labelShadow = remember { Shadow(color = Color(0xF0040912), blurRadius = 4f) }
+    val staticLabelCache = remember(textMeasurer) { HashMap<String, TextLayoutResult>(320) }
+    fun getStaticLabelLayout(key: String, text: String, style: TextStyle): TextLayoutResult {
+        return staticLabelCache[key] ?: textMeasurer.measure(text = text, style = style).also {
+            if (staticLabelCache.size < 450) {
+                staticLabelCache[key] = it
+            }
         }
-
-        val neighborStyle = TextStyle(
+    }
+    val neighborStyle = remember(labelShadow) {
+        TextStyle(
             fontFamily = JetBrainsMonoFontFamily,
             fontWeight = FontWeight.Medium,
             fontSize = 8.5.sp,
@@ -311,14 +439,9 @@ fun RadarMapCanvas(
             color = TextMuted.copy(alpha = 0.50f),
             shadow = labelShadow
         )
-        val neighborLabels = neighborCountryCoords.map { (name, coord) ->
-            NeighborLabelItem(
-                layout = textMeasurer.measure(name, neighborStyle),
-                planarPos = toPlanarOffset(coord.lat, coord.lon)
-            )
-        }
-
-        val seaStyle = TextStyle(
+    }
+    val seaStyle = remember(labelShadow) {
+        TextStyle(
             fontFamily = JetBrainsMonoFontFamily,
             fontWeight = FontWeight.Medium,
             fontSize = 9.0.sp,
@@ -326,12 +449,9 @@ fun RadarMapCanvas(
             color = TextMuted.copy(alpha = 0.34f),
             shadow = labelShadow
         )
-        val blackSeaLabel = textMeasurer.measure("ЧОРНЕ МОРЕ", seaStyle)
-        val azovSeaLabel = textMeasurer.measure("АЗОВСЬКЕ МОРЕ", seaStyle)
-        val blackSeaPos = toPlanarOffset(44.45, 31.10)
-        val azovSeaPos = toPlanarOffset(46.02, 36.45)
-
-        val oblastNameStyle = TextStyle(
+    }
+    val oblastNameStyle = remember(labelShadow) {
+        TextStyle(
             fontFamily = InterFontFamily,
             fontWeight = FontWeight.SemiBold,
             fontSize = 9.2.sp,
@@ -339,89 +459,60 @@ fun RadarMapCanvas(
             color = TextMuted,
             shadow = labelShadow
         )
-        val oblasts = OblastPolygonsData.oblasts.map { ob ->
-            val ringsLatLon = adminGeoSnapshot.oblastPolygons[ob.id] ?: listOf(ob.polygon)
-            val planarRings = ringsLatLon.map { ring -> ring.map { toPlanarOffset(it.lat, it.lon) } }
-            val (path, bounds) = buildMultiPolygonPathAndBounds(planarRings)
-            val displayRegion = ob.nameUk
-                .replace(" область", "")
-                .replace("м. ", "")
-                .uppercase()
-            PreparedOblast(
-                oblast = ob,
-                planarRings = planarRings,
-                path = path,
-                bounds = bounds,
-                center = toPlanarOffset(ob.center.lat, ob.center.lon),
-                regionNameLayout = textMeasurer.measure(displayRegion, oblastNameStyle)
-            )
-        }
-
-        val raionNameStyle = TextStyle(
+    }
+    val raionNameStyle = remember(labelShadow) {
+        TextStyle(
             fontFamily = InterFontFamily,
             fontWeight = FontWeight.Medium,
             fontSize = 8.6.sp,
             color = TextMuted,
             shadow = labelShadow
         )
-        val raions = RaionBoundariesData.raions.map { rn ->
-            val ringsLatLon = adminGeoSnapshot.raionPolygons[rn.id] ?: listOf(rn.polygon)
-            val planarRings = ringsLatLon.map { ring -> ring.map { toPlanarOffset(it.lat, it.lon) } }
-            val (path, bounds) = buildMultiPolygonPathAndBounds(planarRings)
-            PreparedRaion(
-                raion = rn,
-                planarRings = planarRings,
-                path = path,
-                bounds = bounds,
-                center = toPlanarOffset(rn.center.lat, rn.center.lon),
-                nameLayout = textMeasurer.measure(rn.nameUk.replace(" р-н", ""), raionNameStyle)
-            )
-        }
-
-        val rivers = OblastPolygonsData.majorRivers.map { river ->
-            (river.name == "Дніпро") to buildPolylinePath(river.points.map { toPlanarOffset(it.lat, it.lon) })
-        }
-
-        val gridStyle = TextStyle(
+    }
+    val gridStyle = remember {
+        TextStyle(
             fontFamily = JetBrainsMonoFontFamily,
             fontWeight = FontWeight.Medium,
             fontSize = 8.sp,
             color = TextMuted.copy(alpha = 0.62f)
         )
-        val latGridLines = listOf(45.0, 46.5, 48.0, 49.5, 51.0, 52.5).map { lat ->
-            Triple(
-                toPlanarOffset(lat, 21.85),
-                toPlanarOffset(lat, 40.50),
-                textMeasurer.measure("${lat.toInt()}°N", gridStyle)
-            )
-        }
-        val lonGridLines = listOf(22.0, 25.0, 28.0, 31.0, 34.0, 37.0, 40.0).map { lon ->
-            Triple(
-                toPlanarOffset(44.20, lon),
-                toPlanarOffset(52.55, lon),
-                textMeasurer.measure("${lon.toInt()}°E", gridStyle)
-            )
-        }
-
-        StaticGeoBundle(
-            seaPath = seaPath,
-            nationalBorderPath = natPath,
-            waterBodyPaths = waterBodyPaths,
-            neighborPaths = neighborPaths,
-            neighborLabels = neighborLabels,
-            blackSeaLabel = blackSeaLabel,
-            azovSeaLabel = azovSeaLabel,
-            blackSeaPos = blackSeaPos,
-            azovSeaPos = azovSeaPos,
-            oblasts = oblasts,
-            raions = raions,
-            rivers = rivers,
-            latGridLines = latGridLines,
-            lonGridLines = lonGridLines,
-            ukraineRadarOrigin = toPlanarOffset(48.62, 31.35),
-            hasOsmOblastPolygons = adminGeoSnapshot.oblastPolygons.size >= 20
+    }
+    val highwayTagStyle = remember {
+        TextStyle(
+            fontFamily = JetBrainsMonoFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 8.sp,
+            color = TextPrimary
         )
     }
+    val cityMajorStyle = remember(labelShadow) {
+        TextStyle(
+            fontFamily = InterFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 9.5.sp,
+            color = TextPrimary.copy(alpha = 0.90f),
+            shadow = labelShadow
+        )
+    }
+    val cityTownStyle = remember(labelShadow) {
+        TextStyle(
+            fontFamily = InterFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 8.4.sp,
+            color = TextSecondary.copy(alpha = 0.85f),
+            shadow = labelShadow
+        )
+    }
+    val cityVillageStyle = remember(labelShadow) {
+        TextStyle(
+            fontFamily = InterFontFamily,
+            fontWeight = FontWeight.Normal,
+            fontSize = 7.6.sp,
+            color = TextMuted.copy(alpha = 0.82f),
+            shadow = labelShadow
+        )
+    }
+    val occupiedCityRects = remember { ArrayList<Rect>(48) }
 
     val scaleBarCache = remember(textMeasurer) { ScaleBarLayoutCache(textMeasurer) }
     val clusterBadgeCache = remember(textMeasurer) { ClusterBadgeLayoutCache(textMeasurer) }
@@ -883,25 +974,29 @@ fun RadarMapCanvas(
                             return@detectTapGestures
                         }
 
+                        val geo = staticGeo
                         val planarTap = proj.toPlanar(tap)
-                        if (currentLayers.showRaionBorders) {
-                            val hitKyivDistrict = staticGeo.raions.firstOrNull { pr ->
-                                pr.raion.oblastId == "kyiv_city" && containsAnyPlanar(pr.planarRings, pr.bounds, planarTap)
+                        if (geo != null) {
+                            if (currentLayers.showRaionBorders) {
+                                // Skip kyiv_city districts so individual Kyiv districts never highlight or capture taps
+                                val hitRaion = geo.raions.firstOrNull { pr ->
+                                    pr.raion.oblastId != "kyiv_city" &&
+                                        containsAnyPlanar(pr.planarRings, pr.bounds, planarTap)
+                                }
+                                if (hitRaion != null) {
+                                    currentOnRaionTap(hitRaion.raion)
+                                    return@detectTapGestures
+                                }
                             }
-                            val hitRaion = hitKyivDistrict ?: staticGeo.raions.firstOrNull { pr ->
-                                containsAnyPlanar(pr.planarRings, pr.bounds, planarTap)
-                            }
-                            if (hitRaion != null) {
-                                currentOnRaionTap(hitRaion.raion)
-                                return@detectTapGestures
-                            }
-                        }
 
-                        val hitOblast = staticGeo.oblasts.firstOrNull { po ->
-                            containsAnyPlanar(po.planarRings, po.bounds, planarTap)
-                        }
-                        if (hitOblast != null) {
-                            currentOnOblastTap(hitOblast.oblast)
+                            val hitOblast = geo.oblasts.firstOrNull { po ->
+                                containsAnyPlanar(po.planarRings, po.bounds, planarTap)
+                            }
+                            if (hitOblast != null) {
+                                currentOnOblastTap(hitOblast.oblast)
+                            } else {
+                                currentOnEmptyTap()
+                            }
                         } else {
                             currentOnEmptyTap()
                         }
@@ -911,6 +1006,7 @@ fun RadarMapCanvas(
     ) {
         // LAYER 1: OSM Tiles + Camera-Transformed Cartography (does NOT redraw on pulse/sweep animation!)
         Canvas(modifier = Modifier.fillMaxSize()) {
+            val geo = staticGeo ?: return@Canvas
             val z = zoomState.floatValue
             val pan = panState.value
             val proj = computeCameraProjection(size, z, pan)
@@ -924,7 +1020,7 @@ fun RadarMapCanvas(
             }) {
                 // 1. Tactical Sea basin gradient
                 drawPath(
-                    path = staticGeo.seaPath,
+                    path = geo.seaPath,
                     brush = Brush.verticalGradient(
                         colors = listOf(themeWater, containerBg),
                         startY = MERCATOR_HEIGHT_RATIO * 0.45f,
@@ -933,8 +1029,8 @@ fun RadarMapCanvas(
                 )
 
                 // 2. Fallback neighboring borders ONLY when OSM oblast boundaries are not loaded yet
-                if (!staticGeo.hasOsmOblastPolygons) {
-                    staticGeo.neighborPaths.forEach { nbPath ->
+                if (!geo.hasOsmOblastPolygons) {
+                    geo.neighborPaths.forEach { nbPath ->
                         drawPath(
                             path = nbPath,
                             color = Color(0x661F5E46),
@@ -946,34 +1042,34 @@ fun RadarMapCanvas(
                 // 3. Subtle cartographic coordinate grid lines
                 if (layers.showRiversAndGrid) {
                     val gridW = 0.75f * invScale
-                    staticGeo.latGridLines.forEach { (p1, p2, _) ->
+                    geo.latGridLines.forEach { (p1, p2, _) ->
                         drawLine(themeGrid, p1, p2, strokeWidth = gridW)
                     }
-                    staticGeo.lonGridLines.forEach { (p1, p2, _) ->
+                    geo.lonGridLines.forEach { (p1, p2, _) ->
                         drawLine(themeGrid, p1, p2, strokeWidth = gridW)
                     }
                 }
 
                 // 4. Unified Landmass Base Fill (uses OSM oblast polygons cleanly with ZERO coarse fallback ghost borders)
-                if (staticGeo.hasOsmOblastPolygons) {
-                    staticGeo.oblasts.forEach { po ->
+                if (geo.hasOsmOblastPolygons) {
+                    geo.oblasts.forEach { po ->
                         if (po.oblast.id != "kyiv_city" && vp.overlaps(po.bounds)) {
                             drawPath(path = po.path, color = themeLand)
                         }
                     }
-                    staticGeo.oblasts.firstOrNull { it.oblast.id == "kyiv_city" }?.let { kyivPo ->
+                    geo.oblasts.firstOrNull { it.oblast.id == "kyiv_city" }?.let { kyivPo ->
                         if (vp.overlaps(kyivPo.bounds)) {
                             drawPath(path = kyivPo.path, color = themeLand)
                         }
                     }
                 } else {
                     drawPath(
-                        path = staticGeo.nationalBorderPath,
+                        path = geo.nationalBorderPath,
                         color = Color(0x5522C55E),
                         style = Stroke(width = 6f * invScale, join = StrokeJoin.Round)
                     )
                     drawPath(
-                        path = staticGeo.nationalBorderPath,
+                        path = geo.nationalBorderPath,
                         color = themeLand
                     )
                 }
@@ -984,26 +1080,27 @@ fun RadarMapCanvas(
                     1.0f
                 }
 
-                // 5. Oblast Alert Fills (only draw when raion borders disabled, or selected highlight)
-                if ((!layers.showRaionBorders && layers.showAlertFills) || selectedOblastId != null) {
-                    staticGeo.oblasts.forEach { po ->
+                // 5. Oblast Alert Fills (always include kyiv_city as unified city polygon since city districts are excluded)
+                if ((!layers.showRaionBorders && layers.showAlertFills) || selectedOblastId != null || layers.showAlertFills) {
+                    geo.oblasts.forEach { po ->
                         if (!vp.overlaps(po.bounds)) return@forEach
+                        val renderOblastAlert = !layers.showRaionBorders || po.oblast.id == "kyiv_city"
                         val status = regionStatuses[po.oblast.id]
                         val isSelected = po.oblast.id == selectedOblastId
                         val baseFill = when {
-                            !layers.showRaionBorders && layers.showAlertFills && status?.alertState == RegionAlertState.CRITICAL ->
+                            renderOblastAlert && layers.showAlertFills && status?.alertState == RegionAlertState.CRITICAL ->
                                 when {
                                     isVirazh -> VirazhAlertFill
                                     isLight -> LightMapAlertFill
                                     else -> MapLandAlertFill
                                 }
-                            !layers.showRaionBorders && layers.showAlertFills && status?.alertState == RegionAlertState.WARNING ->
+                            renderOblastAlert && layers.showAlertFills && status?.alertState == RegionAlertState.WARNING ->
                                 when {
                                     isVirazh -> VirazhWarningFill
                                     isLight -> LightMapWarningFill
                                     else -> MapLandWarningFill
                                 }
-                            !layers.showRaionBorders && layers.showAlertFills && status?.alertState == RegionAlertState.WATCH ->
+                            renderOblastAlert && layers.showAlertFills && status?.alertState == RegionAlertState.WATCH ->
                                 when {
                                     isVirazh -> VirazhWatchFill
                                     isLight -> LightMapWatchFill
@@ -1019,14 +1116,14 @@ fun RadarMapCanvas(
                     }
                 }
 
-                // 6. Per-Raion Alert Fills & Always-Visible Raion Grid
+                // 6. Per-Raion Alert Fills & Raion Grid (Kyiv City internal districts are NEVER rendered on map)
                 if (layers.showRaionBorders) {
-                    staticGeo.raions.forEach { pr ->
+                    geo.raions.forEach { pr ->
+                        if (pr.raion.oblastId == "kyiv_city") return@forEach
                         if (!vp.overlaps(pr.bounds)) return@forEach
                         val status = raionStatuses[pr.raion.id]
                         val isSelected = pr.raion.id == selectedRaionId
                         val isWatchlisted = watchlistKeys.contains("raion:${pr.raion.id}")
-                        val isKyivDistrict = pr.raion.oblastId == "kyiv_city"
                         val state = status?.alertState ?: RegionAlertState.CLEAR
                         val hasDirectTargets = (status?.activeTargetsCount ?: 0) > 0
 
@@ -1061,22 +1158,7 @@ fun RadarMapCanvas(
 
                         val isAlerted = layers.showAlertFills && state != RegionAlertState.CLEAR
                         val isHomeRaion = homeLocation.raionId == pr.raion.id
-                        val shouldDrawNeutralBorder = if (isKyivDistrict) {
-                            z >= 1.55f
-                        } else {
-                            true
-                        }
-                        if (!isSelected && !isHomeRaion && !isWatchlisted && !isAlerted && !shouldDrawNeutralBorder) {
-                            return@forEach
-                        }
-
-                        val neutralAlpha = if (isKyivDistrict) {
-                            ((z - 1.55f) / 0.55f).coerceIn(0f, 1f) * 0.75f
-                        } else if (z < 1.30f) {
-                            0.58f
-                        } else {
-                            0.74f
-                        }
+                        val neutralAlpha = if (z < 1.30f) 0.58f else 0.74f
                         val baseRaionStroke = themeRaionStroke
                         val strokeColor = when {
                             isSelected -> RadarAmber
@@ -1093,7 +1175,6 @@ fun RadarMapCanvas(
                             isWatchlisted -> 1.8f
                             layers.showAlertFills && state == RegionAlertState.CRITICAL && hasDirectTargets -> 1.85f
                             isAlerted -> 1.15f
-                            isKyivDistrict -> 1.15f
                             else -> 0.88f
                         }
                         drawPath(
@@ -1104,7 +1185,7 @@ fun RadarMapCanvas(
                     }
                 }
 
-                // 7. Rivers & Reservoirs (only needed when OSM basemap is disabled since OSM already renders hydrography)
+                // 7. Rivers & Reservoirs
                 if (layers.showRiversAndGrid && !useOsmTiles) {
                     val zoomMul = z.coerceIn(0.85f, 2.0f)
                     val riverColor = when {
@@ -1112,7 +1193,7 @@ fun RadarMapCanvas(
                         isLight -> Color(0x88749BC2)
                         else -> Color(0x661C2736)
                     }
-                    staticGeo.rivers.forEach { (isDnieper, rPath) ->
+                    geo.rivers.forEach { (isDnieper, rPath) ->
                         val baseWidth = (if (isDnieper) 2.1f else 1.2f) * zoomMul
                         drawPath(
                             path = rPath,
@@ -1120,7 +1201,7 @@ fun RadarMapCanvas(
                             style = Stroke(width = baseWidth * invScale, cap = StrokeCap.Round, join = StrokeJoin.Round)
                         )
                     }
-                    staticGeo.waterBodyPaths.forEach { (wbPath, wbBounds) ->
+                    geo.waterBodyPaths.forEach { (wbPath, wbBounds) ->
                         if (!vp.overlaps(wbBounds)) return@forEach
                         drawPath(
                             path = wbPath,
@@ -1142,14 +1223,23 @@ fun RadarMapCanvas(
                     }
                 }
 
+                // 7a. Ukrainian Arterial Highways Layer (M-/H- corridors)
+                if (layers.showHighways) {
+                    drawHighwaysLayer(
+                        highwayPaths = geo.highwayPaths,
+                        invScale = invScale,
+                        isVirazh = isVirazh
+                    )
+                }
+
                 // 7b. Weekly 7-Day Threat Heatmap Layer (when enabled in Analytics/Layers)
                 if (layers.showWeeklyHeatmap && preparedHeatmap.isNotEmpty()) {
                     drawHeatmapOverlay(planarPoints = preparedHeatmap, invScale = invScale)
                 }
 
-                // 8. Oblast Borders (draw kyiv_city after kyiv_oblast so enclave border stays sharp)
-                if (layers.showOblastBorders || (layers.showNationalBorder && staticGeo.hasOsmOblastPolygons)) {
-                    val orderedOblasts = staticGeo.oblasts.sortedBy { if (it.oblast.id == "kyiv_city") 1 else 0 }
+                // 8. Oblast Borders (unified kyiv_city outline without internal district slices)
+                if (layers.showOblastBorders || (layers.showNationalBorder && geo.hasOsmOblastPolygons)) {
+                    val orderedOblasts = geo.oblasts.sortedBy { if (it.oblast.id == "kyiv_city") 1 else 0 }
                     orderedOblasts.forEach { po ->
                         if (!vp.overlaps(po.bounds)) return@forEach
                         val status = regionStatuses[po.oblast.id]
@@ -1172,14 +1262,14 @@ fun RadarMapCanvas(
                 }
 
                 // 9. Clean National Border (use offline border only when OSM geoBoundaries ADM1 is not loaded)
-                if (layers.showNationalBorder && !staticGeo.hasOsmOblastPolygons) {
+                if (layers.showNationalBorder && !geo.hasOsmOblastPolygons) {
                     drawPath(
-                        path = staticGeo.nationalBorderPath,
+                        path = geo.nationalBorderPath,
                         color = if (isLight) Color(0x331E293B) else Color(0x990A0B0E),
                         style = Stroke(width = 3.2f * invScale, cap = StrokeCap.Round, join = StrokeJoin.Round)
                     )
                     drawPath(
-                        path = staticGeo.nationalBorderPath,
+                        path = geo.nationalBorderPath,
                         color = when {
                             isVirazh -> VirazhBorderNational
                             isLight -> LightMapNationalBorderStroke
@@ -1190,11 +1280,12 @@ fun RadarMapCanvas(
                 }
             }
 
-            // Screen-space pre-measured text labels (ZERO text measurement during draw!)
+            // Screen-space lazy-cached text labels (measured only when visible on screen!)
             if (layers.showRiversAndGrid && z >= 1.35f) {
-                staticGeo.latGridLines.forEach { (p1, _, layout) ->
+                geo.latGridLines.forEach { (p1, _, labelText) ->
                     val s1 = proj.toScreen(p1)
                     if (s1.y in 120f..(size.height - 120f)) {
+                        val layout = getStaticLabelLayout("grid:$labelText", labelText, gridStyle)
                         drawText(
                             layout,
                             color = if (isVirazh) Color(0x9934D399) else Color.Unspecified,
@@ -1202,15 +1293,49 @@ fun RadarMapCanvas(
                         )
                     }
                 }
-                staticGeo.lonGridLines.forEach { (_, p2, layout) ->
+                geo.lonGridLines.forEach { (_, p2, labelText) ->
                     val s2 = proj.toScreen(p2)
                     if (s2.x in 36f..(size.width - 48f)) {
+                        val layout = getStaticLabelLayout("grid:$labelText", labelText, gridStyle)
                         drawText(
                             layout,
                             color = if (isVirazh) Color(0x9934D399) else Color.Unspecified,
                             topLeft = Offset(s2.x + 4f, size.height - 134.dp.toPx())
                         )
                     }
+                }
+            }
+
+            if (layers.showHighways && z >= 1.25f) {
+                val hwAccent = if (isVirazh) RadarGreen else RadarCyan
+                geo.highwayAnchors.forEach { (code, planarPos) ->
+                    val sp = proj.toScreen(planarPos)
+                    if (isInsideCanvas(sp, size, 40f)) {
+                        val layout = getStaticLabelLayout("hw:$code", code, highwayTagStyle)
+                        drawCachedPillTag(
+                            layout = layout,
+                            anchor = sp,
+                            accentColor = hwAccent,
+                            scale = 0.78f
+                        )
+                    }
+                }
+            }
+
+            if (layers.showApproachCorridors && approachCorridors.isNotEmpty()) {
+                val kyivCoord = LatLon(50.4501, 30.5234)
+                val kyivScreen = proj.toScreen(geo.kyivCenterPlanar)
+                val refScreen = proj.toScreen(toPlanarOffset(kyivCoord.lat, kyivCoord.lon + 0.5))
+                val refKm = GeoMath.distanceKm(kyivCoord, LatLon(kyivCoord.lat, kyivCoord.lon + 0.5))
+                val pxPerKm = if (refKm > 0.1) hypot(refScreen.x - kyivScreen.x, refScreen.y - kyivScreen.y) / refKm.toFloat() else 0f
+                drawApproachCorridorsLayer(
+                    corridors = approachCorridors,
+                    kyivScreen = kyivScreen,
+                    pxPerKm = pxPerKm,
+                    isVirazh = isVirazh,
+                    dashEffect = dashTether
+                ) { text ->
+                    getStaticLabelLayout("corridor:$text", text, highwayTagStyle)
                 }
             }
 
@@ -1221,10 +1346,11 @@ fun RadarMapCanvas(
                         isLight -> LightMapTextMuted.copy(alpha = 0.65f)
                         else -> null
                     }
-                    staticGeo.neighborLabels.forEach { item ->
+                    geo.neighborLabels.forEach { item ->
                         val sp = proj.toScreen(item.planarPos)
                         if (isInsideCanvas(sp, size, 90f)) {
-                            drawPreMeasuredCenteredLabel(item.layout, sp, nbLabelColor)
+                            val layout = getStaticLabelLayout("nb:${item.name}", item.name, neighborStyle)
+                            drawPreMeasuredCenteredLabel(layout, sp, nbLabelColor)
                         }
                     }
                 }
@@ -1234,18 +1360,20 @@ fun RadarMapCanvas(
                     isLight -> LightMapTextMuted.copy(alpha = 0.55f)
                     else -> null
                 }
-                val bsScreen = proj.toScreen(staticGeo.blackSeaPos)
+                val bsScreen = proj.toScreen(geo.blackSeaPos)
                 if (isInsideCanvas(bsScreen, size, 120f)) {
-                    drawPreMeasuredCenteredLabel(staticGeo.blackSeaLabel, bsScreen, seaLblColor)
+                    val layout = getStaticLabelLayout("sea:black", "ЧОРНЕ МОРЕ", seaStyle)
+                    drawPreMeasuredCenteredLabel(layout, bsScreen, seaLblColor)
                 }
-                val azScreen = proj.toScreen(staticGeo.azovSeaPos)
+                val azScreen = proj.toScreen(geo.azovSeaPos)
                 if (isInsideCanvas(azScreen, size, 120f)) {
-                    drawPreMeasuredCenteredLabel(staticGeo.azovSeaLabel, azScreen, seaLblColor)
+                    val layout = getStaticLabelLayout("sea:azov", "АЗОВСЬКЕ МОРЕ", seaStyle)
+                    drawPreMeasuredCenteredLabel(layout, azScreen, seaLblColor)
                 }
 
                 // Oblast watermarks when OSM basemap is disabled
                 if (z in 1.35f..2.50f) {
-                    staticGeo.oblasts.forEach { po ->
+                    geo.oblasts.forEach { po ->
                         if (po.oblast.id == "kyiv_city") return@forEach
                         val centerScreen = proj.toScreen(po.center)
                         if (!isInsideCanvas(centerScreen, size)) return@forEach
@@ -1260,21 +1388,18 @@ fun RadarMapCanvas(
                                 else -> TextMuted.copy(alpha = 0.48f)
                             }
                         }
-                        drawPreMeasuredCenteredLabel(po.regionNameLayout, centerScreen - Offset(0f, 12f), labelColor)
+                        val layout = getStaticLabelLayout("ob:${po.oblast.id}", po.displayRegion, oblastNameStyle)
+                        drawPreMeasuredCenteredLabel(layout, centerScreen - Offset(0f, 12f), labelColor)
                     }
                 }
             }
 
             if (layers.showRaionBorders && (!useOsmTiles || selectedRaionId != null)) {
-                staticGeo.raions.forEach { pr ->
+                geo.raions.forEach { pr ->
+                    if (pr.raion.oblastId == "kyiv_city") return@forEach
                     val status = raionStatuses[pr.raion.id]
-                    val isKyivDistrict = pr.raion.oblastId == "kyiv_city"
                     val showName = if (useOsmTiles) {
                         pr.raion.id == selectedRaionId
-                    } else if (isKyivDistrict) {
-                        z >= 2.50f ||
-                            (homeLocation.oblastId == "kyiv_city" && z >= 2.05f) ||
-                            pr.raion.id == selectedRaionId
                     } else {
                         z >= 1.70f || pr.raion.id == selectedRaionId
                     }
@@ -1291,10 +1416,59 @@ fun RadarMapCanvas(
                         isLight -> LightMapTextMuted.copy(alpha = 0.88f)
                         else -> TextMuted.copy(alpha = 0.85f)
                     }
+                    val layout = getStaticLabelLayout("rn:${pr.raion.id}", pr.displayName, raionNameStyle)
                     drawPreMeasuredCenteredLabel(
-                        pr.nameLayout,
+                        layout,
                         centerScreen + Offset(0f, -10f),
                         nameColor
+                    )
+                }
+            }
+
+            // Zoom-tiered decluttered city & village labels
+            if (layers.showCityLabels && z >= 1.25f) {
+                occupiedCityRects.clear()
+                var drawnCityCount = 0
+                val maxCityLabels = 38
+                for (city in geo.cityLabels) {
+                    if (drawnCityCount >= maxCityLabels) break
+                    val visibleAtTier = when (city.tier) {
+                        CityTier.CAPITAL, CityTier.METROPOLIS -> z >= 1.25f
+                        CityTier.REGIONAL_HUB -> z >= 1.70f
+                        CityTier.DISTRICT_TOWN -> z >= 2.45f
+                        CityTier.VILLAGE -> z >= 3.90f
+                    }
+                    if (!visibleAtTier) break // cityLabels are sorted by tier.ordinal ascending
+                    val sp = proj.toScreen(city.planarPos)
+                    if (!isInsideCanvas(sp, size, margin = 12f)) continue
+                    val style = when (city.tier) {
+                        CityTier.CAPITAL, CityTier.METROPOLIS, CityTier.REGIONAL_HUB -> cityMajorStyle
+                        CityTier.DISTRICT_TOWN -> cityTownStyle
+                        CityTier.VILLAGE -> cityVillageStyle
+                    }
+                    val layout = getStaticLabelLayout("city:${city.id}", city.nameUk, style)
+                    val w = layout.size.width.toFloat()
+                    val h = layout.size.height.toFloat()
+                    val rect = Rect(
+                        left = sp.x - w * 0.5f - 6f,
+                        top = sp.y - h - 6f,
+                        right = sp.x + w * 0.5f + 6f,
+                        bottom = sp.y + 4f
+                    )
+                    val overlaps = occupiedCityRects.any { it.overlaps(rect) }
+                    if (overlaps) continue
+                    occupiedCityRects.add(rect)
+                    drawnCityCount++
+
+                    drawCircle(
+                        color = if (isVirazh) Color(0xCC34D399) else Color(0xCC94A3B8),
+                        radius = if (city.tier <= CityTier.REGIONAL_HUB) 2.5f else 1.8f,
+                        center = sp
+                    )
+                    drawText(
+                        textLayoutResult = layout,
+                        color = if (isVirazh && city.tier > CityTier.METROPOLIS) Color(0xCCA7F3D0) else Color.Unspecified,
+                        topLeft = Offset(sp.x - w * 0.5f, sp.y - h - 3f)
                     )
                 }
             }
@@ -1433,16 +1607,17 @@ fun RadarMapCanvas(
                     val activeMotion = if (animateTargetMotion && !economyModeEnabled) motionPhaseState.value else 0f
                     val glideT = glideAnim.value.coerceIn(0f, 1f)
 
-                    // Virazh-Planshet PVO Azimuthal Range Rings & Degree Grid (static, no spinning sweep)
+                    // PVO Azimuthal Range Rings & Degree Grid (static, no spinning sweep)
+                    val geoNow = staticGeo
+                    val originCoord = homeCoord ?: LatLon(48.62, 31.35)
+                    val originPlanar = homeBeaconPlanar ?: geoNow?.ukraineRadarOrigin ?: toPlanarOffset(48.62, 31.35)
+                    val originScreen = proj.toScreen(originPlanar)
+                    val refScreen = proj.toScreen(toPlanarOffset(originCoord.lat, originCoord.lon + 0.5))
+                    val refKm = GeoMath.distanceKm(originCoord, LatLon(originCoord.lat, originCoord.lon + 0.5))
+                    val radarPxPerKm = if (refKm > 0.1) {
+                        hypot(refScreen.x - originScreen.x, refScreen.y - originScreen.y) / refKm.toFloat()
+                    } else 0f
                     if (isVirazh || (!useOsmTiles && layers.showRiversAndGrid)) {
-                        val originCoord = homeCoord ?: LatLon(48.62, 31.35)
-                        val originPlanar = homeBeaconPlanar ?: staticGeo.ukraineRadarOrigin
-                        val originScreen = proj.toScreen(originPlanar)
-                        val refScreen = proj.toScreen(toPlanarOffset(originCoord.lat, originCoord.lon + 0.5))
-                        val refKm = GeoMath.distanceKm(originCoord, LatLon(originCoord.lat, originCoord.lon + 0.5))
-                        val radarPxPerKm = if (refKm > 0.1) {
-                            hypot(refScreen.x - originScreen.x, refScreen.y - originScreen.y) / refKm.toFloat()
-                        } else 0f
                         drawVirazhRadarGrid(
                             cache = virazhGridCache,
                             origin = originScreen,
@@ -1483,16 +1658,18 @@ fun RadarMapCanvas(
                     val shouldCluster = z < 3.4f
                     var clusterCount = 0
                     val maxProc = min(preparedTargets.size, 128)
+                    val motionStates = arrayOfNulls<TargetMotionState>(maxProc)
 
                     for (i in 0 until maxProc) {
                         val pt = preparedTargets[i]
                         val target = pt.target
                         val isSelected = target.id == selectedTargetId
-                        val motionState = computeTargetMotionState(target, activeMotion, animateTargetMotion)
+                        val motionState = computeTargetMotionState(target, activeMotion, animateTargetMotion, nowDrawMillis)
+                        motionStates[i] = motionState
                         val rawDisplay = motionState.coord
                         val prevCoord = prevCoordByTrack[pt.stableTrackKey]
 
-                        // Curved Bezier interpolation between prevCoord & newCoord + MotionCue timing
+                        // Curved Bezier interpolation between prevCoord & extrapolated rawDisplay + MotionCue timing
                         val flyProgress = when (target.motionCue) {
                             MotionCue.NEXT_CITY_FLY_FIRST -> easeOutCubic((glideT / 0.80f).coerceIn(0f, 1f))
                             MotionCue.TOWARD_ARROW_FIRST -> easeOutCubic(((glideT - 0.30f) / 0.70f).coerceIn(0f, 1f))
@@ -1580,6 +1757,7 @@ fun RadarMapCanvas(
                         val idx = clusterLeadIdx[c]
                         val pt = preparedTargets[idx]
                         val target = pt.target
+                        val motionState = motionStates[idx]
                         val rawPos = Offset(clusterScreenX[c], clusterScreenY[c])
                         val isFalling = target.isFalling || target.motionCue == MotionCue.FALLING
                         val pos = if (isFalling) {
@@ -1606,7 +1784,20 @@ fun RadarMapCanvas(
                         } else {
                             1f
                         }
-                        val glyphAlpha = stalenessAlpha * blinkWave
+                        val motionOpacity = motionState?.opacity ?: 1f
+                        val glyphAlpha = stalenessAlpha * blinkWave * motionOpacity
+
+                        // Expanding uncertainty ring while extrapolating without fresh report
+                        val uncertaintyKm = motionState?.uncertaintyRadiusKm ?: 0.0
+                        if (uncertaintyKm > 0.5 && radarPxPerKm > 0.05f && !target.isDowned) {
+                            drawUncertaintyCircle(
+                                center = pos,
+                                radiusPx = (uncertaintyKm.toFloat() * radarPxPerKm),
+                                color = threatColor,
+                                dashEffect = dashUnconfirmed,
+                                alpha = if (isSelected) 0.90f else 0.52f * glyphAlpha
+                            )
+                        }
 
                         // Dashed line between previous reported point and latest point (even without selection)
                         if (pt.waypointPlanar.size >= 2) {
@@ -1620,7 +1811,7 @@ fun RadarMapCanvas(
                         }
 
                         // Pulsing ring on latest point
-                        if (!target.isDowned) {
+                        if (!target.isDowned && motionState?.isUnknownPosition != true) {
                             drawLatestPointPulseRing(
                                 center = pos,
                                 color = threatColor,
@@ -1699,34 +1890,22 @@ fun RadarMapCanvas(
                             }
                         }
 
-                        // Speed-colored curved contrail behind moving targets (dashed if unconfirmed, richer + forward beam on selection)
-                        if (layers.showTrajectoryVectors && smoothHeading != null) {
-                            val trailLen = (if (isSelected) 64f else 36f) *
-                                z.coerceIn(0.85f, 1.70f) *
-                                scaleFactor.coerceIn(0.85f, 1.25f)
-                            drawCurvedChevronTrail(
-                                head = pos,
-                                headingDeg = smoothHeading,
-                                color = trailColor.copy(alpha = (if (isSelected) 0.95f else 0.56f) * glyphAlpha),
-                                lengthPx = trailLen,
-                                curveBendSign = if (idx % 2 == 0) 1f else -1f,
-                                wavePhase = pulse,
-                                isDashed = target.isUnconfirmed
-                            )
+                        // Forward intercept beam on selected targets when prediction cones are enabled
+                        if (layers.showTrajectoryVectors && smoothHeading != null &&
+                            layers.showPredictionCones && target.calculatedSpeedKmh > 0 && isSelected
+                        ) {
                             val isFast = target.calculatedSpeedKmh >= 650 || target.isHighSpeed || target.isReactiveUav
-                            if (layers.showPredictionCones && target.calculatedSpeedKmh > 0 && isSelected) {
-                                val beamLen = (if (isFast) 94f else 62f) *
-                                    z.coerceIn(0.90f, 1.65f) *
-                                    scaleFactor.coerceIn(0.90f, 1.25f)
-                                drawForwardInterceptBeam(
-                                    origin = pos,
-                                    headingDeg = smoothHeading,
-                                    color = trailColor,
-                                    beamLenPx = beamLen,
-                                    isFastThreat = isFast,
-                                    pulse = pulse
-                                )
-                            }
+                            val beamLen = (if (isFast) 94f else 62f) *
+                                z.coerceIn(0.90f, 1.65f) *
+                                scaleFactor.coerceIn(0.90f, 1.25f)
+                            drawForwardInterceptBeam(
+                                origin = pos,
+                                headingDeg = smoothHeading,
+                                color = trailColor,
+                                beamLenPx = beamLen,
+                                isFastThreat = isFast,
+                                pulse = pulse
+                            )
                         }
 
                         if (isFalling) {
@@ -1746,7 +1925,7 @@ fun RadarMapCanvas(
                             scale = scaleFactor * 0.92f,
                             alpha = glyphAlpha * themeAlertAlphaMul,
                             isLightMap = false,
-                            isUnconfirmed = target.isUnconfirmed,
+                            isUnconfirmed = target.isUnconfirmed || (motionState?.isDashedExtrapolated == true),
                             dashedStrokeEffect = dashUnconfirmed
                         )
 
@@ -1846,15 +2025,17 @@ private class StaticGeoBundle(
     val waterBodyPaths: List<Pair<Path, Rect>>,
     val neighborPaths: List<Path>,
     val neighborLabels: List<NeighborLabelItem>,
-    val blackSeaLabel: TextLayoutResult,
-    val azovSeaLabel: TextLayoutResult,
     val blackSeaPos: Offset,
     val azovSeaPos: Offset,
     val oblasts: List<PreparedOblast>,
     val raions: List<PreparedRaion>,
     val rivers: List<Pair<Boolean, Path>>,
-    val latGridLines: List<Triple<Offset, Offset, TextLayoutResult>>,
-    val lonGridLines: List<Triple<Offset, Offset, TextLayoutResult>>,
+    val highwayPaths: List<Pair<String, Path>>,
+    val highwayAnchors: List<Pair<String, Offset>>,
+    val cityLabels: List<PreparedCityLabel>,
+    val latGridLines: List<Triple<Offset, Offset, String>>,
+    val lonGridLines: List<Triple<Offset, Offset, String>>,
     val ukraineRadarOrigin: Offset,
+    val kyivCenterPlanar: Offset,
     val hasOsmOblastPolygons: Boolean = false
 )

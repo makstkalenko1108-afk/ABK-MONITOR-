@@ -52,6 +52,7 @@ import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Palette
@@ -196,7 +197,7 @@ fun RadarScreen(
     onToggleWatchlist: (String, String, String) -> Unit,
     onUpdateLayers: ((MapLayersConfig) -> MapLayersConfig) -> Unit,
     onUpdateAnimateMotion: (Boolean) -> Unit,
-    onEnableDemoMode: (Boolean) -> Unit,
+    onToggleHudCollapsed: (Boolean) -> Unit = {},
     onToggleQuickMute: () -> Unit,
     onJumpToTarget: (RadarTarget) -> Unit,
     onShareTargetToChat: (RadarTarget) -> Unit,
@@ -218,6 +219,7 @@ fun RadarScreen(
     onDismissNearbyShelters: () -> Unit = {},
     onSubmitMapErrorReport: (String?, String, String, Double?, Double?) -> Unit = { _, _, _, _, _ -> },
     onSoftDeleteTarget: (RadarTarget) -> Unit = {},
+    onMarkAsNotTarget: (RadarTarget) -> Unit = {},
     onUndoSoftDelete: () -> Unit = {},
     onClearLastDeletedUndo: () -> Unit = {},
     onForecastTargetWithAi: (RadarTarget) -> Unit = {},
@@ -280,6 +282,7 @@ fun RadarScreen(
             animateTargetMotion = uiState.settings.animateTargetMotion,
             tacticalEvents = uiState.tacticalEvents,
             heatmapPoints = uiState.heatmapPoints,
+            approachCorridors = uiState.analyticsSnapshot.kyivApproachCorridors,
             followedTargetId = uiState.followedTargetId,
             onBreakFollowMode = onBreakFollowMode,
             onZoomChanged = { rawZoom ->
@@ -343,32 +346,33 @@ fun RadarScreen(
             )
         }
 
-        // Atmospheric top gradient for crisp HUD contrast
+        // Atmospheric top gradient for crisp HUD contrast without darkening half the map
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(172.dp)
+                .height(if (uiState.settings.isHudCollapsed) 104.dp else 172.dp)
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            RadarDeepBg.copy(alpha = 0.86f),
+                            RadarDeepBg.copy(alpha = 0.82f),
                             Color.Transparent
                         )
                     )
                 )
         )
 
-        // 2. Tactical Glass Cockpit HUD + Filter Pills + Optional Legend
+        // 2. Compact Fixed-Height Tactical HUD + Collapsible Drawer + Filter Pills + Optional Legend
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.statusBars)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 12.dp)
+                .padding(top = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Surface(
                 color = TacticalPanelBg,
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(18.dp),
                 border = BorderStroke(1.dp, RadarBorderSubtle.copy(alpha = 0.9f)),
                 tonalElevation = 8.dp
             ) {
@@ -376,7 +380,8 @@ fun RadarScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                            .height(56.dp)
+                            .padding(start = 10.dp, end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(contentAlignment = Alignment.BottomEnd) {
@@ -385,16 +390,16 @@ fun RadarScreen(
                                 contentDescription = "ABK_MONITOR",
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .border(1.3.dp, RadarAmber.copy(alpha = 0.85f), RoundedCornerShape(10.dp))
+                                    .size(32.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .border(1.2.dp, RadarAmber.copy(alpha = 0.85f), RoundedCornerShape(9.dp))
                             )
                             Box(
                                 modifier = Modifier
-                                    .size(10.dp)
+                                    .size(9.dp)
                                     .clip(CircleShape)
                                     .background(RadarSurface)
-                                    .padding(2.dp)
+                                    .padding(1.5.dp)
                                     .clip(CircleShape)
                                     .background(
                                         when {
@@ -405,38 +410,22 @@ fun RadarScreen(
                                     )
                             )
                         }
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = uiState.settings.radarTitle,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = TextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                                PrecisionClockBadge()
-                                if (uiState.settings.isDemoMode) {
-                                    Surface(
-                                        color = RadarAmber.copy(alpha = 0.14f),
-                                        shape = RoundedCornerShape(6.dp),
-                                        border = BorderStroke(1.dp, RadarAmber.copy(alpha = 0.45f))
-                                    ) {
-                                        Text(
-                                            text = "ДЕМО",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = RadarAmber,
-                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                        )
-                                    }
-                                }
-                            }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = uiState.settings.radarTitle,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                             val autoModeLabel = when (uiState.autoSyncHealth) {
-                                AutoSyncHealth.SYNCING -> "СИНХР…"
+                                AutoSyncHealth.SYNCING -> "СИНХР"
                                 AutoSyncHealth.ACTIVE -> "LIVE ${uiState.settings.refreshIntervalSeconds}с"
                                 AutoSyncHealth.RETRYING -> "ПОВТОР"
                                 AutoSyncHealth.MANUAL -> "РУЧН."
@@ -446,13 +435,21 @@ fun RadarScreen(
                                 AutoSyncHealth.RETRYING -> ThreatUavAmber
                                 AutoSyncHealth.MANUAL -> TextSecondary
                             }
+                            val telemetryLabel = buildString {
+                                append("Цілей: ${uiState.totalTargetUnits}")
+                                if (uiState.settings.layers.showAlertFills && uiState.activeAlertRaionsCount > 0) {
+                                    append(" • Тривог: ${uiState.activeAlertRaionsCount}")
+                                } else if (home.isConfigured && uiState.nextThreatToHomeEtaMinutes != null) {
+                                    append(" • ~${uiState.nextThreatToHomeEtaMinutes}хв")
+                                }
+                            }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Surface(
                                     color = syncBadgeColor.copy(alpha = 0.16f),
-                                    shape = RoundedCornerShape(6.dp),
+                                    shape = RoundedCornerShape(5.dp),
                                     border = BorderStroke(1.dp, syncBadgeColor.copy(alpha = 0.52f))
                                 ) {
                                     Text(
@@ -461,32 +458,25 @@ fun RadarScreen(
                                             fontFamily = JetBrainsMonoFontFamily
                                         ),
                                         color = syncBadgeColor,
+                                        maxLines = 1,
+                                        softWrap = false,
                                         modifier = Modifier
-                                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                                            .padding(horizontal = 4.dp, vertical = 1.dp)
                                             .testTag("auto_sync_status_badge")
                                     )
                                 }
-                                SyncAgeChip(
-                                    lastSyncMillis = uiState.lastSyncMillis,
-                                    intervalSeconds = uiState.settings.refreshIntervalSeconds,
-                                    isAutoActive = uiState.autoSyncHealth == AutoSyncHealth.ACTIVE
-                                )
                                 Text(
-                                    text = if (uiState.settings.layers.showAlertFills) {
-                                        "Цілі: ${uiState.totalTargetUnits} • Тривог: ${uiState.activeAlertRaionsCount}"
-                                    } else {
-                                        "Цілей у повітрі: ${uiState.totalTargetUnits}"
-                                    },
+                                    text = telemetryLabel,
                                     style = MaterialTheme.typography.labelMedium,
                                     color = TextSecondary,
                                     maxLines = 1,
+                                    softWrap = false,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
 
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             val isAudioEnabled = uiState.settings.alerts.soundAlertsEnabled ||
@@ -508,19 +498,7 @@ fun RadarScreen(
                                         "Увімкнути звук та голос"
                                     },
                                     tint = if (isAudioEnabled) RadarGreen else ThreatUavAmber,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            HudCircleAction(
-                                active = showLegend,
-                                onClick = { showLegend = !showLegend },
-                                testTag = "map_legend_button"
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Info,
-                                    contentDescription = "Легенда карти",
-                                    tint = if (showLegend) RadarAmber else TextPrimary,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(17.dp)
                                 )
                             }
                             HudCircleAction(
@@ -532,192 +510,252 @@ fun RadarScreen(
                                     imageVector = Icons.Default.Layers,
                                     contentDescription = stringResource(R.string.action_layers),
                                     tint = if (showLayersSheet) RadarAmber else TextPrimary,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(17.dp)
                                 )
                             }
                             HudCircleAction(
-                                active = uiState.isSyncing,
-                                onClick = onRefresh,
-                                testTag = "refresh_radar_button"
+                                active = !uiState.settings.isHudCollapsed,
+                                onClick = { onToggleHudCollapsed(!uiState.settings.isHudCollapsed) },
+                                testTag = "hud_collapse_toggle"
                             ) {
-                                if (uiState.isSyncing) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(17.dp),
-                                        color = RadarAmber,
-                                        strokeWidth = 2.dp
+                                Icon(
+                                    imageVector = if (uiState.settings.isHudCollapsed) {
+                                        Icons.Default.KeyboardArrowDown
+                                    } else {
+                                        Icons.Default.KeyboardArrowUp
+                                    },
+                                    contentDescription = if (uiState.settings.isHudCollapsed) {
+                                        "Розгорнути панель"
+                                    } else {
+                                        "Згорнути панель"
+                                    },
+                                    tint = if (!uiState.settings.isHudCollapsed) RadarAmber else TextPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    AnimatedVisibility(visible = !uiState.settings.isHudCollapsed) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            HorizontalDivider(color = RadarBorderSubtle.copy(alpha = 0.6f), thickness = 1.dp)
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                                    .height(48.dp)
+                                    .clickable { showHomePicker = true }
+                                    .padding(horizontal = 12.dp)
+                                    .testTag("home_sector_selector_bar"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(homeColor)
                                     )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Default.Refresh,
-                                        contentDescription = stringResource(R.string.action_refresh),
-                                        tint = TextPrimary,
-                                        modifier = Modifier.size(18.dp)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = if (home.isConfigured) {
+                                            "Мій сектор: ${home.displayLabel}"
+                                        } else {
+                                            "Моє місто / район: вся Україна"
+                                        },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Surface(
+                                    color = homeColor.copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(999.dp),
+                                    border = BorderStroke(1.dp, homeColor.copy(alpha = 0.55f))
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = when {
+                                                !home.isConfigured -> "Обрати"
+                                                uiState.nextThreatToHomeEtaMinutes != null -> "~${uiState.nextThreatToHomeEtaMinutes} хв"
+                                                uiState.homeSectorAlertState == RegionAlertState.CRITICAL -> "ТРИВОГА"
+                                                uiState.homeSectorAlertState == RegionAlertState.WARNING -> "ЗАГРОЗА"
+                                                else -> "Чисто"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = homeColor
+                                        )
+                                        Spacer(modifier = Modifier.width(2.dp))
+                                        Icon(
+                                            imageVector = Icons.Default.KeyboardArrowDown,
+                                            contentDescription = null,
+                                            tint = homeColor,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            HorizontalDivider(color = RadarBorderSubtle.copy(alpha = 0.45f), thickness = 1.dp)
+                            TelemetryBreakdownStrip(uiState = uiState)
+
+                            HorizontalDivider(color = RadarBorderSubtle.copy(alpha = 0.45f), thickness = 1.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    PrecisionClockBadge()
+                                    SyncAgeChip(
+                                        lastSyncMillis = uiState.lastSyncMillis,
+                                        intervalSeconds = uiState.settings.refreshIntervalSeconds,
+                                        isAutoActive = uiState.autoSyncHealth == AutoSyncHealth.ACTIVE
+                                    )
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    HudUtilityPill(
+                                        label = if (uiState.isSyncing) "Синхр…" else "Оновити",
+                                        icon = Icons.Default.Refresh,
+                                        accent = RadarAmber,
+                                        active = uiState.isSyncing,
+                                        testTag = "refresh_radar_button",
+                                        onClick = onRefresh
+                                    )
+                                    HudUtilityPill(
+                                        label = "Легенда",
+                                        icon = Icons.Default.Info,
+                                        accent = RadarCyan,
+                                        active = showLegend,
+                                        testTag = "map_legend_button",
+                                        onClick = { showLegend = !showLegend }
                                     )
                                 }
                             }
                         }
                     }
-
-                    HorizontalDivider(color = RadarBorderSubtle.copy(alpha = 0.6f), thickness = 1.dp)
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { showHomePicker = true }
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                            .testTag("home_sector_selector_bar"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(homeColor)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = if (home.isConfigured) {
-                                    "Мій сектор: ${home.displayLabel}"
-                                } else {
-                                    "Моє місто / район: вся Україна"
-                                },
-                                style = MaterialTheme.typography.titleSmall,
-                                color = TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Surface(
-                            color = homeColor.copy(alpha = 0.16f),
-                            shape = RoundedCornerShape(999.dp),
-                            border = BorderStroke(1.dp, homeColor.copy(alpha = 0.55f))
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = when {
-                                        !home.isConfigured -> "Обрати"
-                                        uiState.nextThreatToHomeEtaMinutes != null -> "~${uiState.nextThreatToHomeEtaMinutes} хв"
-                                        uiState.homeSectorAlertState == RegionAlertState.CRITICAL -> "ТРИВОГА"
-                                        uiState.homeSectorAlertState == RegionAlertState.WARNING -> "ЗАГРОЗА"
-                                        else -> "Чисто"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = homeColor
-                                )
-                                Spacer(modifier = Modifier.width(2.dp))
-                                Icon(
-                                    imageVector = Icons.Default.KeyboardArrowDown,
-                                    contentDescription = null,
-                                    tint = homeColor,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    HorizontalDivider(color = RadarBorderSubtle.copy(alpha = 0.45f), thickness = 1.dp)
-                    TelemetryBreakdownStrip(uiState = uiState)
                 }
             }
 
-            // Sleek Floating Threat Filter Pills powered by precomputed ViewModel counts
+            // Sleek Fixed-Height Threat Filter Pills powered by precomputed ViewModel counts
             val typeCounts = uiState.targetCountsByType
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .height(48.dp)
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 FilterChipOptions.forEach { (type, label) ->
                     val selected = uiState.activeThreatFilter == type
                     val accent = type?.color ?: RadarAmber
                     val count = if (type == null) uiState.allTargets.size else (typeCounts[type] ?: 0)
-                    Surface(
-                        color = if (selected) accent.copy(alpha = 0.22f) else TacticalPanelBg,
-                        shape = RoundedCornerShape(999.dp),
-                        border = BorderStroke(1.dp, if (selected) accent else RadarBorderSubtle),
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(999.dp))
                             .clickable { onSetFilter(type) }
                             .testTag("filter_chip_${type?.name ?: "ALL"}")
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        Surface(
+                            color = if (selected) accent.copy(alpha = 0.22f) else TacticalPanelBg,
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.dp, if (selected) accent else RadarBorderSubtle),
+                            modifier = Modifier.height(28.dp)
                         ) {
-                            if (type != null) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(6.dp)
-                                        .clip(CircleShape)
-                                        .background(accent)
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (type != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(accent)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                }
+                                Text(
+                                    text = if (count > 0 || type == null) "$label ($count)" else label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (selected) TextPrimary else TextSecondary,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
-                                Spacer(modifier = Modifier.width(5.dp))
                             }
-                            Text(
-                                text = if (count > 0 || type == null) "$label ($count)" else label,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (selected) TextPrimary else TextSecondary
-                            )
                         }
                     }
                 }
             }
 
-            // Follow Mode HUD Pill + Quick Tactical Actions Strip (Analytics, Theme, Economy, Safe, Shelters, Share, Changelog, Visitors)
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+            // Follow Mode Pill (only visible while actively following a target)
+            val followedTarget = remember(uiState.followedTargetId, uiState.allTargets) {
+                uiState.followedTargetId?.let { fid -> uiState.allTargets.firstOrNull { it.id == fid } }
+            }
+            if (followedTarget != null) {
+                Surface(
+                    color = RadarCyan.copy(alpha = 0.22f),
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, RadarCyan),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { onToggleFollowTarget(null) }
+                        .testTag("follow_mode_pill")
                 ) {
-                    val followedTarget = remember(uiState.followedTargetId, uiState.allTargets) {
-                        uiState.followedTargetId?.let { fid -> uiState.allTargets.firstOrNull { it.id == fid } }
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.GpsFixed,
+                            contentDescription = "Вимкнути стеження",
+                            tint = RadarCyan,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "Стеження: ${followedTarget.locationLabel} ✕",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                    if (followedTarget != null) {
-                        Surface(
-                            color = RadarCyan.copy(alpha = 0.22f),
-                            shape = RoundedCornerShape(999.dp),
-                            border = BorderStroke(1.dp, RadarCyan),
-                            modifier = Modifier
-                                .weight(1f, fill = false)
-                                .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(999.dp))
-                                .clickable { onToggleFollowTarget(null) }
-                                .testTag("follow_mode_pill")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.GpsFixed,
-                                    contentDescription = "Вимкнути стеження",
-                                    tint = RadarCyan,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    text = "Стеження: ${followedTarget.locationLabel} ✕",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = TextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    } else {
+                }
+            }
+
+            // Expandable Quick Tactical Actions Strip (visible only when top HUD is expanded)
+            AnimatedVisibility(visible = !uiState.settings.isHudCollapsed) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Surface(
                             color = TacticalPanelBg,
                             shape = RoundedCornerShape(999.dp),
@@ -742,12 +780,7 @@ fun RadarScreen(
                                 )
                             }
                         }
-                    }
 
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
                         Surface(
                             color = TacticalPanelBg,
                             shape = RoundedCornerShape(999.dp),
@@ -777,113 +810,113 @@ fun RadarScreen(
                             }
                         }
                     }
-                }
 
-                // Compact Horizontal Quick Utility Pills Row
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    val currentTheme = uiState.settings.layers.themeMode
-                    val nextTheme = MapThemeMode.entries[
-                        (MapThemeMode.entries.indexOf(currentTheme) + 1) % MapThemeMode.entries.size
-                    ]
-                    HudUtilityPill(
-                        label = when (currentTheme) {
-                            MapThemeMode.VIRAZH_GREEN -> "Планшет"
-                            MapThemeMode.DARK_TACTICAL -> "Темна"
-                            MapThemeMode.LOW_LIGHT -> "Ніч"
-                            MapThemeMode.TABLO_BIG_SCREEN -> "Табло"
-                        },
-                        icon = Icons.Default.Palette,
-                        accent = RadarCyan,
-                        active = currentTheme == MapThemeMode.TABLO_BIG_SCREEN,
-                        testTag = "cycle_theme_pill",
-                        onClick = { onSetMapThemeMode(nextTheme) }
-                    )
+                    // Compact Horizontal Quick Utility Pills Row
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val currentTheme = uiState.settings.layers.themeMode
+                        val nextTheme = MapThemeMode.entries[
+                            (MapThemeMode.entries.indexOf(currentTheme) + 1) % MapThemeMode.entries.size
+                        ]
+                        HudUtilityPill(
+                            label = when (currentTheme) {
+                                MapThemeMode.VIRAZH_GREEN -> "Планшет"
+                                MapThemeMode.DARK_TACTICAL -> "Темна"
+                                MapThemeMode.LOW_LIGHT -> "Ніч"
+                                MapThemeMode.TABLO_BIG_SCREEN -> "Табло"
+                            },
+                            icon = Icons.Default.Palette,
+                            accent = RadarCyan,
+                            active = currentTheme == MapThemeMode.TABLO_BIG_SCREEN,
+                            testTag = "cycle_theme_pill",
+                            onClick = { onSetMapThemeMode(nextTheme) }
+                        )
 
-                    HudUtilityPill(
-                        label = if (uiState.settings.economyModeEnabled) "Економ: ВКЛ" else "Економ",
-                        icon = Icons.Default.BatterySaver,
-                        accent = RadarAmber,
-                        active = uiState.settings.economyModeEnabled,
-                        testTag = "economy_mode_pill",
-                        onClick = { onToggleEconomyMode(!uiState.settings.economyModeEnabled) }
-                    )
+                        HudUtilityPill(
+                            label = if (uiState.settings.economyModeEnabled) "Економ: ВКЛ" else "Економ",
+                            icon = Icons.Default.BatterySaver,
+                            accent = RadarAmber,
+                            active = uiState.settings.economyModeEnabled,
+                            testTag = "economy_mode_pill",
+                            onClick = { onToggleEconomyMode(!uiState.settings.economyModeEnabled) }
+                        )
 
-                    val safeTime = uiState.settings.lastSafeCheckInMillis
-                    HudUtilityPill(
-                        label = if (safeTime != null) "В безпеці ${formatTimeHm(safeTime)}" else "Я в безпеці",
-                        icon = Icons.Default.VerifiedUser,
-                        accent = RadarGreen,
-                        active = safeTime != null,
-                        testTag = "safe_checkin_pill",
-                        onClick = onMarkSafeCheckIn
-                    )
+                        val safeTime = uiState.settings.lastSafeCheckInMillis
+                        HudUtilityPill(
+                            label = if (safeTime != null) "В безпеці ${formatTimeHm(safeTime)}" else "Я в безпеці",
+                            icon = Icons.Default.VerifiedUser,
+                            accent = RadarGreen,
+                            active = safeTime != null,
+                            testTag = "safe_checkin_pill",
+                            onClick = onMarkSafeCheckIn
+                        )
 
-                    HudUtilityPill(
-                        label = "Укриття",
-                        icon = Icons.Default.Shield,
-                        accent = RadarCyan,
-                        active = uiState.nearbySheltersState is NearbySheltersUiState.Success,
-                        testTag = "nearby_shelters_pill",
-                        onClick = {
-                            showSheltersSheet = true
-                            onFetchNearbyShelters()
-                        }
-                    )
-
-                    HudUtilityPill(
-                        label = "Поділитись",
-                        icon = Icons.Default.Share,
-                        accent = TextPrimary,
-                        active = false,
-                        testTag = "share_radar_view_pill",
-                        onClick = {
-                            val deepLink = onBuildShareViewUri()
-                            val summary = buildString {
-                                append("ABK_MONITOR • Активних цілей: ${uiState.totalTargetUnits}")
-                                if (uiState.activeAlertRaionsCount > 0) {
-                                    append(" • Тривог по районах: ${uiState.activeAlertRaionsCount}")
-                                }
-                                uiState.selectedTarget?.let { t ->
-                                    append("\nЦіль: ${t.threatType.labelRu} (${t.locationLabel})")
-                                }
-                                append("\nВідкрити точку на мапі: $deepLink")
+                        HudUtilityPill(
+                            label = "Укриття",
+                            icon = Icons.Default.Shield,
+                            accent = RadarCyan,
+                            active = uiState.nearbySheltersState is NearbySheltersUiState.Success,
+                            testTag = "nearby_shelters_pill",
+                            onClick = {
+                                showSheltersSheet = true
+                                onFetchNearbyShelters()
                             }
-                            clipboard.setText(AnnotatedString(summary))
-                            val intent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_TEXT, summary)
+                        )
+
+                        HudUtilityPill(
+                            label = "Поділитись",
+                            icon = Icons.Default.Share,
+                            accent = TextPrimary,
+                            active = false,
+                            testTag = "share_radar_view_pill",
+                            onClick = {
+                                val deepLink = onBuildShareViewUri()
+                                val summary = buildString {
+                                    append("ABK_MONITOR • Активних цілей: ${uiState.totalTargetUnits}")
+                                    if (uiState.activeAlertRaionsCount > 0) {
+                                        append(" • Тривог по районах: ${uiState.activeAlertRaionsCount}")
+                                    }
+                                    uiState.selectedTarget?.let { t ->
+                                        append("\nЦіль: ${t.threatType.labelRu} (${t.locationLabel})")
+                                    }
+                                    append("\nВідкрити точку на мапі: $deepLink")
+                                }
+                                clipboard.setText(AnnotatedString(summary))
+                                val intent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, summary)
+                                }
+                                context.startActivity(Intent.createChooser(intent, "Поділитися обстановкою"))
                             }
-                            context.startActivity(Intent.createChooser(intent, "Поділитися обстановкою"))
-                        }
-                    )
+                        )
 
-                    HudUtilityPill(
-                        label = "Помилка",
-                        icon = Icons.Default.Flag,
-                        accent = ThreatUavAmber,
-                        active = false,
-                        testTag = "report_map_error_pill",
-                        onClick = {
-                            mapReportTarget = uiState.selectedTarget
-                            showMapErrorDialog = true
-                        }
-                    )
+                        HudUtilityPill(
+                            label = "Помилка",
+                            icon = Icons.Default.Flag,
+                            accent = ThreatUavAmber,
+                            active = false,
+                            testTag = "report_map_error_pill",
+                            onClick = {
+                                mapReportTarget = uiState.selectedTarget
+                                showMapErrorDialog = true
+                            }
+                        )
 
-                    val hasUnseenChangelog = uiState.settings.lastSeenChangelogVersion < RadarViewModel.CURRENT_CHANGELOG_VERSION
-                    HudUtilityPill(
-                        label = if (hasUnseenChangelog) "Що нового •" else "Що нового",
-                        icon = Icons.Default.AutoAwesome,
-                        accent = if (hasUnseenChangelog) RadarAmber else TextSecondary,
-                        active = hasUnseenChangelog,
-                        testTag = "changelog_pill",
-                        onClick = { showChangelogDialog = true }
-                    )
+                        val hasUnseenChangelog = uiState.settings.lastSeenChangelogVersion < RadarViewModel.CURRENT_CHANGELOG_VERSION
+                        HudUtilityPill(
+                            label = if (hasUnseenChangelog) "Що нового •" else "Що нового",
+                            icon = Icons.Default.AutoAwesome,
+                            accent = if (hasUnseenChangelog) RadarAmber else TextSecondary,
+                            active = hasUnseenChangelog,
+                            testTag = "changelog_pill",
+                            onClick = { showChangelogDialog = true }
+                        )
+                    }
                 }
             }
 
@@ -1361,6 +1394,7 @@ fun RadarScreen(
                                 showMapErrorDialog = true
                             },
                             onSoftDeleteTarget = onSoftDeleteTarget,
+                            onMarkAsNotTarget = onMarkAsNotTarget,
                             onClose = onClearSelection
                         )
                         uiState.selectedCity != null -> CityDetailCard(
@@ -1403,8 +1437,7 @@ fun RadarScreen(
                 if (!hasSelection) {
                     HomeSectorDockCard(
                         uiState = uiState,
-                        onPickHome = { showHomePicker = true },
-                        onEnableDemo = { onEnableDemoMode(!uiState.settings.isDemoMode) }
+                        onPickHome = { showHomePicker = true }
                     )
                 }
             }
@@ -1475,11 +1508,20 @@ fun RadarScreen(
                 LayerSwitchRow("Межі областей (26 регіонів)", layers.showOblastBorders) { checked ->
                     onUpdateLayers { it.copy(showOblastBorders = checked) }
                 }
-                LayerSwitchRow("Межі районів і Києва", layers.showRaionBorders) { checked ->
+                LayerSwitchRow("Межі районів", layers.showRaionBorders) { checked ->
                     onUpdateLayers { it.copy(showRaionBorders = checked) }
+                }
+                LayerSwitchRow("Підписи міст і сіл", layers.showCityLabels) { checked ->
+                    onUpdateLayers { it.copy(showCityLabels = checked) }
                 }
                 LayerSwitchRow("Координатна сітка та річки", layers.showRiversAndGrid) { checked ->
                     onUpdateLayers { it.copy(showRiversAndGrid = checked) }
+                }
+                LayerSwitchRow("Автошляхи України (М-/Н-)", layers.showHighways) { checked ->
+                    onUpdateLayers { it.copy(showHighways = checked) }
+                }
+                LayerSwitchRow("Часті коридори підльоту", layers.showApproachCorridors) { checked ->
+                    onUpdateLayers { it.copy(showApproachCorridors = checked) }
                 }
                 LayerSwitchRow("Підсвітка зон тривоги на мапі", layers.showAlertFills) { checked ->
                     onUpdateLayers { it.copy(showAlertFills = checked) }
@@ -1776,6 +1818,7 @@ private fun TimelinePlaybackBar(
                         shape = RoundedCornerShape(8.dp),
                         border = BorderStroke(1.dp, RadarAmber.copy(alpha = 0.55f)),
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(8.dp))
                             .clickable(onClick = onCycleSpeed)
                             .testTag("timeline_speed_button")
@@ -1944,8 +1987,9 @@ private fun TelemetryBreakdownStrip(uiState: RadarUiState) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .height(34.dp)
             .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -2047,19 +2091,19 @@ private fun HudCircleAction(
     testTag: String,
     content: @Composable () -> Unit
 ) {
-    Surface(
-        color = if (active) RadarAmber.copy(alpha = 0.22f) else RadarSurfaceHighlight.copy(alpha = 0.78f),
-        shape = CircleShape,
-        border = BorderStroke(1.dp, if (active) RadarAmber else RadarBorderSubtle)
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier.testTag(testTag)
     ) {
-        IconButton(
-            onClick = onClick,
-            modifier = Modifier
-                .minimumInteractiveComponentSize()
-                .size(40.dp)
-                .testTag(testTag)
+        Surface(
+            color = if (active) RadarAmber.copy(alpha = 0.22f) else RadarSurfaceHighlight.copy(alpha = 0.78f),
+            shape = CircleShape,
+            border = BorderStroke(1.dp, if (active) RadarAmber else RadarBorderSubtle),
+            modifier = Modifier.size(38.dp)
         ) {
-            content()
+            Box(contentAlignment = Alignment.Center) {
+                content()
+            }
         }
     }
 }
@@ -2081,14 +2125,17 @@ private fun MapLegendCard(onDismiss: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("Умовні позначення карти", style = MaterialTheme.typography.titleSmall, color = RadarAmber)
-                Icon(
-                    imageVector = Icons.Default.Close,
-                    contentDescription = "Закрити легенду",
-                    tint = TextSecondary,
-                    modifier = Modifier
-                        .size(18.dp)
-                        .clickable(onClick = onDismiss)
-                )
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Закрити легенду",
+                        tint = TextSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 LegendDotItem("Балістика", ThreatBallisticRed)
@@ -2103,6 +2150,11 @@ private fun MapLegendCard(onDismiss: () -> Unit) {
                 LegendDotItem("Проліт / ETA", RadarCyan.copy(alpha = 0.75f))
                 LegendDotItem("Мій сектор", RadarGreen)
             }
+            Text(
+                text = "Дані: публічні Telegram-канали • Межі та укриття © OpenStreetMap",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary
+            )
         }
     }
 }
@@ -2124,8 +2176,7 @@ private fun LegendDotItem(label: String, color: Color) {
 @Composable
 private fun HomeSectorDockCard(
     uiState: RadarUiState,
-    onPickHome: () -> Unit,
-    onEnableDemo: () -> Unit
+    onPickHome: () -> Unit
 ) {
     val home = uiState.homeLocation
     val sectorState = uiState.homeSectorAlertState
@@ -2259,13 +2310,16 @@ private fun HomeSectorDockCard(
                     }
                 }
                 Spacer(modifier = Modifier.width(6.dp))
-                TextButton(
-                    onClick = onEnableDemo,
-                    modifier = Modifier.testTag("enable_demo_quick_button")
+                IconButton(
+                    onClick = onPickHome,
+                    modifier = Modifier.testTag("pick_home_sector_button")
                 ) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(15.dp), tint = ThreatUavAmber)
-                    Spacer(modifier = Modifier.width(3.dp))
-                    Text(if (uiState.settings.isDemoMode) "Стоп" else "Демо", color = ThreatUavAmber)
+                    Icon(
+                        imageVector = Icons.Default.MyLocation,
+                        contentDescription = "Обрати місто чи район",
+                        tint = accent,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
         }

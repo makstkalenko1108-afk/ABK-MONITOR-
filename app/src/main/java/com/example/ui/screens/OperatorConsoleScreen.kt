@@ -93,6 +93,7 @@ import com.example.data.model.DisputedMessageItem
 import com.example.data.model.MotionCue
 import com.example.data.model.NeedsReviewMessageItem
 import com.example.data.model.RadarTarget
+import com.example.data.model.RejectedMessageItem
 import com.example.data.model.TargetSourceKind
 import com.example.data.model.ThreatType
 import com.example.ui.RadarUiState
@@ -156,6 +157,7 @@ fun OperatorConsoleScreen(
     onCheckAiMergeSuggestion: () -> Unit = {},
     onDismissAiMergeSuggestion: () -> Unit = {},
     onResolveMapErrorReport: (String, String) -> Unit = { _, _ -> },
+    onForcePromoteRejected: (RejectedMessageItem) -> Unit = {},
     onClaimMainAdmin: (String) -> Unit = {},
     onUpdateAdminCode: (String) -> Unit = {},
     modifier: Modifier = Modifier
@@ -925,7 +927,8 @@ fun OperatorConsoleScreen(
                 onConfirmNeedsReview = onConfirmNeedsReview,
                 onDismissNeedsReview = onDismissNeedsReview,
                 onParseWithAi = onParseNeedsReviewWithAi,
-                onResolveMapReport = onResolveMapErrorReport
+                onResolveMapReport = onResolveMapErrorReport,
+                onForcePromoteRejected = onForcePromoteRejected
             )
             2 -> {
                 // Disputes Moderation Queue Tab

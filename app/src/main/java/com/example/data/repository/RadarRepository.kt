@@ -36,14 +36,17 @@ import com.example.data.model.TacticalEventMarker
 import com.example.data.model.TargetSourceKind
 import com.example.data.model.TelegramChannelInfo
 import com.example.data.model.ThreatType
+import com.example.data.geo.CityGazetteerData
 import com.example.data.telegram.AutonomousFilterBatchResult
 import com.example.data.telegram.AutonomousTelegramFilterEngine
 import com.example.data.telegram.DefaultChannelsCatalog
 import com.example.data.telegram.TargetGeoParser
 import com.example.data.telegram.TelegramChannelScraper
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -138,6 +141,12 @@ class RadarRepository(context: Context) {
     }
 
     suspend fun ensureInitialized() {
+        withContext(Dispatchers.Default) {
+            // Warm up gazetteer & Voronoi raion polygons off the main thread before UI first-frame composition
+            OblastPolygonsData.oblasts.size
+            RaionBoundariesData.raions.size
+            CityGazetteerData.cities.size
+        }
         channelDao.insertAllIgnore(DefaultChannelsCatalog.builtInChannels)
         settingsStore.ensureOsmCartoDefaultMigration()
         if (!sourcePrefs.getBoolean("chyste_nebo_kyiv_v1", false)) {
@@ -893,7 +902,7 @@ class RadarRepository(context: Context) {
     suspend fun updateRefreshInterval(sec: Int) = settingsStore.updateRefreshInterval(sec)
     suspend fun updateRetentionMinutes(min: Int) = settingsStore.updateRetentionMinutes(min)
     suspend fun updateVibrateWatchlist(enabled: Boolean) = settingsStore.updateVibrateWatchlist(enabled)
-    suspend fun updateDemoMode(enabled: Boolean) = settingsStore.updateDemoMode(enabled)
+    suspend fun updateHudCollapsed(collapsed: Boolean) = settingsStore.updateHudCollapsed(collapsed)
     suspend fun updateTargetScale(scale: Float) = settingsStore.updateTargetScale(scale)
     suspend fun updateAnimateTargetMotion(enabled: Boolean) = settingsStore.updateAnimateTargetMotion(enabled)
     suspend fun updateCustomAlertRadiusKm(radiusKm: Int) = settingsStore.updateCustomAlertRadiusKm(radiusKm)

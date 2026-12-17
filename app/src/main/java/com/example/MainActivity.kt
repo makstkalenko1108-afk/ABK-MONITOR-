@@ -389,7 +389,7 @@ fun SkyRadarApp(
                                 onToggleWatchlist = { k, id, name -> viewModel.toggleWatchlist(k, id, name) },
                                 onUpdateLayers = { viewModel.updateLayers(it) },
                                 onUpdateAnimateMotion = { viewModel.updateAnimateTargetMotion(it) },
-                                onEnableDemoMode = { viewModel.updateDemoMode(it) },
+                                onToggleHudCollapsed = { viewModel.updateHudCollapsed(it) },
                                 onToggleQuickMute = { viewModel.toggleQuickAudioMute() },
                                 onJumpToTarget = { target ->
                                     viewModel.selectTarget(target)
@@ -432,6 +432,7 @@ fun SkyRadarApp(
                                     viewModel.submitMapErrorReport(targetId, locLabel, comment, lat, lon)
                                 },
                                 onSoftDeleteTarget = { target -> viewModel.softDeleteTrack(target.id) },
+                                onMarkAsNotTarget = { target -> viewModel.markTargetAsNotTarget(target) },
                                 onUndoSoftDelete = { viewModel.undoSoftDeleteTrack() },
                                 onClearLastDeletedUndo = { viewModel.clearLastDeletedUndoPrompt() },
                                 onForecastTargetWithAi = { target -> viewModel.forecastTargetDestinationsWithAi(target) },
@@ -508,7 +509,6 @@ fun SkyRadarApp(
                                 onUpdateRefreshInterval = { viewModel.updateRefreshInterval(it) },
                                 onUpdateRetentionMinutes = { viewModel.updateRetentionMinutes(it) },
                                 onUpdateVibrateWatchlist = { viewModel.updateVibrateWatchlist(it) },
-                                onUpdateDemoMode = { viewModel.updateDemoMode(it) },
                                 onUpdateTargetScale = { viewModel.updateTargetScale(it) },
                                 onUpdateAnimateTargetMotion = { viewModel.updateAnimateTargetMotion(it) },
                                 onUpdateAlertSettings = { viewModel.updateAlertSettings(it) },
@@ -585,6 +585,7 @@ fun SkyRadarApp(
                                 onResolveMapErrorReport = { reportId, status ->
                                     viewModel.resolveMapErrorReport(reportId, status)
                                 },
+                                onForcePromoteRejected = { item -> viewModel.forcePromoteRejectedMessage(item) },
                                 onClaimMainAdmin = { code -> viewModel.claimMainAdmin(code) },
                                 onUpdateAdminCode = { newCode -> viewModel.updateAdminCode(newCode) }
                             )

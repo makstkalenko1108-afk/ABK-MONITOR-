@@ -157,6 +157,17 @@ data class NeedsReviewMessageItem(
     val status: ReviewStatus = ReviewStatus.PENDING
 )
 
+data class RejectedMessageItem(
+    val id: String,
+    val channelUsername: String,
+    val channelTitle: String,
+    val rawText: String,
+    val timestampMillis: Long,
+    val reasonCode: String,
+    val reasonLabelUk: String,
+    val parsedCandidate: ParsedTelegramMessage? = null
+)
+
 @Serializable
 data class ReviewDecisionRecord(
     val messageId: String,
@@ -474,8 +485,10 @@ data class MapLayersConfig(
     val showOblastBorders: Boolean = true,
     val showRaionBorders: Boolean = true,
     val showCityBoundaries: Boolean = false,
-    val showCityLabels: Boolean = false,
+    val showCityLabels: Boolean = true,
     val showRiversAndGrid: Boolean = true,
+    val showHighways: Boolean = false,
+    val showApproachCorridors: Boolean = false,
     val showTrajectoryVectors: Boolean = true,
     val showAlertFills: Boolean = false,
     val showPredictionCones: Boolean = true,
@@ -552,7 +565,6 @@ data class RadarSettings(
     val refreshIntervalSeconds: Int = 6,
     val targetRetentionMinutes: Int = 35,
     val vibrateOnWatchlistThreat: Boolean = true,
-    val isDemoMode: Boolean = false,
     val targetScale: Float = 1.45f,
     val animateTargetMotion: Boolean = true,
     val homeLocation: HomeLocation = HomeLocation(),
@@ -560,6 +572,7 @@ data class RadarSettings(
     val savedPlaces: List<SavedPlace> = emptyList(),
     val appLanguage: AppLanguage = AppLanguage.UK,
     val economyModeEnabled: Boolean = false,
+    val isHudCollapsed: Boolean = true,
     val lastSafeCheckInMillis: Long? = null,
     val lastSeenChangelogVersion: Int = 0,
     val layers: MapLayersConfig = MapLayersConfig(),

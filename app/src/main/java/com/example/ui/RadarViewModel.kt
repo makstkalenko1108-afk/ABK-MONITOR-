@@ -14,6 +14,7 @@ import com.example.ai.AiTextUiState
 import com.example.data.firebase.UserRoleKind
 import com.example.data.geo.CityBoundary
 import com.example.data.geo.CityGazetteerData
+import com.example.data.geo.GeoMath
 import com.example.data.geo.LatLon
 import com.example.data.geo.NearbySheltersClient
 import com.example.data.geo.OblastBoundary
@@ -49,6 +50,7 @@ import com.example.data.model.RadarTarget
 import com.example.data.model.RaionStatus
 import com.example.data.model.RegionAlertState
 import com.example.data.model.RegionStatus
+import com.example.data.model.RejectedMessageItem
 import com.example.data.model.ReviewDecisionRecord
 import com.example.data.model.ReviewStatus
 import com.example.data.model.SavedPlace
@@ -123,6 +125,7 @@ data class RadarUiState(
     val tacticalEvents: List<TacticalEventMarker> = emptyList(),
     val disputedMessages: List<DisputedMessageItem> = emptyList(),
     val needsReviewMessages: List<NeedsReviewMessageItem> = emptyList(),
+    val rejectedMessages: List<RejectedMessageItem> = emptyList(),
     val manualTargets: List<RadarTarget> = emptyList(),
     val softDeletedTrackIds: Set<String> = emptySet(),
     val lastDeletedTrackId: String? = null,
@@ -256,6 +259,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         val tacticalEvents: List<TacticalEventMarker>,
         val disputedMessages: List<DisputedMessageItem>,
         val needsReviewMessages: List<NeedsReviewMessageItem>,
+        val rejectedMessages: List<RejectedMessageItem>,
         val manualTargets: List<RadarTarget>,
         val softDeletedIds: Set<String>,
         val effectiveHistory7d: List<HistoricalEventEntity>,
@@ -419,13 +423,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         val watchlist = src.watchlist
         val now = System.currentTimeMillis()
         val filterResult = repository.filterCachedPosts(src.cachedPosts, channels)
-        val liveMessages = filterResult.parsedMessages
-        val combinedMessages = if (settings.isDemoMode) {
-            (TargetGeoParser.generateShowcaseMessages(now) + liveMessages)
-                .sortedByDescending { it.timestampMillis }
-        } else {
-            liveMessages
-        }
+        val combinedMessages = filterResult.parsedMessages
         val weights = channels.associate { it.username to it.reliabilityWeight }
         val resolvedDisputes = op.disputes
             .filter { it.status != DisputeResolutionStatus.PENDING }
@@ -451,11 +449,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             .distinctBy { it.id }
             .sortedByDescending { it.timestampMillis }
 
-        val effectiveHistory = if (op.historical7d.isEmpty() && settings.isDemoMode) {
-            AnalyticsEngine.generateDemoHistoricalEvents(now)
-        } else {
-            op.historical7d
-        }
+        val effectiveHistory = op.historical7d
         latestEvents24hRef.set(effectiveHistory.filter { it.timestampMillis >= now - 24L * 3_600_000L })
         val analyticsSnapshot = AnalyticsEngine.computeAnalyticsSnapshot(
             rawEvents = effectiveHistory,
@@ -534,6 +528,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             tacticalEvents = fusion.tacticalEvents,
             disputedMessages = mergedDisputes,
             needsReviewMessages = fusion.needsReviewMessages,
+            rejectedMessages = filterResult.rejectedMessages,
             manualTargets = op.manualTargets,
             softDeletedIds = op.softDeletedIds,
             effectiveHistory7d = effectiveHistory,
@@ -670,6 +665,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             tacticalEvents = displayEvents,
             disputedMessages = core.disputedMessages,
             needsReviewMessages = core.needsReviewMessages,
+            rejectedMessages = core.rejectedMessages,
             manualTargets = core.manualTargets,
             softDeletedTrackIds = core.softDeletedIds,
             lastDeletedTrackId = extras.lastDeletedTrackId,
@@ -986,6 +982,35 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         lastDeletedTrackState.value = null
     }
 
+    fun markTargetAsNotTarget(target: RadarTarget) {
+        viewModelScope.launch {
+            repository.softDeleteTrack(target.id)
+            lastDeletedTrackState.value = target.id
+            if (selectionState.value.targetId == target.id) {
+                selectionState.value = MapSelection()
+            }
+            val actor = if (uiState.value.isOperatorUnlocked) {
+                resolveOperatorActorName()
+            } else {
+                uiState.value.settings.chatNickname.trim()
+                    .takeIf { it.isNotBlank() && !AdminIdentityGuard.isReservedMainAdminNickname(it) }
+                    ?: "Спостерігач"
+            }
+            repository.appendOperatorAudit(
+                OperatorAuditEntry(
+                    id = "audit_not_target_${target.id}_${System.currentTimeMillis()}",
+                    actorUid = if (uiState.value.isOperatorUnlocked) "local_operator" else "local_user",
+                    actorName = actor,
+                    action = "MARK_NOT_TARGET",
+                    targetId = target.id,
+                    summary = "Позначено як не-ціль: ${target.threatType.labelRu} (${target.locationLabel})",
+                    timestampMillis = System.currentTimeMillis()
+                )
+            )
+            showBanner("Позначено як не-ціль і прибрано з мапи")
+        }
+    }
+
     fun resolveDispute(disputeId: String, status: DisputeResolutionStatus) {
         viewModelScope.launch {
             repository.resolveDispute(disputeId, status)
@@ -1104,6 +1129,75 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
                 status = ReviewStatus.DISMISSED
             )
             showBanner("Повідомлення відхилено")
+        }
+    }
+
+    fun forcePromoteRejectedMessage(item: RejectedMessageItem) {
+        viewModelScope.launch {
+            val parsed = item.parsedCandidate ?: TargetGeoParser.parseMessage(
+                id = item.id,
+                channelUsername = item.channelUsername,
+                channelTitle = item.channelTitle,
+                regionHint = null,
+                rawText = item.rawText,
+                timestampMillis = item.timestampMillis
+            )
+            val fallbackCity = CityGazetteerData.findCityById("kyiv")
+                ?: CityGazetteerData.cities.firstOrNull()
+            val resolvedCoord = parsed.coordinate ?: fallbackCity?.center ?: LatLon(50.4501, 30.5234)
+            val resolvedCity = parsed.cityId?.let { CityGazetteerData.findCityById(it) }
+                ?: CityGazetteerData.cities.minByOrNull { GeoMath.distanceKm(it.center, resolvedCoord) }
+                ?: fallbackCity
+            val resolvedThreat = parsed.threatType.takeIf {
+                it != ThreatType.INFO && it != ThreatType.AIR_ALERT && it != ThreatType.ALL_CLEAR
+            } ?: ThreatType.UAV
+            val now = System.currentTimeMillis()
+            val actor = resolveOperatorActorName()
+            val targetId = "promoted_${item.id}"
+            val label = parsed.cityNameRu ?: resolvedCity?.nameUk ?: "Україна"
+            val target = RadarTarget(
+                id = targetId,
+                threatType = resolvedThreat,
+                quantity = parsed.quantity.coerceIn(1, 50),
+                coordinate = resolvedCoord,
+                oblastId = parsed.oblastId ?: resolvedCity?.oblastId,
+                raionId = parsed.raionId ?: resolvedCity?.raionId,
+                cityId = parsed.cityId ?: resolvedCity?.id,
+                targetCityId = parsed.targetCityId,
+                locationLabel = label,
+                destinationLabel = parsed.targetCityNameRu,
+                headingDegrees = parsed.headingDegrees,
+                headingLabel = parsed.headingLabel,
+                waypoints = listOf(resolvedCoord),
+                waypointLabels = listOf(label),
+                waypointTimestampsMillis = listOf(now),
+                firstSeenMillis = item.timestampMillis,
+                lastSeenMillis = now,
+                confidence = 0.92f,
+                corroboratingChannels = listOf(item.channelTitle.ifBlank { "@${item.channelUsername}" }, actor),
+                latestSummary = item.rawText.take(180),
+                calculatedSpeedKmh = resolvedThreat.estimatedSpeedKmh,
+                sourceKind = TargetSourceKind.OPERATOR_HUMAN,
+                altitudeMeters = parsed.parsedAltitudeMeters ?: resolvedThreat.defaultAltitudeMeters
+            )
+            repository.saveManualTarget(
+                target = target,
+                notes = item.rawText.take(180),
+                operatorName = actor
+            )
+            repository.appendOperatorAudit(
+                OperatorAuditEntry(
+                    id = "audit_promote_${item.id}_$now",
+                    actorUid = "local_operator",
+                    actorName = actor,
+                    action = "FORCE_PROMOTE_REJECTED",
+                    targetId = targetId,
+                    summary = "Повернуто з відхилених на мапу: $label (${resolvedThreat.labelRu})",
+                    timestampMillis = now
+                )
+            )
+            coordinator.evaluateAlertsFromLatestDb()
+            showBanner("Повідомлення повернуто на мапу: $label")
         }
     }
 
@@ -1303,7 +1397,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleWeeklyHeatmap(enabled: Boolean) {
         viewModelScope.launch {
             repository.updateShowWeeklyHeatmap(enabled)
-            if (enabled && !uiState.value.settings.isDemoMode && uiState.value.heatmapPoints.isEmpty()) {
+            if (enabled && uiState.value.heatmapPoints.isEmpty()) {
                 showBanner("Теплову карту увімкнено (накопичується за 7 днів)")
             } else {
                 showBanner(if (enabled) "Теплова карта за 7 днів увімкнена" else "Теплову карту вимкнено")
@@ -1635,17 +1729,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { repository.updateVibrateWatchlist(enabled) }
     }
 
-    fun updateDemoMode(enabled: Boolean) {
-        viewModelScope.launch {
-            repository.updateDemoMode(enabled)
-            if (enabled) {
-                coordinator.evaluateAlertsFromLatestDb()
-            }
-            showBanner(
-                if (enabled) "Увімкнено демо-режим симуляції цілей"
-                else "Демо-режим вимкнено, показано лише реальні дані"
-            )
-        }
+    fun updateHudCollapsed(collapsed: Boolean) {
+        viewModelScope.launch { repository.updateHudCollapsed(collapsed) }
     }
 
     fun updateTargetScale(scale: Float) {
