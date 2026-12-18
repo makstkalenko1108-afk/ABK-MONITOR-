@@ -834,18 +834,25 @@ internal fun OperatorAdminTab(
                 }
             }
 
-            // 2c. Role Assignment Management (Firestore /roles)
-            if (uiState.managedRoles.isNotEmpty()) {
+            // 2c. Server-Managed Roles List (read-only; edits strictly via Firebase Console / Admin SDK)
+            item {
+                Text(
+                    text = "Ролі команди (керуються лише у Firebase Console / Admin SDK)",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = RadarAmber,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            if (uiState.managedRoles.isEmpty()) {
                 item {
                     Text(
-                        text = "Керування ролями команди (${uiState.managedRoles.size})",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = RadarAmber,
-                        fontWeight = FontWeight.Bold
+                        text = "Щоб видати роль superadmin або operator, додайте документ /roles/{uid} з полем role у консолі Firestore.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
                     )
                 }
+            } else {
                 items(uiState.managedRoles, key = { it.uid }) { userRole ->
-                    val isTargetMainAdmin = userRole.role == UserRoleKind.MAIN_ADMIN.name
                     Surface(
                         color = RadarSurfaceElevated,
                         shape = RoundedCornerShape(12.dp),
@@ -853,42 +860,18 @@ internal fun OperatorAdminTab(
                     ) {
                         Column(
                             modifier = Modifier.fillMaxWidth().padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
-                                text = userRole.displayName.ifBlank { userRole.email.ifBlank { userRole.uid.take(10) } },
+                                text = userRole.displayName.ifBlank { userRole.email.ifBlank { userRole.uid.take(12) } },
                                 style = MaterialTheme.typography.titleSmall,
                                 color = TextPrimary
                             )
                             Text(
-                                text = "${userRole.email.ifBlank { userRole.uid }} • Поточна роль: ${userRole.role}",
+                                text = "${userRole.email.ifBlank { userRole.uid }} • Роль: ${userRole.role}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TextSecondary
                             )
-                            if (!isTargetMainAdmin) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    listOf(UserRoleKind.USER, UserRoleKind.OPERATOR, UserRoleKind.ADMIN).forEach { opt ->
-                                        val selected = userRole.role == opt.name
-                                        FilterChip(
-                                            selected = selected,
-                                            onClick = {
-                                                onAssignUserRole(
-                                                    userRole.uid,
-                                                    opt,
-                                                    userRole.email,
-                                                    userRole.displayName
-                                                )
-                                            },
-                                            label = { Text(opt.name) },
-                                            colors = FilterChipDefaults.filterChipColors(
-                                                selectedContainerColor = RadarCyan.copy(alpha = 0.22f),
-                                                selectedLabelColor = RadarCyan
-                                            ),
-                                            modifier = Modifier.minimumInteractiveComponentSize()
-                                        )
-                                    }
-                                }
-                            }
                         }
                     }
                 }

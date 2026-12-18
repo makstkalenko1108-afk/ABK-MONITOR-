@@ -5,6 +5,11 @@ import com.example.data.geo.LatLon
 import com.example.data.geo.NearbySheltersClient
 import com.example.data.geo.OsmShelterPoint
 import com.example.data.model.OperatorPresenceInfo
+import com.example.data.model.RadarTarget
+import com.example.data.model.TargetSourceKind
+import com.example.data.model.ThreatType
+import com.example.data.firebase.UserRoleKind
+import com.example.data.telegram.TargetGeoParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -230,5 +235,100 @@ class PresenceAndSheltersTest {
         assertTrue(CloudOperatorRepository.isPresenceActive(boundaryOp, nowMs))
         assertFalse(CloudOperatorRepository.isPresenceActive(staleOp, nowMs))
         assertFalse(CloudOperatorRepository.isPresenceActive(explicitOfflineOp, nowMs))
+    }
+
+    @Test
+    fun `parseRoleKind maps canonical lowercase and legacy uppercase role values`() {
+        assertEquals(UserRoleKind.MAIN_ADMIN, CloudOperatorRepository.parseRoleKind("superadmin"))
+        assertEquals(UserRoleKind.MAIN_ADMIN, CloudOperatorRepository.parseRoleKind("MAIN_ADMIN"))
+        assertEquals(UserRoleKind.MAIN_ADMIN, CloudOperatorRepository.parseRoleKind("  SuperAdmin "))
+        assertEquals(UserRoleKind.ADMIN, CloudOperatorRepository.parseRoleKind("admin"))
+        assertEquals(UserRoleKind.ADMIN, CloudOperatorRepository.parseRoleKind("ADMIN"))
+        assertEquals(UserRoleKind.OPERATOR, CloudOperatorRepository.parseRoleKind("operator"))
+        assertEquals(UserRoleKind.OPERATOR, CloudOperatorRepository.parseRoleKind("OPERATOR"))
+        assertEquals(UserRoleKind.USER, CloudOperatorRepository.parseRoleKind("USER"))
+        assertEquals(UserRoleKind.USER, CloudOperatorRepository.parseRoleKind("unknown"))
+        assertEquals(UserRoleKind.USER, CloudOperatorRepository.parseRoleKind(null))
+    }
+
+    @Test
+    fun `shelter deduplication preserves irpin points when dense kyiv points exceed maxResults`() {
+        val kyivCenter = LatLon(50.4501, 30.5234)
+        val kyivPoints = (1..25).map { idx ->
+            OsmShelterPoint(
+                id = "kyiv_$idx",
+                name = "КМДА №$idx",
+                categoryLabel = "Захисна споруда",
+                coordinate = LatLon(50.4501 + idx * 0.002, 30.5234 + idx * 0.002),
+                distanceKm = idx * 0.25,
+                isOfficialSource = true
+            )
+        }
+        val irpinPoints = (1..4).map { idx ->
+            OsmShelterPoint(
+                id = "irpin_$idx",
+                name = "Ірпінь №$idx",
+                categoryLabel = "Укриття",
+                coordinate = LatLon(50.5218 + idx * 0.002, 30.2397 + idx * 0.002),
+                distanceKm = 21.0 + idx * 0.3,
+                isOfficialSource = true
+            )
+        }
+
+        val deduped = NearbySheltersClient.deduplicateShelters(
+            rawList = kyivPoints + irpinPoints,
+            center = kyivCenter,
+            maxResults = 12
+        )
+
+        assertEquals(12, deduped.size)
+        val retainedIrpin = deduped.count { it.id.startsWith("irpin_") }
+        assertEquals(4, retainedIrpin)
+    }
+
+    @Test
+    fun `fuseTargets keeps operator manual targets past 90 minutes until explicit expiresAtMillis`() {
+        val nowMs = 1_750_000_000_000L
+        val threeHoursAgo = nowMs - 3 * 60 * 60_000L
+        val persistentTarget = RadarTarget(
+            id = "op_persistent",
+            threatType = ThreatType.UAV,
+            quantity = 1,
+            coordinate = LatLon(50.4501, 30.5234),
+            oblastId = "kyiv_oblast",
+            raionId = null,
+            cityId = "kyiv",
+            locationLabel = "Київ",
+            destinationLabel = null,
+            headingDegrees = 90f,
+            headingLabel = "Сх",
+            lastSeenMillis = threeHoursAgo,
+            confidence = 1.0f,
+            corroboratingChannels = listOf("Оператор"),
+            latestSummary = "Ручна ціль",
+            sourceKind = TargetSourceKind.OPERATOR_HUMAN,
+            expiresAtMillis = null
+        )
+        val expiredTarget = persistentTarget.copy(
+            id = "op_expired",
+            expiresAtMillis = nowMs - 1_000L
+        )
+        val futureExpiringTarget = persistentTarget.copy(
+            id = "op_future_expiry",
+            expiresAtMillis = nowMs + 60_000L
+        )
+
+        val fused = TargetGeoParser.fuseTargets(
+            messages = emptyList(),
+            channelWeights = emptyMap(),
+            nowMillis = nowMs,
+            retentionMinutes = 45,
+            manualTargets = listOf(persistentTarget, expiredTarget, futureExpiringTarget)
+        )
+
+        val ids = fused.targets.map { it.id }.toSet()
+        assertTrue(ids.contains("op_persistent"))
+        assertTrue(ids.contains("op_future_expiry"))
+        assertFalse(ids.contains("op_expired"))
     }
 }

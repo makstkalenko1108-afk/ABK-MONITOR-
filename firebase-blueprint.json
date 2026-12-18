@@ -104,19 +104,48 @@
     },
     "UserRole": {
       "title": "UserRole",
-      "description": "Role assignment document protecting MAIN_ADMIN",
+      "description": "Server-managed role assignment document (written only via Firebase Console or Admin SDK)",
       "type": "object",
       "properties": {
         "uid": { "type": "string" },
         "email": { "type": "string" },
         "displayName": { "type": "string" },
-        "role": { "type": "string", "enum": ["USER", "OPERATOR", "ADMIN", "MAIN_ADMIN"] },
+        "role": { "type": "string", "enum": ["USER", "operator", "OPERATOR", "ADMIN", "superadmin", "MAIN_ADMIN"] },
         "protectedMainAdmin": { "type": "boolean" },
         "updatedByUid": { "type": "string" },
         "updatedAtMillis": { "type": "integer" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["uid", "role", "protectedMainAdmin", "updatedByUid", "updatedAt"]
+      "required": ["role"]
+    },
+    "OperatorTarget": {
+      "title": "OperatorTarget",
+      "description": "Operator-placed radar target synced live to all viewers",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "type": { "type": "string", "enum": ["BALLISTIC", "CRUISE_MISSILE", "AVIATION", "CAB_GLIDE_BOMB", "UAV", "RECON_DRONE", "AIR_ALERT", "ALL_CLEAR", "INFO"] },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "source": { "type": "string", "enum": ["operator"] },
+        "operatorId": { "type": "string" },
+        "operatorName": { "type": "string" },
+        "locationLabel": { "type": "string" },
+        "cityId": { "type": "string" },
+        "destinationCityId": { "type": "string" },
+        "destinationLabel": { "type": "string" },
+        "headingDegrees": { "type": "number" },
+        "altitudeMeters": { "type": "integer" },
+        "speedKmh": { "type": "integer" },
+        "quantity": { "type": "integer" },
+        "notes": { "type": "string" },
+        "isDowned": { "type": "boolean" },
+        "isFalling": { "type": "boolean" },
+        "expiresAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "type", "lat", "lng", "source", "operatorId", "createdAt", "updatedAt"]
     },
     "OperatorPresence": {
       "title": "OperatorPresence",
@@ -254,7 +283,8 @@
     "/users/{userId}/places/{placeId}": { "schema": { "$ref": "#/entities/SavedPlaceCloud" }, "description": "Per-user saved places and alert radii" },
     "/chat_rooms/{roomId}/messages/{messageId}": { "schema": { "$ref": "#/entities/ChatMessage" }, "description": "Community monitoring chat messages with quotes and moderation state" },
     "/chat_moderation/{senderId}": { "schema": { "$ref": "#/entities/ChatModerationStatus" }, "description": "Active mutes and permanent bans per observer senderId" },
-    "/roles/{uid}": { "schema": { "$ref": "#/entities/UserRole" }, "description": "User role registry with protected MAIN_ADMIN" },
+    "/roles/{uid}": { "schema": { "$ref": "#/entities/UserRole" }, "description": "Server-managed user role registry (console/Admin SDK write only)" },
+    "/targets/{targetId}": { "schema": { "$ref": "#/entities/OperatorTarget" }, "description": "Publicly readable operator-placed targets synced live to all viewers" },
     "/presence/{uid}": { "schema": { "$ref": "#/entities/UserPresence" }, "description": "Signed-in user and operator presence state" },
     "/presenceLog/{entryId}": { "schema": { "$ref": "#/entities/PresenceLogEntry" }, "description": "Append-only presence connect and disconnect log" },
     "/operator_presence/{uid}": { "schema": { "$ref": "#/entities/OperatorPresence" }, "description": "Online heartbeat for operators and admins" },

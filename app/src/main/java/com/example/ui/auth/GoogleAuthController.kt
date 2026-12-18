@@ -30,6 +30,10 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -408,6 +412,32 @@ fun GoogleSignInAccountCard(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Вийти", color = TextSecondary)
+                    }
+                }
+                val clipboard = LocalClipboardManager.current
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "UID: ${authSession.uid}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = { clipboard.setText(AnnotatedString(authSession.uid)) },
+                        modifier = Modifier.testTag("copy_uid_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ContentCopy,
+                            contentDescription = "Скопіювати UID",
+                            tint = RadarCyan,
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
                 }
             }

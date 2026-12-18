@@ -226,17 +226,39 @@ test("Chat moderation: operator can soft-delete/mute/ban, muted sender is blocke
   await assertSucceeds(kyivUnauth.doc("allowed_again").set(validChatPayload(LOCAL_SENDER_ID, "kyiv")));
 });
 
-test("Roles & Main Admin bootstrap: only makstkalenko1108@gmail.com can bootstrap MAIN_ADMIN; protectedMainAdmin cannot be overwritten", async () => {
-  const mainAdminDb = testEnv.authenticatedContext(MAIN_ADMIN_UID, {
+test("Roles: clients cannot create/update/delete /roles; only superadmin/MAIN_ADMIN can list /roles", async () => {
+  const mainAdminEmailDb = testEnv.authenticatedContext(MAIN_ADMIN_UID, {
     email: "makstkalenko1108@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const superadminClaimDb = testEnv.authenticatedContext("super_claim_uid", {
+    role: "superadmin",
+    email: "super@example.com",
     email_verified: true,
   }).firestore();
   const attackerDb = testEnv.authenticatedContext(BOB_UID, {
     email: "attacker@example.com",
     email_verified: true,
   }).firestore();
+  const opDb = testEnv.authenticatedContext(OP_UID).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
 
-  // Attacker cannot claim system_config/moderation or self-assign MAIN_ADMIN
+  // Even owner email or superadmin claim CANNOT create/write /roles from client
+  await assertFails(
+    mainAdminEmailDb.collection("roles").doc(MAIN_ADMIN_UID).set({
+      role: "superadmin",
+    })
+  );
+  await assertFails(
+    superadminClaimDb.collection("roles").doc(ALICE_UID).set({
+      role: "operator",
+    })
+  );
+  await assertFails(
+    attackerDb.collection("roles").doc(BOB_UID).set({
+      role: "superadmin",
+    })
+  );
   await assertFails(
     attackerDb.collection("system_config").doc("moderation").set({
       mainAdminUid: BOB_UID,
@@ -244,75 +266,165 @@ test("Roles & Main Admin bootstrap: only makstkalenko1108@gmail.com can bootstra
       updatedAt: pastTimestamp(),
     })
   );
+
+  // Seed roles via Admin SDK / Console equivalent (lowercase canonical roles)
+  await seedRole(MAIN_ADMIN_UID, "superadmin", true);
+  await seedRole(OP_UID, "operator", false);
+  await seedRole(ALICE_UID, "ADMIN", false);
+
+  // Still cannot update or delete /roles from client even as superadmin
   await assertFails(
-    attackerDb.collection("roles").doc(BOB_UID).set({
-      uid: BOB_UID,
-      email: "attacker@example.com",
-      displayName: "узшник",
-      role: "MAIN_ADMIN",
-      protectedMainAdmin: true,
-      updatedByUid: BOB_UID,
-      updatedAtMillis: Date.now() - 1000,
-      updatedAt: pastTimestamp(),
-    })
+    mainAdminEmailDb.collection("roles").doc(OP_UID).update({ role: "superadmin" })
+  );
+  await assertFails(
+    mainAdminEmailDb.collection("roles").doc(MAIN_ADMIN_UID).delete()
+  );
+  await assertFails(
+    aliceDb.collection("roles").doc(MAIN_ADMIN_UID).delete()
+  );
+  await assertFails(
+    attackerDb.collection("roles").doc(MAIN_ADMIN_UID).delete()
   );
 
-  // Legitimate owner email bootstraps moderation config and MAIN_ADMIN role
+  // Each user can read own role; only superadmin/MAIN_ADMIN can list /roles
+  await assertSucceeds(opDb.collection("roles").doc(OP_UID).get());
+  await assertFails(opDb.collection("roles").doc(MAIN_ADMIN_UID).get());
+  await assertFails(opDb.collection("roles").limit(50).get());
+  await assertFails(aliceDb.collection("roles").limit(50).get());
+  await assertFails(attackerDb.collection("roles").limit(50).get());
+  await assertSucceeds(mainAdminEmailDb.collection("roles").limit(100).get());
+  await assertSucceeds(superadminClaimDb.collection("roles").limit(100).get());
+
+  // Only superadmin/MAIN_ADMIN can manage system_config/moderation
   await assertSucceeds(
-    mainAdminDb.collection("system_config").doc("moderation").set({
+    mainAdminEmailDb.collection("system_config").doc("moderation").set({
       mainAdminUid: MAIN_ADMIN_UID,
       codeHash: "b".repeat(64),
       updatedAt: pastTimestamp(),
     })
   );
+  await assertFails(opDb.collection("system_config").doc("moderation").get());
+  await assertFails(aliceDb.collection("system_config").doc("moderation").get());
+});
+
+test("Targets: public read (bounded list); only operator/superadmin can write valid targets", async () => {
+  await seedRole(OP_UID, "operator", false);
+  await seedRole(MAIN_ADMIN_UID, "superadmin", true);
+
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const opDb = testEnv.authenticatedContext(OP_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(MAIN_ADMIN_UID).firestore();
+
+  const createdAt = pastTimestamp();
+  const validTarget = {
+    id: "tgt_kyiv_1",
+    type: "UAV",
+    lat: 50.4501,
+    lng: 30.5234,
+    source: "operator",
+    operatorId: OP_UID,
+    operatorName: "Оператор-1",
+    locationLabel: "Київ",
+    cityId: "kyiv",
+    headingDegrees: 180.0,
+    altitudeMeters: 300,
+    speedKmh: 180,
+    quantity: 2,
+    notes: "Підтверджено візуально",
+    isDowned: false,
+    isFalling: false,
+    createdAt,
+    updatedAt: createdAt,
+  };
+
+  // Unauthenticated and regular users CANNOT create targets
+  await assertFails(unauthDb.collection("targets").doc("tgt_unauth").set({
+    ...validTarget,
+    id: "tgt_unauth",
+  }));
+  await assertFails(aliceDb.collection("targets").doc("tgt_alice").set({
+    ...validTarget,
+    id: "tgt_alice",
+    operatorId: ALICE_UID,
+  }));
+
+  // Invalid payloads rejected even for operators
+  await assertFails(opDb.collection("targets").doc("tgt_bad_lat").set({
+    ...validTarget,
+    id: "tgt_bad_lat",
+    lat: 12.0, // outside Ukraine bounds
+  }));
+  await assertFails(opDb.collection("targets").doc("tgt_bad_src").set({
+    ...validTarget,
+    id: "tgt_bad_src",
+    source: "auto",
+  }));
+  await assertFails(opDb.collection("targets").doc("tgt_bad_op").set({
+    ...validTarget,
+    id: "tgt_bad_op",
+    operatorId: ALICE_UID,
+  }));
+  await assertFails(opDb.collection("targets").doc("tgt_future").set({
+    ...validTarget,
+    id: "tgt_future",
+    updatedAt: futureTimestamp(),
+  }));
+
+  // Operator creates valid target
+  await assertSucceeds(opDb.collection("targets").doc("tgt_kyiv_1").set(validTarget));
+
+  // Unauthenticated viewer CAN read & bounded-list (<= 200); unbounded or > 200 fails
+  await assertSucceeds(unauthDb.collection("targets").doc("tgt_kyiv_1").get());
+  await assertSucceeds(unauthDb.collection("targets").limit(200).get());
+  await assertFails(unauthDb.collection("targets").get());
+  await assertFails(unauthDb.collection("targets").limit(201).get());
+
+  // Operator updates target (moves lat/lng while keeping id/source/createdAt immutable)
   await assertSucceeds(
-    mainAdminDb.collection("roles").doc(MAIN_ADMIN_UID).set({
-      uid: MAIN_ADMIN_UID,
-      email: "makstkalenko1108@gmail.com",
-      displayName: "узшник",
-      role: "MAIN_ADMIN",
-      protectedMainAdmin: true,
-      updatedByUid: MAIN_ADMIN_UID,
-      updatedAtMillis: Date.now() - 1000,
+    opDb.collection("targets").doc("tgt_kyiv_1").set({
+      ...validTarget,
+      lat: 50.4712,
+      lng: 30.5011,
+      updatedAt: pastTimestamp(),
+    })
+  );
+  // Cannot mutate immutable createdAt or source
+  await assertFails(
+    opDb.collection("targets").doc("tgt_kyiv_1").set({
+      ...validTarget,
+      createdAt: new Date(Date.now() - 10_000),
+      updatedAt: pastTimestamp(),
+    })
+  );
+  await assertFails(
+    opDb.collection("targets").doc("tgt_kyiv_1").set({
+      ...validTarget,
+      source: "manual",
       updatedAt: pastTimestamp(),
     })
   );
 
-  // MAIN_ADMIN assigns ADMIN to Alice; Alice (ADMIN) cannot mutate/delete /roles or list /roles
+  // Regular user & unauthenticated CANNOT update or delete
+  await assertFails(aliceDb.collection("targets").doc("tgt_kyiv_1").delete());
+  await assertFails(unauthDb.collection("targets").doc("tgt_kyiv_1").delete());
+
+  // Superadmin creates and deletes target; operator deletes own target
   await assertSucceeds(
-    mainAdminDb.collection("roles").doc(ALICE_UID).set({
-      uid: ALICE_UID,
-      email: "alice@example.com",
-      displayName: "Alice",
-      role: "ADMIN",
-      protectedMainAdmin: false,
-      updatedByUid: MAIN_ADMIN_UID,
-      updatedAtMillis: Date.now() - 1000,
+    adminDb.collection("targets").doc("tgt_admin_1").set({
+      ...validTarget,
+      id: "tgt_admin_1",
+      operatorId: MAIN_ADMIN_UID,
       updatedAt: pastTimestamp(),
     })
   );
-  await assertFails(attackerDb.collection("roles").limit(60).get());
-  await assertFails(testEnv.authenticatedContext(ALICE_UID).firestore().collection("roles").limit(60).get());
-  await assertFails(
-    attackerDb.collection("roles").doc(MAIN_ADMIN_UID).delete()
-  );
-  await assertFails(
-    testEnv.authenticatedContext(ALICE_UID).firestore().collection("roles").doc(MAIN_ADMIN_UID).set({
-      uid: MAIN_ADMIN_UID,
-      role: "USER",
-      protectedMainAdmin: false,
-      updatedByUid: ALICE_UID,
-      updatedAt: pastTimestamp(),
-    })
-  );
-  await assertFails(
-    testEnv.authenticatedContext(ALICE_UID).firestore().collection("roles").doc(MAIN_ADMIN_UID).delete()
-  );
+  await assertSucceeds(adminDb.collection("targets").doc("tgt_admin_1").delete());
+  await assertSucceeds(opDb.collection("targets").doc("tgt_kyiv_1").delete());
 });
 
 test("Operator tracks, audit log, presence, presenceLog, superadmin claim, map reports, visitor presence, and saved places isolation", async () => {
-  await seedRole(OP_UID, "OPERATOR", false);
-  await seedRole(MAIN_ADMIN_UID, "MAIN_ADMIN", true);
+  await seedRole(OP_UID, "operator", false);
+  await seedRole(MAIN_ADMIN_UID, "superadmin", true);
 
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();

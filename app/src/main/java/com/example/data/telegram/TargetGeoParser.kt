@@ -1915,9 +1915,12 @@ object TargetGeoParser {
             )
         }
 
-        // Merge manually placed operator targets
+        // Merge operator targets (never auto-cleaned or auto-merged until removed or expiresAtMillis passes)
         val activeManualTargets = manualTargets
-            .filter { mt -> nowMillis - mt.lastSeenMillis <= maxOf(retentionMinutes, 90) * 60_000L }
+            .filter { mt ->
+                val exp = mt.expiresAtMillis
+                exp == null || exp <= 0L || nowMillis <= exp
+            }
             .map { mt ->
                 mt.copy(
                     sourceKind = TargetSourceKind.OPERATOR_HUMAN,

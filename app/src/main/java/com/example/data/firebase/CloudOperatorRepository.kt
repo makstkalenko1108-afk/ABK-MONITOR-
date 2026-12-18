@@ -20,6 +20,11 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import com.example.data.geo.LatLon
+import com.example.data.model.MotionCue
+import com.example.data.model.RadarTarget
+import com.example.data.model.TargetSourceKind
+import com.example.data.model.ThreatType
 import java.util.UUID
 
 enum class UserRoleKind(val level: Int, val labelUk: String) {
@@ -46,8 +51,14 @@ class CloudOperatorRepository(
 
     companion object {
         private const val TAG = "CloudOperatorRepo"
-        private const val BOOTSTRAP_ADMIN_EMAIL = "makstkalenko1108@gmail.com"
         const val OFFLINE_THRESHOLD_MS = 45_000L
+
+        fun parseRoleKind(raw: String?): UserRoleKind = when (raw?.trim()?.lowercase()) {
+            "superadmin", "main_admin" -> UserRoleKind.MAIN_ADMIN
+            "admin" -> UserRoleKind.ADMIN
+            "operator" -> UserRoleKind.OPERATOR
+            else -> UserRoleKind.USER
+        }
 
         fun isPresenceActive(op: OperatorPresenceInfo, nowMillis: Long): Boolean {
             return op.online && op.lastSeenMillis > 0L && (nowMillis - op.lastSeenMillis) <= OFFLINE_THRESHOLD_MS
@@ -85,55 +96,19 @@ class CloudOperatorRepository(
         }
     }
 
-    suspend fun ensureBootstrappedMainAdminRole(
-        uid: String,
-        isSuperadminClaim: Boolean,
-        email: String?,
-        emailVerified: Boolean,
-        displayName: String?
-    ): Result<Unit> = safeWrite(OperationType.WRITE, "roles/$uid", uid) {
-        val isBootstrapOwner = isSuperadminClaim ||
-            (emailVerified && email.equals(BOOTSTRAP_ADMIN_EMAIL, ignoreCase = true))
-        if (!isBootstrapOwner) return@safeWrite
-        val docRef = db.collection("roles").document(uid)
-        val snap = docRef.get().await()
-        val currentRole = snap.getString("role")
-        if (!snap.exists() || currentRole != UserRoleKind.MAIN_ADMIN.name) {
-            val payload = mapOf(
-                "uid" to uid,
-                "email" to email?.take(120),
-                "displayName" to (displayName?.take(60) ?: "узшник"),
-                "role" to UserRoleKind.MAIN_ADMIN.name,
-                "protectedMainAdmin" to true,
-                "updatedByUid" to uid,
-                "updatedAtMillis" to System.currentTimeMillis(),
-                "updatedAt" to FieldValue.serverTimestamp()
-            ).filterValues { it != null }
-            docRef.set(payload).await()
-        }
-    }
-
     fun observeMyRole(
         uid: String,
-        isSuperadminClaim: Boolean,
-        email: String?,
-        emailVerified: Boolean
+        isSuperadminClaim: Boolean
     ): Flow<UserRoleKind> {
         val docRef = db.collection("roles").document(uid)
-        val fallbackRole = if (
-            isSuperadminClaim ||
-            (emailVerified && email.equals(BOOTSTRAP_ADMIN_EMAIL, ignoreCase = true))
-        ) {
-            UserRoleKind.MAIN_ADMIN
-        } else {
-            UserRoleKind.USER
-        }
+        val fallbackRole = if (isSuperadminClaim) UserRoleKind.MAIN_ADMIN else UserRoleKind.USER
         return docRef.snapshots()
             .map { snap ->
-                val rawRole = snap.getString("role")
-                val parsed = rawRole?.let { r -> runCatching { UserRoleKind.valueOf(r) }.getOrNull() }
-                    ?: fallbackRole
-                if (isSuperadminClaim) UserRoleKind.MAIN_ADMIN else parsed
+                if (isSuperadminClaim) {
+                    UserRoleKind.MAIN_ADMIN
+                } else {
+                    parseRoleKind(snap.getString("role"))
+                }
             }
             .catch { err ->
                 if (err is CancellationException) {
@@ -144,6 +119,143 @@ class CloudOperatorRepository(
                 }
                 emit(fallbackRole)
             }
+    }
+
+    fun observeSharedTargets(): Flow<Pair<List<RadarTarget>, PresenceSyncMeta>> {
+        val query = db.collection("targets").limit(200)
+        return query.snapshots(MetadataChanges.INCLUDE)
+            .map { snapshot ->
+                val list = snapshot.documents.mapNotNull { doc ->
+                    val id = doc.getString("id")?.takeIf { it.isNotBlank() } ?: doc.id
+                    val lat = (doc.get("lat") as? Number)?.toDouble() ?: return@mapNotNull null
+                    val lng = (doc.get("lng") as? Number)?.toDouble() ?: return@mapNotNull null
+                    if (lat !in 43.0..54.0 || lng !in 21.0..42.0) return@mapNotNull null
+                    val typeName = doc.getString("type") ?: return@mapNotNull null
+                    val threatType = ThreatType.entries.firstOrNull { it.name == typeName } ?: ThreatType.UAV
+                    val operatorName = doc.getString("operatorName").orEmpty().ifBlank { "Оператор" }
+                    val locationLabel = doc.getString("locationLabel").orEmpty().ifBlank {
+                        "%.3f, %.3f".format(lat, lng)
+                    }
+                    val destLabel = doc.getString("destinationLabel")?.takeIf { it.isNotBlank() }
+                    val headingDeg = (doc.get("headingDegrees") as? Number)?.toFloat()
+                    val altMeters = (doc.get("altitudeMeters") as? Number)?.toInt()
+                    val speedKmh = (doc.get("speedKmh") as? Number)?.toInt() ?: threatType.estimatedSpeedKmh
+                    val quantity = ((doc.get("quantity") as? Number)?.toInt() ?: 1).coerceIn(1, 99)
+                    val notes = doc.getString("notes").orEmpty()
+                    val isDowned = doc.getBoolean("isDowned") ?: false
+                    val isFalling = doc.getBoolean("isFalling") ?: false
+                    val expiresAtMillis = (doc.get("expiresAtMillis") as? Number)?.toLong()?.takeIf { it > 0L }
+                    val createdMs = doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        ?.toDate()?.time ?: System.currentTimeMillis()
+                    val updatedMs = doc.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        ?.toDate()?.time ?: createdMs
+                    val coord = LatLon(lat, lng)
+                    RadarTarget(
+                        id = id,
+                        threatType = threatType,
+                        quantity = quantity,
+                        coordinate = coord,
+                        oblastId = null,
+                        raionId = null,
+                        cityId = doc.getString("cityId")?.takeIf { it.isNotBlank() },
+                        targetCityId = doc.getString("destinationCityId")?.takeIf { it.isNotBlank() },
+                        locationLabel = locationLabel,
+                        destinationLabel = destLabel,
+                        headingDegrees = headingDeg,
+                        headingLabel = destLabel?.let { "→ $it" },
+                        waypoints = listOf(coord),
+                        waypointLabels = listOf(locationLabel),
+                        waypointTimestampsMillis = listOf(updatedMs),
+                        firstSeenMillis = createdMs,
+                        lastSeenMillis = updatedMs,
+                        confidence = 1.0f,
+                        corroboratingChannels = listOf("Оператор: $operatorName"),
+                        latestSummary = notes.ifBlank { "${threatType.labelRu}: $locationLabel" },
+                        isDowned = isDowned,
+                        downedAtMillis = if (isDowned) updatedMs else null,
+                        calculatedSpeedKmh = speedKmh,
+                        sourceKind = TargetSourceKind.OPERATOR_HUMAN,
+                        altitudeMeters = altMeters,
+                        isFalling = isFalling,
+                        fallingAtMillis = if (isFalling) updatedMs else null,
+                        motionCue = if (isFalling) MotionCue.FALLING else MotionCue.STATIC,
+                        editedByOperatorAtMillis = updatedMs,
+                        editedByOperatorName = operatorName,
+                        expiresAtMillis = expiresAtMillis
+                    )
+                }
+                val isFromCache = snapshot.metadata.isFromCache
+                list to PresenceSyncMeta(
+                    isFromCache = isFromCache,
+                    hasPendingWrites = snapshot.metadata.hasPendingWrites(),
+                    lastServerSyncMillis = if (!isFromCache) System.currentTimeMillis() else 0L
+                )
+            }
+            .catch { err ->
+                if (err is CancellationException) {
+                    val fs = err.unwrapFirestoreException() ?: throw err
+                    Log.w(TAG, "observeSharedTargets error: ${fs.message}")
+                } else {
+                    Log.w(TAG, "observeSharedTargets failed: ${err.message}")
+                }
+                emit(emptyList<RadarTarget>() to PresenceSyncMeta(isFromCache = true))
+            }
+    }
+
+    suspend fun upsertSharedTarget(
+        target: RadarTarget,
+        operatorUid: String,
+        operatorName: String,
+        notes: String = ""
+    ): Result<Unit> {
+        val cleanId = target.id.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(120)
+        if (cleanId.isEmpty()) return Result.failure(IllegalArgumentException("Empty target id"))
+        val cleanUid = operatorUid.trim()
+        if (cleanUid.isEmpty()) return Result.failure(IllegalArgumentException("Sign in required"))
+        return safeWrite(OperationType.WRITE, "targets/$cleanId", cleanUid) {
+            val docRef = db.collection("targets").document(cleanId)
+            val existing = runCatching { docRef.get().await() }.getOrNull()
+            val createdAtValue: Any = existing?.getTimestamp("createdAt") ?: FieldValue.serverTimestamp()
+            val payload = mutableMapOf<String, Any>(
+                "id" to cleanId,
+                "type" to target.threatType.name,
+                "lat" to target.coordinate.lat.coerceIn(43.0, 54.0),
+                "lng" to target.coordinate.lon.coerceIn(21.0, 42.0),
+                "source" to "operator",
+                "operatorId" to cleanUid,
+                "operatorName" to operatorName.trim().ifBlank { "Оператор" }.take(60),
+                "locationLabel" to target.locationLabel.trim().take(80),
+                "quantity" to target.quantity.coerceIn(1, 99),
+                "speedKmh" to target.calculatedSpeedKmh.coerceIn(0, 12000),
+                "isDowned" to target.isDowned,
+                "isFalling" to target.isFalling,
+                "createdAt" to createdAtValue,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            target.cityId?.takeIf { it.isNotBlank() }?.let { payload["cityId"] = it.take(64) }
+            target.targetCityId?.takeIf { it.isNotBlank() }?.let { payload["destinationCityId"] = it.take(64) }
+            target.destinationLabel?.takeIf { it.isNotBlank() }?.let { payload["destinationLabel"] = it.take(80) }
+            target.headingDegrees?.let { h ->
+                val norm = ((h.toDouble() % 360.0) + 360.0) % 360.0
+                payload["headingDegrees"] = norm
+            }
+            target.altitudeMeters?.let { payload["altitudeMeters"] = it.coerceIn(0, 30000) }
+            notes.trim().ifBlank { target.latestSummary.trim() }.take(240).takeIf { it.isNotBlank() }?.let {
+                payload["notes"] = it
+            }
+            target.expiresAtMillis?.takeIf { it > 0L }?.let { payload["expiresAtMillis"] = it }
+            docRef.set(payload).await()
+            Unit
+        }
+    }
+
+    suspend fun deleteSharedTarget(targetId: String, operatorUid: String): Result<Unit> {
+        val cleanId = targetId.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(120)
+        if (cleanId.isEmpty()) return Result.failure(IllegalArgumentException("Empty target id"))
+        return safeWrite(OperationType.DELETE, "targets/$cleanId", operatorUid) {
+            db.collection("targets").document(cleanId).delete().await()
+            Unit
+        }
     }
 
     suspend fun setPresenceOnline(
@@ -436,29 +548,9 @@ class CloudOperatorRepository(
         actorUid: String,
         existingEmail: String = "",
         existingDisplayName: String = ""
-    ): Result<Unit> {
-        if (targetRole == UserRoleKind.MAIN_ADMIN) {
-            return Result.failure(IllegalArgumentException("Неможливо призначити MAIN_ADMIN"))
-        }
-        val cleanUid = targetUid.trim()
-        if (cleanUid.isEmpty()) {
-            return Result.failure(IllegalArgumentException("Некоректний UID"))
-        }
-        return safeWrite(OperationType.UPDATE, "roles/$cleanUid", actorUid) {
-            val payload = mapOf(
-                "uid" to cleanUid,
-                "email" to existingEmail.takeIf { it.isNotBlank() }?.take(120),
-                "displayName" to existingDisplayName.takeIf { it.isNotBlank() }?.take(60),
-                "role" to targetRole.name,
-                "protectedMainAdmin" to false,
-                "updatedByUid" to actorUid,
-                "updatedAtMillis" to System.currentTimeMillis(),
-                "updatedAt" to FieldValue.serverTimestamp()
-            ).filterValues { it != null }
-            db.collection("roles").document(cleanUid).set(payload).await()
-            Unit
-        }
-    }
+    ): Result<Unit> = Result.failure(
+        IllegalStateException("Ролі змінюються лише в консолі Firebase (/roles/$targetUid) або через Admin SDK")
+    )
 
     fun observeOnlineVisitorsCount(): Flow<Int> {
         val cutoffMs = System.currentTimeMillis() - 180_000L

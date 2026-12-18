@@ -45,27 +45,57 @@ service cloud.firestore {
     }
 
     function isMainAdmin() {
-      return hasSuperadminClaim() || myRole() == 'MAIN_ADMIN';
+      return hasSuperadminClaim() || (myRole() in ['superadmin', 'MAIN_ADMIN']);
     }
 
     function effectiveMyRole() {
-      return isMainAdmin() ? 'MAIN_ADMIN' : myRole();
+      return isMainAdmin() ? 'MAIN_ADMIN' : (
+        (myRole() in ['admin', 'ADMIN']) ? 'ADMIN' : (
+          (myRole() in ['operator', 'OPERATOR']) ? 'OPERATOR' : 'USER'
+        )
+      );
     }
 
     function isOperatorOrAdmin() {
-      return isMainAdmin() || (myRole() in ['OPERATOR', 'ADMIN', 'MAIN_ADMIN']);
+      return isMainAdmin() || (myRole() in ['operator', 'OPERATOR', 'admin', 'ADMIN', 'superadmin', 'MAIN_ADMIN']);
     }
 
     function isAdminOrMain() {
-      return isMainAdmin() || (myRole() in ['ADMIN', 'MAIN_ADMIN']);
+      return isMainAdmin() || (myRole() in ['admin', 'ADMIN', 'superadmin', 'MAIN_ADMIN']);
     }
 
-    function isBootstrappedMainAdminEmail() {
-      return isSignedIn() &&
-             ('email_verified' in request.auth.token) &&
-             request.auth.token.email_verified == true &&
-             ('email' in request.auth.token) &&
-             request.auth.token.email == 'makstkalenko1108@gmail.com';
+    function isValidOperatorTarget(data, targetId) {
+      return data.id is string &&
+             data.id == targetId &&
+             data.type is string &&
+             data.type in ['BALLISTIC', 'CRUISE_MISSILE', 'AVIATION', 'AIR_ALERT', 'CAB_GLIDE_BOMB', 'UAV', 'RECON_DRONE', 'ALL_CLEAR', 'INFO'] &&
+             data.lat is number &&
+             data.lat >= 43.0 &&
+             data.lat <= 54.0 &&
+             data.lng is number &&
+             data.lng >= 21.0 &&
+             data.lng <= 42.0 &&
+             data.source is string &&
+             data.source == 'operator' &&
+             data.operatorId is string &&
+             data.operatorId == request.auth.uid &&
+             (!('operatorName' in data) || (data.operatorName is string && data.operatorName.size() <= 60)) &&
+             (!('locationLabel' in data) || (data.locationLabel is string && data.locationLabel.size() <= 80)) &&
+             (!('cityId' in data) || (data.cityId is string && data.cityId.size() <= 64)) &&
+             (!('destinationCityId' in data) || (data.destinationCityId is string && data.destinationCityId.size() <= 64)) &&
+             (!('destinationLabel' in data) || (data.destinationLabel is string && data.destinationLabel.size() <= 80)) &&
+             (!('headingDegrees' in data) || (data.headingDegrees is number && data.headingDegrees >= 0.0 && data.headingDegrees <= 360.0)) &&
+             (!('altitudeMeters' in data) || (data.altitudeMeters is int && data.altitudeMeters >= 0 && data.altitudeMeters <= 30000)) &&
+             (!('speedKmh' in data) || (data.speedKmh is int && data.speedKmh >= 0 && data.speedKmh <= 12000)) &&
+             (!('quantity' in data) || (data.quantity is int && data.quantity >= 1 && data.quantity <= 99)) &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 240)) &&
+             (!('isDowned' in data) || data.isDowned is bool) &&
+             (!('isFalling' in data) || data.isFalling is bool) &&
+             (!('expiresAtMillis' in data) || (data.expiresAtMillis is int && data.expiresAtMillis >= 0)) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
     }
 
     function isValidChatRoom(roomId) {
@@ -285,54 +315,46 @@ service cloud.firestore {
       }
     }
 
-    // Roles & Main Admin ("узшник") protection
+    // Roles managed strictly via Firebase Console or Admin SDK (clients CANNOT write roles)
     match /roles/{uid} {
       allow get: if isOwner(uid) || isMainAdmin();
       allow list: if isMainAdmin() && request.query.limit != null && request.query.limit <= 100;
+      allow create, update, delete: if false;
+    }
 
-      allow create: if isValidId(uid) &&
-                       incoming().keys().hasAll(['uid', 'role', 'protectedMainAdmin', 'updatedByUid', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['uid', 'email', 'displayName', 'role', 'protectedMainAdmin', 'updatedByUid', 'updatedAtMillis', 'updatedAt']) &&
-                       incoming().uid == uid &&
-                       incoming().updatedAt is timestamp &&
-                       incoming().updatedAt <= request.time &&
-                       (
-                         (isMainAdmin() &&
-                           incoming().role in ['USER', 'OPERATOR', 'ADMIN'] &&
-                           incoming().protectedMainAdmin == false &&
-                           incoming().updatedByUid == request.auth.uid) ||
-                         (isOwner(uid) &&
-                           incoming().role == 'MAIN_ADMIN' &&
-                           incoming().protectedMainAdmin == true &&
-                           incoming().updatedByUid == uid &&
-                           (hasSuperadminClaim() ||
-                            isBootstrappedMainAdminEmail() ||
-                            (exists(/databases/$(database)/documents/system_config/moderation) &&
-                             get(/databases/$(database)/documents/system_config/moderation).data.mainAdminUid == uid)))
-                       );
+    // Live shared operator targets visible to ALL viewers (including unauthenticated)
+    match /targets/{targetId} {
+      allow get: if isValidId(targetId);
+      allow list: if request.query.limit != null && request.query.limit <= 200;
 
-      allow update: if isValidId(uid) &&
-                       existing().protectedMainAdmin != true &&
-                       incoming().uid == uid &&
-                       incoming().updatedAt is timestamp &&
-                       incoming().updatedAt <= request.time &&
-                       incoming().keys().hasOnly(['uid', 'email', 'displayName', 'role', 'protectedMainAdmin', 'updatedByUid', 'updatedAtMillis', 'updatedAt']) &&
-                       (
-                         (isMainAdmin() &&
-                           incoming().role in ['USER', 'OPERATOR', 'ADMIN'] &&
-                           incoming().protectedMainAdmin == false &&
-                           incoming().updatedByUid == request.auth.uid) ||
-                         (isOwner(uid) &&
-                           incoming().role == 'MAIN_ADMIN' &&
-                           incoming().protectedMainAdmin == true &&
-                           incoming().updatedByUid == uid &&
-                           (hasSuperadminClaim() ||
-                            isBootstrappedMainAdminEmail() ||
-                            (exists(/databases/$(database)/documents/system_config/moderation) &&
-                             get(/databases/$(database)/documents/system_config/moderation).data.mainAdminUid == uid)))
-                       );
+      allow create: if isOperatorOrAdmin() &&
+                       isValidId(targetId) &&
+                       incoming().keys().hasAll(['id', 'type', 'lat', 'lng', 'source', 'operatorId', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly([
+                         'id', 'type', 'lat', 'lng', 'source', 'operatorId', 'operatorName',
+                         'locationLabel', 'cityId', 'destinationCityId', 'destinationLabel',
+                         'headingDegrees', 'altitudeMeters', 'speedKmh', 'quantity',
+                         'notes', 'isDowned', 'isFalling', 'expiresAtMillis',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidOperatorTarget(incoming(), targetId);
 
-      allow delete: if isMainAdmin() && existing().protectedMainAdmin != true;
+      allow update: if isOperatorOrAdmin() &&
+                       isValidId(targetId) &&
+                       incoming().id == existing().id &&
+                       incoming().source == existing().source &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().keys().hasAll(['id', 'type', 'lat', 'lng', 'source', 'operatorId', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly([
+                         'id', 'type', 'lat', 'lng', 'source', 'operatorId', 'operatorName',
+                         'locationLabel', 'cityId', 'destinationCityId', 'destinationLabel',
+                         'headingDegrees', 'altitudeMeters', 'speedKmh', 'quantity',
+                         'notes', 'isDowned', 'isFalling', 'expiresAtMillis',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidOperatorTarget(incoming(), targetId);
+
+      allow delete: if isOperatorOrAdmin() && isValidId(targetId);
     }
 
     function isValidPresence(data, uid) {
@@ -415,14 +437,11 @@ service cloud.firestore {
     }
 
     match /system_config/{docId} {
-      allow get: if docId == 'moderation' &&
-                    (isMainAdmin() ||
-                     isBootstrappedMainAdminEmail() ||
-                     (isSignedIn() && exists(/databases/$(database)/documents/system_config/moderation) && existing().mainAdminUid == request.auth.uid));
+      allow get: if docId == 'moderation' && isMainAdmin();
       allow list: if false;
 
       allow create, update: if docId == 'moderation' &&
-                               (isMainAdmin() || isBootstrappedMainAdminEmail()) &&
+                               isMainAdmin() &&
                                incoming().keys().hasAll(['mainAdminUid', 'codeHash', 'updatedAt']) &&
                                incoming().keys().hasOnly(['mainAdminUid', 'codeHash', 'updatedAt']) &&
                                incoming().mainAdminUid == request.auth.uid &&

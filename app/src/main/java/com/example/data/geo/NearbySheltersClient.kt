@@ -170,7 +170,7 @@ object NearbySheltersClient {
         val clampedN = min(maxLat, 50.60)
         val geom = String.format(Locale.US, "%.5f,%.5f,%.5f,%.5f", clampedW, clampedS, clampedE, clampedN)
         val url = "$KYIV_GIS_URL?geometry=$geom&geometryType=esriGeometryEnvelope" +
-            "&inSR=4326&outSR=4326&outFields=*&returnGeometry=true&resultRecordCount=180&f=geojson"
+            "&inSR=4326&outSR=4326&outFields=*&returnGeometry=true&resultRecordCount=250&f=geojson"
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", "ABKMonitorAndroid/1.0")
@@ -321,17 +321,30 @@ object NearbySheltersClient {
                     .thenBy { it.distanceKm }
             )
 
+        val irpinPts = sortedPriority.filter { it.id.startsWith("irpin_") }
+        val otherPts = sortedPriority.filterNot { it.id.startsWith("irpin_") }
         val accepted = ArrayList<OsmShelterPoint>(min(sortedPriority.size, maxResults))
-        for (candidate in sortedPriority) {
+
+        fun tryAccept(candidate: OsmShelterPoint, cap: Int): Boolean {
             val duplicate = accepted.any { existing ->
                 abs(existing.coordinate.lat - candidate.coordinate.lat) < 0.0004 &&
                     abs(existing.coordinate.lon - candidate.coordinate.lon) < 0.0006 &&
                     GeoMath.distanceKm(existing.coordinate, candidate.coordinate) < DEDUP_DISTANCE_KM
             }
-            if (!duplicate) {
+            if (!duplicate && accepted.size < cap) {
                 accepted.add(candidate)
-                if (accepted.size >= maxResults) break
+                return true
             }
+            return false
+        }
+
+        // Preserve Irpin official points inside viewport so dense Kyiv GIS records do not crowd them out
+        val irpinCap = min(irpinPts.size, maxResults / 2)
+        for (p in irpinPts) {
+            tryAccept(p, irpinCap)
+        }
+        for (p in otherPts) {
+            if (!tryAccept(p, maxResults) && accepted.size >= maxResults) break
         }
         return accepted.sortedBy { it.distanceKm }
     }

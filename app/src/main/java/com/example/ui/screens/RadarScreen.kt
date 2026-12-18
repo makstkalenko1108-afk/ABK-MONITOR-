@@ -882,10 +882,18 @@ fun RadarScreen(
                             onClick = onMarkSafeCheckIn
                         )
 
+                        val sheltersPillLabel = when {
+                            uiState.isLoadingShelters -> "Укриття…"
+                            uiState.settings.layers.showShelters && uiState.viewportShelters.isNotEmpty() ->
+                                "Укриття (${uiState.viewportShelters.size})"
+                            uiState.settings.layers.showShelters && !uiState.sheltersError.isNullOrBlank() ->
+                                "Укриття !"
+                            else -> "Укриття"
+                        }
                         HudUtilityPill(
-                            label = if (uiState.isLoadingShelters) "Укриття…" else "Укриття",
+                            label = sheltersPillLabel,
                             icon = Icons.Default.Shield,
-                            accent = RadarCyan,
+                            accent = if (!uiState.sheltersError.isNullOrBlank() && uiState.viewportShelters.isEmpty()) ThreatUavAmber else RadarCyan,
                             active = uiState.settings.layers.showShelters || uiState.nearbySheltersState is NearbySheltersUiState.Success,
                             testTag = "nearby_shelters_pill",
                             onClick = {

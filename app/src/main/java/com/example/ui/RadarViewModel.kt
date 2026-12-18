@@ -253,6 +253,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     private val activeScreenFlow = MutableStateFlow("radar")
     private val networkAvailableFlow = MutableStateFlow(checkCurrentNetworkAvailable())
     private val presenceSyncMetaFlow = MutableStateFlow(PresenceSyncMeta())
+    private val sharedTargetsSyncMetaFlow = MutableStateFlow(PresenceSyncMeta())
     private val presenceEvalNowMillisFlow = MutableStateFlow(System.currentTimeMillis())
 
     companion object {
@@ -352,12 +353,18 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             repo.observeMyRole(
                 uid = session.uid,
-                isSuperadminClaim = session.isSuperadminClaim,
-                email = session.email,
-                emailVerified = session.emailVerified
+                isSuperadminClaim = session.isSuperadminClaim
             )
         }
     }
+
+    private val sharedOperatorTargetsFlow: Flow<List<RadarTarget>> = cloudOperatorRepo
+        ?.observeSharedTargets()
+        ?.map { (targets, meta) ->
+            sharedTargetsSyncMetaFlow.value = meta
+            targets
+        }
+        ?: flowOf(emptyList())
 
     private val myRoleFlow: StateFlow<UserRoleKind> = combine(
         authSessionFlow,
@@ -431,9 +438,11 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     private val connectionStatusFlow: Flow<ConnectionStatusInfo> = combine(
         networkAvailableFlow,
         syncState,
-        presenceSyncMetaFlow
-    ) { netAvailable, sync, presenceMeta ->
-        val lastDataMs = maxOf(sync.lastSyncMillis, presenceMeta.lastServerSyncMillis)
+        presenceSyncMetaFlow,
+        sharedTargetsSyncMetaFlow
+    ) { netAvailable, sync, presenceMeta, targetsMeta ->
+        val cloudConnected = !presenceMeta.isFromCache || !targetsMeta.isFromCache
+        val lastDataMs = maxOf(sync.lastSyncMillis, presenceMeta.lastServerSyncMillis, targetsMeta.lastServerSyncMillis)
         when {
             !netAvailable -> ConnectionStatusInfo(
                 kind = ConnectionStatusKind.OFFLINE,
@@ -444,19 +453,19 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             sync.isSyncing -> ConnectionStatusInfo(
                 kind = ConnectionStatusKind.RECONNECTING,
                 isNetworkAvailable = true,
-                isCloudConnected = !presenceMeta.isFromCache,
+                isCloudConnected = cloudConnected,
                 lastDataMillis = lastDataMs
             )
-            !sync.hadSyncError && (lastDataMs > 0L || !presenceMeta.isFromCache) -> ConnectionStatusInfo(
+            !sync.hadSyncError && (lastDataMs > 0L || cloudConnected) -> ConnectionStatusInfo(
                 kind = ConnectionStatusKind.ONLINE,
                 isNetworkAvailable = true,
-                isCloudConnected = !presenceMeta.isFromCache || lastDataMs > 0L,
+                isCloudConnected = cloudConnected || lastDataMs > 0L,
                 lastDataMillis = lastDataMs
             )
-            sync.hadSyncError && sync.lastSyncMillis > 0L -> ConnectionStatusInfo(
+            sync.hadSyncError && lastDataMs > 0L -> ConnectionStatusInfo(
                 kind = ConnectionStatusKind.RECONNECTING,
                 isNetworkAvailable = true,
-                isCloudConnected = !presenceMeta.isFromCache,
+                isCloudConnected = cloudConnected,
                 lastDataMillis = lastDataMs
             )
             sync.hadSyncError -> ConnectionStatusInfo(
@@ -468,7 +477,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             else -> ConnectionStatusInfo(
                 kind = ConnectionStatusKind.RECONNECTING,
                 isNetworkAvailable = true,
-                isCloudConnected = !presenceMeta.isFromCache,
+                isCloudConnected = cloudConnected,
                 lastDataMillis = lastDataMs
             )
         }
@@ -639,9 +648,19 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
 
     private val operatorBundleFlow = combine(
         operatorBaseBundleFlow,
-        repository.softDeletedTrackIdsFlow
-    ) { base, deletedIds ->
-        base.copy(softDeletedIds = deletedIds)
+        repository.softDeletedTrackIdsFlow,
+        sharedOperatorTargetsFlow
+    ) { base, deletedIds, cloudTargets ->
+        val mergedManual = if (cloudTargets.isEmpty()) {
+            base.manualTargets
+        } else {
+            val cloudIds = cloudTargets.mapTo(HashSet(cloudTargets.size)) { it.id }
+            cloudTargets + base.manualTargets.filterNot { it.id in cloudIds }
+        }
+        base.copy(
+            manualTargets = mergedManual,
+            softDeletedIds = deletedIds
+        )
     }
 
     private val coreSnapshotFlow = combine(
@@ -963,16 +982,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             authSessionFlow.collectLatest { session ->
-                val repo = cloudOperatorRepo ?: return@collectLatest
-                if (session != null) {
-                    repo.ensureBootstrappedMainAdminRole(
-                        uid = session.uid,
-                        isSuperadminClaim = session.isSuperadminClaim,
-                        email = session.email,
-                        emailVerified = session.emailVerified,
-                        displayName = session.displayName
-                    )
-                } else {
+                if (session == null) {
                     sessionConnectedAtMillis.set(0L)
                     sessionLoggedOnlineForUid = null
                 }
@@ -1411,16 +1421,46 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 )
             }
+            val session = authSessionFlow.value
+            val repo = cloudOperatorRepo
+            val hasCloudOperatorRole = session != null && myRoleFlow.value.level >= UserRoleKind.OPERATOR.level
+            if (hasCloudOperatorRole && repo != null) {
+                val syncRes = repo.upsertSharedTarget(
+                    target = target,
+                    operatorUid = session!!.uid,
+                    operatorName = operatorName,
+                    notes = notes
+                )
+                if (syncRes.isFailure) {
+                    showBanner("Збережено локально, але хмара відхилила запис: ${syncRes.exceptionOrNull()?.message ?: "permission-denied"}")
+                    return@launch
+                }
+            }
             coordinator.evaluateAlertsFromLatestDb()
-            showBanner("Оператор додав/оновив ціль: ${target.threatType.labelRu} (${target.locationLabel})")
+            showBanner(
+                if (hasCloudOperatorRole && repo != null) {
+                    "Оператор синхронізував ціль для всіх: ${target.threatType.labelRu} (${target.locationLabel})"
+                } else {
+                    "Оператор додав/оновив локальну ціль: ${target.threatType.labelRu} (${target.locationLabel})"
+                }
+            )
         }
     }
 
     fun deleteManualTarget(id: String) {
         viewModelScope.launch {
             repository.deleteManualTarget(id)
+            val session = authSessionFlow.value
+            val repo = cloudOperatorRepo
+            if (session != null && repo != null && myRoleFlow.value.level >= UserRoleKind.OPERATOR.level) {
+                val delRes = repo.deleteSharedTarget(id, session.uid)
+                if (delRes.isFailure) {
+                    showBanner("Знято локально, але хмара відхилила видалення: ${delRes.exceptionOrNull()?.message ?: "permission-denied"}")
+                    return@launch
+                }
+            }
             coordinator.evaluateAlertsFromLatestDb()
-            showBanner("Ручну ціль знято з планшета")
+            showBanner("Ручну ціль знято")
         }
     }
 
@@ -1827,7 +1867,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
                 maxLat = qMaxLat,
                 maxLon = qMaxLon,
                 center = center,
-                maxResults = 160
+                maxResults = 320
             )
             isLoadingSheltersFlow.value = false
             res.onSuccess { list ->

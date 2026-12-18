@@ -352,7 +352,8 @@ data class RadarTarget(
     val editedByOperatorName: String? = null,
     val passedLocationLabels: List<String> = emptyList(),
     val predictedDestinations: List<String> = emptyList(),
-    val cloudVersion: Long = 0L
+    val cloudVersion: Long = 0L,
+    val expiresAtMillis: Long? = null
 ) {
     val effectiveAltitudeMeters: Int
         get() = altitudeMeters ?: when {
