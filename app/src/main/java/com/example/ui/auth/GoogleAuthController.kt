@@ -136,7 +136,12 @@ tailrec fun Context?.findActivity(): Activity? = when (this) {
 class GoogleAuthController {
 
     private fun resolveServerClientId(context: Context): String? = runCatching {
-        context.getString(R.string.default_web_client_id).takeIf { it.isNotBlank() }
+        val resId = context.resources.getIdentifier(
+            "default_web_client_id",
+            "string",
+            context.packageName
+        )
+        if (resId != 0) context.getString(resId).takeIf { it.isNotBlank() } else null
     }.getOrNull()
 
     private suspend fun FirebaseUser.toSession(): AuthUserSession {
