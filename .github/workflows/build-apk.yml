@@ -74,21 +74,62 @@ jobs:
           keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA1:" || true
 
       - name: Restore google-services.json from Secret
+        id: firebase_cfg
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON" ]; then
+          SRC="missing"
+          if [ -f app/google-services.json ]; then
+            SRC="repo"
+          elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
             if printf '%s' "$GOOGLE_SERVICES_JSON" | grep -q '{'; then
               printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
             else
               printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '\r\n ' | base64 -d > app/google-services.json || rm -f app/google-services.json
             fi
-            echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret."
-          elif [ ! -f app/google-services.json ]; then
-            echo "Notice: app/google-services.json is missing. Add GOOGLE_SERVICES_JSON secret in GitHub repo Settings -> Secrets and variables -> Actions to enable Firebase Chat."
+            [ -f app/google-services.json ] && SRC="secret"
           fi
           if [ -f app/google-services.json ]; then
-            python3 -c 'import json, os; p="app/google-services.json"; exp="com.aistudio.skyradar.vktmzn"; d=json.load(open(p, encoding="utf-8")); pkgs=[c.get("client_info",{}).get("android_client_info",{}).get("package_name") for c in d.get("client",[])]; (print(f"Verified {p} for {exp}") if exp in pkgs else (print(f"::warning::{p} packages {pkgs} != {exp}; removing so APK build succeeds"), os.remove(p)))' || { echo "::warning::Invalid google-services.json; removing so APK build succeeds"; rm -f app/google-services.json; }
+            if python3 - <<'PY'
+          import json, os, sys
+          p = "app/google-services.json"
+          exp = "com.aistudio.skyradar.vktmzn"
+          try:
+              with open(p, encoding="utf-8-sig") as f:
+                  d = json.load(f)
+          except Exception as e:
+              print(f"::warning::Invalid google-services.json ({e}); removing so APK build succeeds")
+              os.remove(p)
+              sys.exit(1)
+          proj = d.get("project_info", {}).get("project_id", "")
+          clients = d.get("client", [])
+          match = next((c for c in clients if c.get("client_info", {}).get("android_client_info", {}).get("package_name") == exp), None)
+          if not match or not proj:
+              pkgs = [c.get("client_info", {}).get("android_client_info", {}).get("package_name") for c in clients]
+              print(f"::warning::{p} packages {pkgs} != {exp} or missing project_id; removing so APK build succeeds")
+              os.remove(p)
+              sys.exit(1)
+          app_id = match.get("client_info", {}).get("mobilesdk_app_id", "")
+          has_key = any(k.get("current_key") for k in match.get("api_key", []))
+          has_web_oauth = any(o.get("client_type") == 3 for o in match.get("oauth_client", []))
+          certs = [o.get("android_info", {}).get("certificate_hash", "") for o in match.get("oauth_client", []) if o.get("client_type") == 1]
+          print(f"Verified {p} | project_id={proj} | package={exp} | app_id={'ok' if app_id else 'MISSING'} | api_key={'ok' if has_key else 'MISSING'} | web_oauth={'ok' if has_web_oauth else 'MISSING'} | sha1_hashes={certs}")
+          if not app_id or not has_key:
+              print(f"::warning::{p} missing mobilesdk_app_id or api_key; removing so APK build succeeds")
+              os.remove(p)
+              sys.exit(1)
+          PY
+            then
+              echo "FIREBASE_STATUS=ENABLED (source: $SRC)" >> "$GITHUB_ENV"
+              echo "firebase_status=enabled" >> "$GITHUB_OUTPUT"
+            else
+              echo "FIREBASE_STATUS=DISABLED (invalid google-services.json)" >> "$GITHUB_ENV"
+              echo "firebase_status=disabled" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "::warning::app/google-services.json is missing! Add GOOGLE_SERVICES_JSON secret in GitHub repo Settings -> Secrets and variables -> Actions, otherwise the APK will show 'Firebase не налаштовано'."
+            echo "FIREBASE_STATUS=DISABLED (missing GOOGLE_SERVICES_JSON secret)" >> "$GITHUB_ENV"
+            echo "firebase_status=disabled" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Set up Gradle
@@ -137,6 +178,7 @@ jobs:
         run: |
           if gh release view latest-apk >/dev/null 2>&1; then
             gh release upload latest-apk ABK_MONITOR-debug.apk --clobber
+            gh release edit latest-apk --notes "Direct APK download (ABK_MONITOR-debug.apk) built from commit ${GITHUB_SHA::7}. Firebase: ${FIREBASE_STATUS:-unknown}." || true
           else
-            gh release create latest-apk ABK_MONITOR-debug.apk --title "ABK_MONITOR Latest Debug APK" --notes "Direct APK download (ABK_MONITOR-debug.apk) built from commit ${GITHUB_SHA::7}."
+            gh release create latest-apk ABK_MONITOR-debug.apk --title "ABK_MONITOR Latest Debug APK" --notes "Direct APK download (ABK_MONITOR-debug.apk) built from commit ${GITHUB_SHA::7}. Firebase: ${FIREBASE_STATUS:-unknown}."
           fi

@@ -223,8 +223,8 @@ class GoogleAuthController {
     }
 
     suspend fun signInWithGoogle(context: Context): AuthSignInResult {
-        if (!isFirebaseConfigured(context)) {
-            return AuthSignInResult.Failure("Firebase не налаштовано")
+        getFirebaseConfigurationDiagnostic(context)?.let { reason ->
+            return AuthSignInResult.Failure(reason)
         }
         val activity = context.findActivity()
             ?: return AuthSignInResult.Failure("Неможливо відкрити вікно входу без активного екрану")
