@@ -213,6 +213,38 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["mainAdminUid", "codeHash", "updatedAt"]
+    },
+    "UserPresence": {
+      "title": "UserPresence",
+      "description": "Real-time cloud presence state and activity timestamps for signed-in users and operators",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "online": { "type": "boolean" },
+        "name": { "type": "string" },
+        "role": { "type": "string", "enum": ["USER", "OPERATOR", "ADMIN", "MAIN_ADMIN"] },
+        "activeScreen": { "type": "string" },
+        "connectedAtMillis": { "type": "integer" },
+        "connectedAt": { "type": "string", "format": "date-time" },
+        "lastSeenMillis": { "type": "integer" },
+        "lastSeen": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "online", "name", "role", "activeScreen", "connectedAtMillis", "connectedAt", "lastSeenMillis", "lastSeen"]
+    },
+    "PresenceLogEntry": {
+      "title": "PresenceLogEntry",
+      "description": "Append-only login and disconnect audit log for online presence",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "name": { "type": "string" },
+        "role": { "type": "string", "enum": ["USER", "OPERATOR", "ADMIN", "MAIN_ADMIN"] },
+        "event": { "type": "string", "enum": ["ONLINE", "OFFLINE"] },
+        "screen": { "type": "string" },
+        "timestampMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "role", "event", "screen", "timestampMillis", "createdAt"]
     }
   },
   "firestore": {
@@ -223,6 +255,8 @@
     "/chat_rooms/{roomId}/messages/{messageId}": { "schema": { "$ref": "#/entities/ChatMessage" }, "description": "Community monitoring chat messages with quotes and moderation state" },
     "/chat_moderation/{senderId}": { "schema": { "$ref": "#/entities/ChatModerationStatus" }, "description": "Active mutes and permanent bans per observer senderId" },
     "/roles/{uid}": { "schema": { "$ref": "#/entities/UserRole" }, "description": "User role registry with protected MAIN_ADMIN" },
+    "/presence/{uid}": { "schema": { "$ref": "#/entities/UserPresence" }, "description": "Signed-in user and operator presence state" },
+    "/presenceLog/{entryId}": { "schema": { "$ref": "#/entities/PresenceLogEntry" }, "description": "Append-only presence connect and disconnect log" },
     "/operator_presence/{uid}": { "schema": { "$ref": "#/entities/OperatorPresence" }, "description": "Online heartbeat for operators and admins" },
     "/operator_audit_log/{entryId}": { "schema": { "$ref": "#/entities/OperatorAuditEntry" }, "description": "Immutable operator audit trail" },
     "/operator_tracks/{trackId}": { "schema": { "$ref": "#/entities/OperatorTrackMutation" }, "description": "Synced operator track edits and soft-deletes" },

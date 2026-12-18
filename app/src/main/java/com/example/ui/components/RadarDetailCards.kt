@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Star
@@ -71,6 +72,7 @@ import com.example.data.geo.CityTier
 import com.example.data.geo.GeoMath
 import com.example.data.geo.OblastBoundary
 import com.example.data.geo.OblastPolygonsData
+import com.example.data.geo.OsmShelterPoint
 import com.example.data.geo.RaionBoundariesData
 import com.example.data.geo.RaionBoundary
 import com.example.data.model.HomeLocation
@@ -1304,3 +1306,134 @@ private fun ActionSectorButton(
         }
     }
 }
+
+@Composable
+fun ShelterDetailCard(
+    shelter: OsmShelterPoint,
+    homeLocation: HomeLocation,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val accent = if (shelter.isOfficialSource) RadarCyan else RadarGreen
+    val homeCoord = remember(homeLocation) { TargetGeoParser.resolveHomeCoordinate(homeLocation) }
+    val distFromHomeKm = remember(homeCoord, shelter.coordinate) {
+        homeCoord?.let { GeoMath.distanceKm(it, shelter.coordinate) } ?: shelter.distanceKm
+    }
+
+    Surface(
+        color = TacticalPanelBg,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.2.dp, accent.copy(alpha = 0.65f)),
+        tonalElevation = 10.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("shelter_detail_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(accent.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Shield,
+                            contentDescription = "Укриття",
+                            tint = accent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = shelter.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = shelter.categoryLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = accent,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("shelter_detail_close")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = stringResource(R.string.action_close),
+                        tint = TextSecondary
+                    )
+                }
+            }
+
+            if (shelter.address.isNotBlank()) {
+                Text(
+                    text = "Адреса: ${shelter.address}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextPrimary
+                )
+            }
+
+            if (shelter.notes.isNotBlank()) {
+                Text(
+                    text = shelter.notes,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "WGS-84: ${formatCoordWgs84(shelter.coordinate.lat, shelter.coordinate.lon)}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                    color = TextMuted
+                )
+                if (distFromHomeKm > 0.0 && distFromHomeKm < 900.0) {
+                    Text(
+                        text = String.format(java.util.Locale.US, "~%.1f км", distFromHomeKm),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                        color = accent,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            Text(
+                text = "Джерело: ${shelter.sourceAttribution}",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextMuted
+            )
+        }
+    }
+}
+

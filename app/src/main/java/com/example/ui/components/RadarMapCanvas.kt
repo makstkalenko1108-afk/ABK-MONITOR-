@@ -63,6 +63,7 @@ import com.example.data.geo.LatLon
 import com.example.data.geo.OblastBoundary
 import com.example.data.geo.OblastPolygonsData
 import com.example.data.geo.OsmBoundaryCache
+import com.example.data.geo.OsmShelterPoint
 import com.example.data.geo.RaionBoundariesData
 import com.example.data.geo.RaionBoundary
 import com.example.data.geo.UkrainianHighwaysData
@@ -139,6 +140,7 @@ import com.example.ui.theme.VirazhWater
 import com.example.ui.util.compassDirectionShort
 import androidx.compose.runtime.produceState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -239,6 +241,10 @@ fun RadarMapCanvas(
     savedPlaces: List<SavedPlace> = emptyList(),
     economyModeEnabled: Boolean = false,
     approachCorridors: List<CorridorStat> = emptyList(),
+    shelters: List<OsmShelterPoint> = emptyList(),
+    selectedShelterId: String? = null,
+    onShelterTap: (OsmShelterPoint) -> Unit = {},
+    onViewportChanged: (Double, Double, Double, Double, Float) -> Unit = { _, _, _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -634,6 +640,9 @@ fun RadarMapCanvas(
     val preparedHeatmap = remember(heatmapPoints) {
         heatmapPoints.map { hp -> toPlanarOffset(hp.coordinate.lat, hp.coordinate.lon) to hp }
     }
+    val preparedShelters = remember(shelters) {
+        shelters.map { s -> s to toPlanarOffset(s.coordinate.lat, s.coordinate.lon) }
+    }
 
     LaunchedEffect(preparedTargets) {
         var anyMoved = false
@@ -843,6 +852,36 @@ fun RadarMapCanvas(
     val currentIsRulerActive by rememberUpdatedState(isRulerActive)
     val currentOnRulerTap by rememberUpdatedState(onRulerTap)
     val currentOnBreakFollowMode by rememberUpdatedState(onBreakFollowMode)
+    val currentShelters by rememberUpdatedState(preparedShelters)
+    val currentOnShelterTap by rememberUpdatedState(onShelterTap)
+    val currentOnViewportChanged by rememberUpdatedState(onViewportChanged)
+
+    LaunchedEffect(canvasSize, zoomState.floatValue, panState.value) {
+        if (canvasSize.width <= 0 || canvasSize.height <= 0) return@LaunchedEffect
+        delay(320L)
+        val z = zoomState.floatValue
+        val pan = panState.value
+        val proj = computeCameraProjection(
+            Size(canvasSize.width.toFloat(), canvasSize.height.toFloat()),
+            z,
+            pan
+        )
+        val tl = GeoMath.unprojectNormalized(
+            proj.viewportPlanar.left,
+            proj.viewportPlanar.top / MERCATOR_HEIGHT_RATIO
+        )
+        val br = GeoMath.unprojectNormalized(
+            proj.viewportPlanar.right,
+            proj.viewportPlanar.bottom / MERCATOR_HEIGHT_RATIO
+        )
+        currentOnViewportChanged(
+            minOf(tl.lat, br.lat),
+            minOf(tl.lon, br.lon),
+            maxOf(tl.lat, br.lat),
+            maxOf(tl.lon, br.lon),
+            z
+        )
+    }
 
     // Pre-created PathEffects
     val dashSelection = remember { PathEffect.dashPathEffect(floatArrayOf(6f, 4f)) }
@@ -972,6 +1011,21 @@ fun RadarMapCanvas(
                         if (hitTarget != null) {
                             currentOnTargetTap(hitTarget.target)
                             return@detectTapGestures
+                        }
+
+                        if (currentLayers.showShelters && curZ >= 1.40f && currentShelters.isNotEmpty()) {
+                            val shelterHitRadius = 42f * currentScaleFactor.coerceAtLeast(1.0f)
+                            val hitShelter = currentShelters.minByOrNull { (_, spPlanar) ->
+                                val sc = proj.toScreen(spPlanar)
+                                hypot(tap.x - sc.x, tap.y - sc.y)
+                            }?.takeIf { (_, spPlanar) ->
+                                val sc = proj.toScreen(spPlanar)
+                                hypot(tap.x - sc.x, tap.y - sc.y) < shelterHitRadius
+                            }
+                            if (hitShelter != null) {
+                                currentOnShelterTap(hitShelter.first)
+                                return@detectTapGestures
+                            }
                         }
 
                         val geo = staticGeo
@@ -1649,6 +1703,30 @@ fun RadarMapCanvas(
                                     )
                                 }
                             }
+                        }
+                    }
+
+                    // Shelters Layer (Kyiv GIS + Irpin KML + OSM) visible when layer enabled & zoomed in
+                    if (layers.showShelters && z >= 1.40f && preparedShelters.isNotEmpty()) {
+                        val declutterPx = if (z >= 4.0f) 14f else if (z >= 2.5f) 20f else 28f
+                        val drawnShelterPositions = ArrayList<Offset>(64)
+                        for ((shelter, spPlanar) in preparedShelters) {
+                            val isSelectedShelter = shelter.id == selectedShelterId
+                            val spScreen = proj.toScreen(spPlanar)
+                            if (!isInsideCanvas(spScreen, size, margin = 40f)) continue
+                            if (!isSelectedShelter && drawnShelterPositions.any { prev ->
+                                    hypot(prev.x - spScreen.x, prev.y - spScreen.y) < declutterPx
+                                }
+                            ) {
+                                continue
+                            }
+                            drawnShelterPositions.add(spScreen)
+                            drawShelterMarker(
+                                center = spScreen,
+                                isSelected = isSelectedShelter,
+                                isOfficialSource = shelter.isOfficialSource,
+                                scale = scaleFactor
+                            )
                         }
                     }
 

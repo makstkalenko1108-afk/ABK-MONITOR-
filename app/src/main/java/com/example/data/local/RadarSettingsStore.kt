@@ -93,6 +93,7 @@ class RadarSettingsStore(private val context: Context) {
         val MIGRATED_NO_ALERT_FILLS_V4 = booleanPreferencesKey("migrated_no_alert_fills_v4")
         val MIGRATED_GREEN_FAST_V5 = booleanPreferencesKey("migrated_green_fast_v5")
         val LAYER_WEEKLY_HEATMAP = booleanPreferencesKey("layer_weekly_heatmap")
+        val LAYER_SHELTERS = booleanPreferencesKey("layer_shelters")
 
         val ALERT_SOUND_ENABLED = booleanPreferencesKey("alert_sound_enabled")
         val ALERT_VOICE_ENABLED = booleanPreferencesKey("alert_voice_enabled")
@@ -199,7 +200,8 @@ class RadarSettingsStore(private val context: Context) {
                 showVirazhFormulas = prefs[Keys.LAYER_VIRAZH_FORMULAS] ?: true,
                 showWeeklyHeatmap = prefs[Keys.LAYER_WEEKLY_HEATMAP] ?: false,
                 themeMode = themeMode,
-                showAlertRadiusRing = prefs[Keys.LAYER_ALERT_RADIUS_RING] ?: true
+                showAlertRadiusRing = prefs[Keys.LAYER_ALERT_RADIUS_RING] ?: true,
+                showShelters = prefs[Keys.LAYER_SHELTERS] ?: false
             ),
             alerts = AlertSettings(
                 soundAlertsEnabled = prefs[Keys.ALERT_SOUND_ENABLED] ?: true,
@@ -540,7 +542,8 @@ class RadarSettingsStore(private val context: Context) {
                 showVirazhFormulas = prefs[Keys.LAYER_VIRAZH_FORMULAS] ?: true,
                 showWeeklyHeatmap = prefs[Keys.LAYER_WEEKLY_HEATMAP] ?: false,
                 themeMode = currentTheme,
-                showAlertRadiusRing = prefs[Keys.LAYER_ALERT_RADIUS_RING] ?: true
+                showAlertRadiusRing = prefs[Keys.LAYER_ALERT_RADIUS_RING] ?: true,
+                showShelters = prefs[Keys.LAYER_SHELTERS] ?: false
             )
             val next = transform(current)
             prefs[Keys.LAYER_OSM_BASEMAP] = false
@@ -563,6 +566,7 @@ class RadarSettingsStore(private val context: Context) {
             prefs[Keys.LAYER_WEEKLY_HEATMAP] = next.showWeeklyHeatmap
             prefs[Keys.MAP_THEME_MODE] = next.themeMode.name
             prefs[Keys.LAYER_ALERT_RADIUS_RING] = next.showAlertRadiusRing
+            prefs[Keys.LAYER_SHELTERS] = next.showShelters
             prefs[Keys.MIGRATED_VIRAZH_V3] = true
             prefs[Keys.MIGRATED_GREEN_FAST_V5] = true
         }

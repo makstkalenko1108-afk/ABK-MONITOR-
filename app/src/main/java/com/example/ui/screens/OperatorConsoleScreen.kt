@@ -160,6 +160,9 @@ fun OperatorConsoleScreen(
     onForcePromoteRejected: (RejectedMessageItem) -> Unit = {},
     onClaimMainAdmin: (String) -> Unit = {},
     onUpdateAdminCode: (String) -> Unit = {},
+    onGoogleSignIn: () -> Unit = {},
+    onGoogleSignOut: () -> Unit = {},
+    onAssignUserRole: (String, UserRoleKind, String, String) -> Unit = { _, _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     if (!isUnlocked) {
@@ -982,7 +985,10 @@ fun OperatorConsoleScreen(
             3 -> OperatorAdminTab(
                 uiState = uiState,
                 onClaimMainAdmin = onClaimMainAdmin,
-                onUpdateAdminCode = onUpdateAdminCode
+                onUpdateAdminCode = onUpdateAdminCode,
+                onGoogleSignIn = onGoogleSignIn,
+                onGoogleSignOut = onGoogleSignOut,
+                onAssignUserRole = onAssignUserRole
             )
         }
     }

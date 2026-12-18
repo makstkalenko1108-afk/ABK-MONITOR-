@@ -60,6 +60,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ai.AiParsedMessageSuggestion
+import com.example.data.firebase.CloudOperatorRepository
 import com.example.data.firebase.UserRoleKind
 import com.example.data.geo.CityBoundary
 import com.example.data.geo.CityGazetteerData
@@ -70,6 +71,7 @@ import com.example.data.model.RejectedMessageItem
 import com.example.data.model.ReviewStatus
 import com.example.data.model.ThreatType
 import com.example.ui.RadarUiState
+import com.example.ui.auth.GoogleSignInAccountCard
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.RadarAmber
 import com.example.ui.theme.RadarBorderBright
@@ -534,17 +536,38 @@ private fun MapErrorReportCard(
 internal fun OperatorAdminTab(
     uiState: RadarUiState,
     onClaimMainAdmin: (String) -> Unit,
-    onUpdateAdminCode: (String) -> Unit
+    onUpdateAdminCode: (String) -> Unit,
+    onGoogleSignIn: () -> Unit = {},
+    onGoogleSignOut: () -> Unit = {},
+    onAssignUserRole: (String, UserRoleKind, String, String) -> Unit = { _, _, _, _ -> }
 ) {
     var claimCode by remember { mutableStateOf("") }
     var newAdminCode by remember { mutableStateOf("") }
     val isMainAdmin = uiState.currentUserRole == UserRoleKind.MAIN_ADMIN
+    val evalNowMs = uiState.presenceEvalNowMillis
+    val activeOnlineCount = remember(uiState.onlineOperators, evalNowMs) {
+        uiState.onlineOperators.count { op ->
+            CloudOperatorRepository.isPresenceActive(op, evalNowMs)
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // 0. Cloud Google Account & Role Card
+        item {
+            GoogleSignInAccountCard(
+                authSession = uiState.authSession,
+                role = uiState.currentUserRole,
+                isLoading = uiState.isAuthLoading,
+                authError = uiState.authError,
+                onSignIn = onGoogleSignIn,
+                onSignOut = onGoogleSignOut
+            )
+        }
+
         // 1. Main Admin ("узшник") Claim & Code Management Card
         item {
             Surface(
@@ -654,29 +677,133 @@ internal fun OperatorAdminTab(
             }
         }
 
-        // 2. Online Operators Presence (visible for MAIN_ADMIN)
+        // 2. Online Operators Presence (visible strictly for MAIN_ADMIN)
         if (isMainAdmin) {
             item {
                 Text(
-                    text = "Оператори онлайн (${uiState.onlineOperators.size})",
+                    text = "Оператори онлайн ($activeOnlineCount / ${uiState.onlineOperators.size})",
                     style = MaterialTheme.typography.titleSmall,
                     color = RadarGreen,
                     fontWeight = FontWeight.Bold
                 )
             }
-            if (uiState.onlineOperators.isEmpty()) {
+            if (uiState.authSession == null) {
                 item {
                     Text(
-                        text = "Інших активних операторів у мережі не зафіксовано.",
+                        text = "Увійдіть через Google, щоб бачити живий список операторів у хмарі.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                }
+            } else if (uiState.onlineOperators.isEmpty()) {
+                item {
+                    Text(
+                        text = "Активних сесій у базі ще немає.",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
                 }
             } else {
                 items(uiState.onlineOperators, key = { it.uid }) { op ->
+                    val isActiveNow = CloudOperatorRepository.isPresenceActive(op, evalNowMs)
+                    val statusColor = if (isActiveNow) RadarGreen else TextSecondary
+                    val statusLabel = if (isActiveNow) "Онлайн" else "Неактивний"
+                    val roleLabel = runCatching { UserRoleKind.valueOf(op.role).labelUk }.getOrElse { op.role }
+                    val loginTimeText = if (op.connectedAtMillis > 0L) formatTimeHm(op.connectedAtMillis) else "—"
+                    val lastSeenText = if (op.lastSeenMillis > 0L) formatTimeHm(op.lastSeenMillis) else "—"
+
                     Surface(
                         color = RadarSurfaceElevated,
                         shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isActiveNow) RadarGreen.copy(alpha = 0.5f) else RadarBorderSubtle
+                        )
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(10.dp)
+                                .testTag("operator_presence_${op.uid}"),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(statusColor)
+                                    )
+                                    Text(
+                                        text = op.displayName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Surface(
+                                    color = statusColor.copy(alpha = 0.14f),
+                                    shape = RoundedCornerShape(6.dp),
+                                    border = BorderStroke(1.dp, statusColor.copy(alpha = 0.45f))
+                                ) {
+                                    Text(
+                                        text = statusLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = statusColor,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "$roleLabel • екран: ${op.activeScreen.ifBlank { "radar" }}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                            Text(
+                                text = "Вхід: $loginTimeText • Активність: $lastSeenText",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                color = RadarCyan
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 2b. Cloud Presence Entry/Exit Log
+            item {
+                Text(
+                    text = "Журнал входів / виходів (${uiState.presenceLog.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = RadarCyan,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            if (uiState.presenceLog.isEmpty()) {
+                item {
+                    Text(
+                        text = "Подій підключення / відключення ще немає.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                }
+            } else {
+                items(uiState.presenceLog.take(25), key = { it.id }) { pLog ->
+                    val isOnlineEvt = pLog.event == "ONLINE"
+                    val evtColor = if (isOnlineEvt) RadarGreen else ThreatUavAmber
+                    Surface(
+                        color = RadarSurfaceElevated,
+                        shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(1.dp, RadarBorderSubtle)
                     ) {
                         Row(
@@ -684,23 +811,84 @@ internal fun OperatorAdminTab(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(if (op.online) RadarGreen else TextSecondary)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${pLog.name} • ${if (isOnlineEvt) "УВІЙШОВ" else "ВИЙШОВ"}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = evtColor,
+                                    fontWeight = FontWeight.SemiBold
                                 )
-                                Column {
-                                    Text(op.displayName, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                                    Text("${op.role} • екран: ${op.activeScreen.ifBlank { "radar" }}", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                                }
+                                Text(
+                                    text = "${pLog.role} • екран: ${pLog.screen.ifBlank { "radar" }}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary
+                                )
                             }
                             Text(
-                                text = formatTimeHm(op.lastSeenMillis),
+                                text = formatTimeHm(pLog.timestampMillis),
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                color = RadarCyan
+                                color = TextPrimary
                             )
+                        }
+                    }
+                }
+            }
+
+            // 2c. Role Assignment Management (Firestore /roles)
+            if (uiState.managedRoles.isNotEmpty()) {
+                item {
+                    Text(
+                        text = "Керування ролями команди (${uiState.managedRoles.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = RadarAmber,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                items(uiState.managedRoles, key = { it.uid }) { userRole ->
+                    val isTargetMainAdmin = userRole.role == UserRoleKind.MAIN_ADMIN.name
+                    Surface(
+                        color = RadarSurfaceElevated,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, RadarBorderSubtle)
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = userRole.displayName.ifBlank { userRole.email.ifBlank { userRole.uid.take(10) } },
+                                style = MaterialTheme.typography.titleSmall,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = "${userRole.email.ifBlank { userRole.uid }} • Поточна роль: ${userRole.role}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                            if (!isTargetMainAdmin) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf(UserRoleKind.USER, UserRoleKind.OPERATOR, UserRoleKind.ADMIN).forEach { opt ->
+                                        val selected = userRole.role == opt.name
+                                        FilterChip(
+                                            selected = selected,
+                                            onClick = {
+                                                onAssignUserRole(
+                                                    userRole.uid,
+                                                    opt,
+                                                    userRole.email,
+                                                    userRole.displayName
+                                                )
+                                            },
+                                            label = { Text(opt.name) },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = RadarCyan.copy(alpha = 0.22f),
+                                                selectedLabelColor = RadarCyan
+                                            ),
+                                            modifier = Modifier.minimumInteractiveComponentSize()
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

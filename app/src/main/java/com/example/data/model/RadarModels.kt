@@ -117,10 +117,36 @@ data class MapErrorReport(
 data class OperatorPresenceInfo(
     val uid: String,
     val displayName: String,
-    val role: String = "OPERATOR",
+    val role: String = "USER",
     val online: Boolean = true,
+    val connectedAtMillis: Long = 0L,
     val lastSeenMillis: Long = 0L,
-    val activeScreen: String = ""
+    val activeScreen: String = "",
+    val email: String = ""
+)
+
+@Serializable
+data class PresenceLogEntry(
+    val id: String,
+    val uid: String,
+    val name: String,
+    val role: String = "USER",
+    val event: String = "ONLINE",
+    val screen: String = "",
+    val timestampMillis: Long = 0L
+)
+
+enum class ConnectionStatusKind(val labelUk: String) {
+    ONLINE("Онлайн"),
+    RECONNECTING("Оновлення"),
+    OFFLINE("Немає зв'язку")
+}
+
+data class ConnectionStatusInfo(
+    val kind: ConnectionStatusKind = ConnectionStatusKind.ONLINE,
+    val isNetworkAvailable: Boolean = true,
+    val isCloudConnected: Boolean = false,
+    val lastDataMillis: Long = 0L
 )
 
 @Serializable
@@ -497,7 +523,8 @@ data class MapLayersConfig(
     val showVirazhFormulas: Boolean = true,
     val showWeeklyHeatmap: Boolean = false,
     val themeMode: MapThemeMode = MapThemeMode.VIRAZH_GREEN,
-    val showAlertRadiusRing: Boolean = true
+    val showAlertRadiusRing: Boolean = true,
+    val showShelters: Boolean = false
 )
 
 enum class AlertSoundProfile(val labelRu: String) {

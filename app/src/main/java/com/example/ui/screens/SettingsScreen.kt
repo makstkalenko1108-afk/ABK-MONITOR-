@@ -92,6 +92,7 @@ import com.example.data.model.HomeLocation
 import com.example.data.model.MapThemeMode
 import com.example.data.model.SavedPlace
 import com.example.ui.RadarUiState
+import com.example.ui.auth.GoogleSignInAccountCard
 import com.example.ui.auth.isMainAdminNickSpoof
 import com.example.ui.components.HomeLocationPickerSheet
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -139,6 +140,8 @@ fun SettingsScreen(
     onSetMapThemeMode: (MapThemeMode) -> Unit = {},
     onToggleEconomyMode: (Boolean) -> Unit = {},
     onSetAppLanguage: (AppLanguage) -> Unit = {},
+    onGoogleSignIn: () -> Unit = {},
+    onGoogleSignOut: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val settings = uiState.settings
@@ -200,6 +203,15 @@ fun SettingsScreen(
             text = "Локація, мульти-точки фільтрації, тема мапи, мова та аудіо-профілі",
             style = MaterialTheme.typography.bodySmall,
             color = TextSecondary
+        )
+
+        GoogleSignInAccountCard(
+            authSession = uiState.authSession,
+            role = uiState.currentUserRole,
+            isLoading = uiState.isAuthLoading,
+            authError = uiState.authError,
+            onSignIn = onGoogleSignIn,
+            onSignOut = onGoogleSignOut
         )
 
         // 00. Chat Nickname Card (with strict main admin anti-spoofing guard)

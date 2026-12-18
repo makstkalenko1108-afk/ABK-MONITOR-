@@ -64,6 +64,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -156,18 +157,36 @@ fun SkyRadarApp(
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
+    val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     var pendingSharedTarget by remember { mutableStateOf<PendingSharedTarget?>(null) }
     var pendingEditTarget by remember { mutableStateOf<RadarTarget?>(null) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.onForegroundResumed()
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> viewModel.onForegroundResumed()
+                Lifecycle.Event.ON_STOP -> viewModel.onAppBackgrounded()
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(currentDestination) {
+        val screenName = when {
+            currentDestination?.hasRoute(RouteRadar::class) == true -> "radar"
+            currentDestination?.hasRoute(RouteFeed::class) == true -> "feed"
+            currentDestination?.hasRoute(RouteChat::class) == true -> "chat"
+            currentDestination?.hasRoute(RouteRegions::class) == true -> "regions"
+            currentDestination?.hasRoute(RouteChannels::class) == true -> "channels"
+            currentDestination?.hasRoute(RouteOperator::class) == true -> "operator"
+            currentDestination?.hasRoute(RouteSettings::class) == true -> "settings"
+            currentDestination?.hasRoute(RouteAnalytics::class) == true -> "analytics"
+            else -> "radar"
+        }
+        viewModel.onActiveScreenChanged(screenName)
     }
 
     LaunchedEffect(initialDeepLinkLat, initialDeepLinkLon, initialDeepLinkZoom) {
@@ -428,6 +447,11 @@ fun SkyRadarApp(
                                 onMarkChangelogSeen = { viewModel.markChangelogSeen() },
                                 onFetchNearbyShelters = { viewModel.fetchNearbySheltersAroundHome() },
                                 onDismissNearbyShelters = { viewModel.dismissNearbyShelters() },
+                                onSelectShelter = { viewModel.selectShelter(it) },
+                                onToggleSheltersLayer = { viewModel.toggleSheltersLayer(it) },
+                                onViewportChanged = { minLat, minLon, maxLat, maxLon, zoom ->
+                                    viewModel.onMapViewportChanged(minLat, minLon, maxLat, maxLon, zoom)
+                                },
                                 onSubmitMapErrorReport = { targetId, locLabel, comment, lat, lon ->
                                     viewModel.submitMapErrorReport(targetId, locLabel, comment, lat, lon)
                                 },
@@ -522,7 +546,9 @@ fun SkyRadarApp(
                                 onRemoveSavedPlace = { viewModel.removeSavedPlace(it) },
                                 onSetMapThemeMode = { viewModel.setMapThemeMode(it) },
                                 onToggleEconomyMode = { viewModel.toggleEconomyMode(it) },
-                                onSetAppLanguage = { viewModel.setAppLanguage(it) }
+                                onSetAppLanguage = { viewModel.setAppLanguage(it) },
+                                onGoogleSignIn = { viewModel.signInWithGoogle(context) },
+                                onGoogleSignOut = { viewModel.signOutGoogle(context) }
                             )
                         }
                         composable<RouteAnalytics> {
@@ -587,7 +613,12 @@ fun SkyRadarApp(
                                 },
                                 onForcePromoteRejected = { item -> viewModel.forcePromoteRejectedMessage(item) },
                                 onClaimMainAdmin = { code -> viewModel.claimMainAdmin(code) },
-                                onUpdateAdminCode = { newCode -> viewModel.updateAdminCode(newCode) }
+                                onUpdateAdminCode = { newCode -> viewModel.updateAdminCode(newCode) },
+                                onGoogleSignIn = { viewModel.signInWithGoogle(context) },
+                                onGoogleSignOut = { viewModel.signOutGoogle(context) },
+                                onAssignUserRole = { uid, role, email, name ->
+                                    viewModel.assignUserRole(uid, role, email, name)
+                                }
                             )
                         }
                     }

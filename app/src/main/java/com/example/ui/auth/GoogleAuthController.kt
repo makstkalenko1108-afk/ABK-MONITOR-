@@ -1,5 +1,72 @@
 package com.example.ui.auth
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.credentials.ClearCredentialStateRequest
+import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.NoCredentialException
+import com.example.R
+import com.example.data.firebase.UserRoleKind
+import com.example.ui.theme.RadarAmber
+import com.example.ui.theme.RadarBorderSubtle
+import com.example.ui.theme.RadarCyan
+import com.example.ui.theme.RadarDeepBg
+import com.example.ui.theme.RadarGreen
+import com.example.ui.theme.RadarSurfaceElevated
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.ThreatBallisticRed
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import java.security.MessageDigest
 import java.text.Normalizer
 
@@ -33,7 +100,6 @@ object AdminIdentityGuard {
     fun isReservedMainAdminNickname(raw: String): Boolean {
         val canonical = canonicalizeForSpoofCheck(raw)
         if (canonical == MAIN_ADMIN_NICKNAME) return true
-        // Also block transliterated variants like "uzshnik" / "uzshnyk"
         val asciiLower = Normalizer.normalize(raw, Normalizer.Form.NFKC)
             .lowercase()
             .replace(Regex("[^a-zа-яіїєґ0-9]"), "")
@@ -43,5 +109,303 @@ object AdminIdentityGuard {
     fun sha256Hex(raw: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
         return digest.joinToString("") { "%02x".format(it) }
+    }
+}
+
+data class AuthUserSession(
+    val uid: String,
+    val email: String?,
+    val emailVerified: Boolean,
+    val displayName: String?,
+    val isSuperadminClaim: Boolean
+)
+
+sealed interface AuthSignInResult {
+    data class Success(val session: AuthUserSession) : AuthSignInResult
+    data object Cancelled : AuthSignInResult
+    data object NoCredentials : AuthSignInResult
+    data class Failure(val message: String) : AuthSignInResult
+}
+
+tailrec fun Context?.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+class GoogleAuthController {
+
+    private fun resolveServerClientId(context: Context): String? = runCatching {
+        context.getString(R.string.default_web_client_id).takeIf { it.isNotBlank() }
+    }.getOrNull()
+
+    private suspend fun FirebaseUser.toSession(): AuthUserSession {
+        val superadminClaim = runCatching {
+            val tokenResult = getIdToken(false).await()
+            (tokenResult.claims["role"] as? String) == "superadmin"
+        }.getOrDefault(false)
+        return AuthUserSession(
+            uid = uid,
+            email = email,
+            emailVerified = isEmailVerified,
+            displayName = displayName,
+            isSuperadminClaim = superadminClaim
+        )
+    }
+
+    fun observeAuthSession(context: Context): Flow<AuthUserSession?> = callbackFlow {
+        if (!isFirebaseConfigured(context)) {
+            trySend(null)
+            awaitClose { }
+            return@callbackFlow
+        }
+        val auth = Firebase.auth
+        val listener = FirebaseAuth.AuthStateListener { fa ->
+            val user = fa.currentUser
+            if (user == null) {
+                trySend(null)
+            } else {
+                launch {
+                    trySend(user.toSession())
+                }
+            }
+        }
+        auth.addAuthStateListener(listener)
+        val initial = auth.currentUser
+        if (initial != null) {
+            launch { trySend(initial.toSession()) }
+        }
+        awaitClose {
+            auth.removeAuthStateListener(listener)
+        }
+    }
+
+    suspend fun attemptAutoSignIn(context: Context): AuthUserSession? {
+        if (!isFirebaseConfigured(context)) return null
+        Firebase.auth.currentUser?.let { return it.toSession() }
+        val activity = context.findActivity() ?: return null
+        val serverClientId = resolveServerClientId(context) ?: return null
+        return try {
+            val credentialManager = CredentialManager.create(activity)
+            val googleIdOption = GetGoogleIdOption.Builder()
+                .setFilterByAuthorizedAccounts(true)
+                .setServerClientId(serverClientId)
+                .setAutoSelectEnabled(true)
+                .build()
+            val request = GetCredentialRequest.Builder()
+                .addCredentialOption(googleIdOption)
+                .build()
+            val result = credentialManager.getCredential(activity, request)
+            val cred = result.credential
+            if (cred is CustomCredential && cred.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                val googleCred = GoogleIdTokenCredential.createFrom(cred.data)
+                val authResult = Firebase.auth
+                    .signInWithCredential(GoogleAuthProvider.getCredential(googleCred.idToken, null))
+                    .await()
+                authResult.user?.toSession()
+            } else {
+                null
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun signInWithGoogle(context: Context): AuthSignInResult {
+        if (!isFirebaseConfigured(context)) {
+            return AuthSignInResult.Failure("Firebase не налаштовано")
+        }
+        val activity = context.findActivity()
+            ?: return AuthSignInResult.Failure("Неможливо відкрити вікно входу без активного екрану")
+        val serverClientId = resolveServerClientId(context)
+            ?: return AuthSignInResult.Failure("Не знайдено OAuth Web Client ID")
+        return try {
+            val credentialManager = CredentialManager.create(activity)
+            val signInOption = GetSignInWithGoogleOption.Builder(serverClientId).build()
+            val request = GetCredentialRequest.Builder()
+                .addCredentialOption(signInOption)
+                .build()
+            val result = credentialManager.getCredential(activity, request)
+            val cred = result.credential
+            if (cred is CustomCredential && cred.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                val googleCred = GoogleIdTokenCredential.createFrom(cred.data)
+                val authResult = Firebase.auth
+                    .signInWithCredential(GoogleAuthProvider.getCredential(googleCred.idToken, null))
+                    .await()
+                val user = authResult.user
+                    ?: return AuthSignInResult.Failure("Не вдалося завершити вхід Firebase")
+                AuthSignInResult.Success(user.toSession())
+            } else {
+                AuthSignInResult.Failure("Невідомий тип облікових даних")
+            }
+        } catch (e: GetCredentialCancellationException) {
+            AuthSignInResult.Cancelled
+        } catch (e: NoCredentialException) {
+            AuthSignInResult.NoCredentials
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AuthSignInResult.Failure(e.localizedMessage ?: "Помилка входу через Google")
+        }
+    }
+
+    suspend fun signOut(context: Context) {
+        withContext(NonCancellable) {
+            runCatching {
+                if (isFirebaseConfigured(context)) {
+                    Firebase.auth.signOut()
+                }
+            }
+            runCatching {
+                CredentialManager.create(context.applicationContext)
+                    .clearCredentialState(ClearCredentialStateRequest())
+            }
+        }
+    }
+}
+
+@Composable
+fun GoogleSignInAccountCard(
+    authSession: AuthUserSession?,
+    role: UserRoleKind,
+    isLoading: Boolean,
+    authError: String?,
+    onSignIn: () -> Unit,
+    onSignOut: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = RadarSurfaceElevated,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(
+            1.dp,
+            if (authSession != null) RadarGreen.copy(alpha = 0.55f) else RadarBorderSubtle
+        ),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = if (authSession != null) Icons.Default.VerifiedUser else Icons.Default.AccountCircle,
+                        contentDescription = null,
+                        tint = if (authSession != null) RadarGreen else RadarCyan,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column {
+                        Text(
+                            text = if (authSession != null) {
+                                authSession.displayName?.takeIf { it.isNotBlank() } ?: authSession.email ?: "Акаунт Google"
+                            } else {
+                                "Хмарний акаунт (Google)"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (authSession != null) {
+                                val emailText = authSession.email ?: authSession.uid.take(10)
+                                "$emailText • ${role.labelUk}"
+                            } else {
+                                "Увійдіть для хмарного онлайн-статусу та підтвердження ролі оператора"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (authSession != null) RadarGreen else TextSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            if (!authError.isNullOrBlank()) {
+                Text(
+                    text = authError,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ThreatBallisticRed
+                )
+            }
+
+            if (authSession == null) {
+                Button(
+                    onClick = onSignIn,
+                    enabled = !isLoading,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = RadarCyan,
+                        contentColor = RadarDeepBg
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("google_sign_in_button")
+                ) {
+                    if (isLoading) {
+                        CircularProgressIndicator(
+                            color = RadarDeepBg,
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    Text("Увійти через Google", fontWeight = FontWeight.Bold)
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        color = if (role == UserRoleKind.MAIN_ADMIN) RadarAmber.copy(alpha = 0.16f) else RadarGreen.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, if (role == UserRoleKind.MAIN_ADMIN) RadarAmber.copy(alpha = 0.55f) else RadarGreen.copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            text = "Роль: ${role.labelUk}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (role == UserRoleKind.MAIN_ADMIN) RadarAmber else RadarGreen,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = onSignOut,
+                        enabled = !isLoading,
+                        border = BorderStroke(1.dp, RadarBorderSubtle),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("google_sign_out_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Logout,
+                            contentDescription = "Вийти з акаунта",
+                            tint = TextSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Вийти", color = TextSecondary)
+                    }
+                }
+            }
+        }
     }
 }

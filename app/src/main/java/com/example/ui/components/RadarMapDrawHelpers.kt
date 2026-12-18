@@ -1643,5 +1643,57 @@ internal fun DrawScope.drawApproachCorridorsLayer(
     }
 }
 
+internal fun DrawScope.drawShelterMarker(
+    center: Offset,
+    isSelected: Boolean,
+    isOfficialSource: Boolean,
+    scale: Float
+) {
+    val s = scale.coerceIn(0.8f, 1.35f)
+    val baseRadius = (if (isSelected) 9.5f else 6.8f) * s
+    val accent = if (isOfficialSource) RadarCyan else RadarGreen
+
+    if (isSelected) {
+        drawCircle(
+            color = accent.copy(alpha = 0.24f),
+            radius = baseRadius * 1.8f,
+            center = center
+        )
+        drawCircle(
+            color = RadarAmber,
+            radius = baseRadius * 1.35f,
+            center = center,
+            style = Stroke(width = 1.8f)
+        )
+    }
+
+    drawCircle(
+        color = RadarDeepBg.copy(alpha = 0.94f),
+        radius = baseRadius,
+        center = center
+    )
+    drawCircle(
+        color = accent,
+        radius = baseRadius,
+        center = center,
+        style = Stroke(width = if (isSelected) 2.2f else 1.6f)
+    )
+
+    val r = baseRadius * 0.48f
+    val roofPath = Path().apply {
+        moveTo(center.x - r, center.y + r * 0.15f)
+        lineTo(center.x, center.y - r * 0.78f)
+        lineTo(center.x + r, center.y + r * 0.15f)
+        lineTo(center.x + r * 0.7f, center.y + r * 0.72f)
+        lineTo(center.x - r * 0.7f, center.y + r * 0.72f)
+        close()
+    }
+    drawPath(
+        path = roofPath,
+        color = accent.copy(alpha = 0.92f)
+    )
+}
+
+
 
 

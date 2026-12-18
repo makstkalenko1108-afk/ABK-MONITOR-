@@ -278,7 +278,7 @@ test("Roles & Main Admin bootstrap: only makstkalenko1108@gmail.com can bootstra
     })
   );
 
-  // MAIN_ADMIN assigns ADMIN to Alice; Alice tries to delete/overwrite MAIN_ADMIN -> FAILS
+  // MAIN_ADMIN assigns ADMIN to Alice; Alice (ADMIN) cannot mutate/delete /roles or list /roles
   await assertSucceeds(
     mainAdminDb.collection("roles").doc(ALICE_UID).set({
       uid: ALICE_UID,
@@ -292,6 +292,7 @@ test("Roles & Main Admin bootstrap: only makstkalenko1108@gmail.com can bootstra
     })
   );
   await assertFails(attackerDb.collection("roles").limit(60).get());
+  await assertFails(testEnv.authenticatedContext(ALICE_UID).firestore().collection("roles").limit(60).get());
   await assertFails(
     attackerDb.collection("roles").doc(MAIN_ADMIN_UID).delete()
   );
@@ -309,7 +310,7 @@ test("Roles & Main Admin bootstrap: only makstkalenko1108@gmail.com can bootstra
   );
 });
 
-test("Operator tracks, audit log, presence, map reports, visitor presence, and saved places isolation", async () => {
+test("Operator tracks, audit log, presence, presenceLog, superadmin claim, map reports, visitor presence, and saved places isolation", async () => {
   await seedRole(OP_UID, "OPERATOR", false);
   await seedRole(MAIN_ADMIN_UID, "MAIN_ADMIN", true);
 
@@ -318,6 +319,11 @@ test("Operator tracks, audit log, presence, map reports, visitor presence, and s
   const opDb = testEnv.authenticatedContext(OP_UID).firestore();
   const mainAdminDb = testEnv.authenticatedContext(MAIN_ADMIN_UID, {
     email: "makstkalenko1108@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const superadminClaimDb = testEnv.authenticatedContext("super_claim_uid", {
+    role: "superadmin",
+    email: "super@example.com",
     email_verified: true,
   }).firestore();
 
@@ -362,6 +368,68 @@ test("Operator tracks, audit log, presence, map reports, visitor presence, and s
   );
   await assertFails(opDb.collection("operator_audit_log").orderBy("timestampMillis", "desc").limit(50).get());
   await assertSucceeds(mainAdminDb.collection("operator_audit_log").orderBy("timestampMillis", "desc").limit(50).get());
+
+  // Cloud Presence (/presence/{uid}) & /presenceLog/{entryId}
+  const nowMs = Date.now() - 1000;
+  await assertSucceeds(
+    opDb.collection("presence").doc(OP_UID).set({
+      uid: OP_UID,
+      online: true,
+      name: "Оператор-1",
+      role: "OPERATOR",
+      activeScreen: "radar",
+      connectedAtMillis: nowMs,
+      connectedAt: pastTimestamp(),
+      lastSeenMillis: nowMs,
+      lastSeen: pastTimestamp(),
+    })
+  );
+  // Operator can read own presence, but CANNOT spoof role or list all /presence
+  await assertSucceeds(opDb.collection("presence").doc(OP_UID).get());
+  await assertFails(opDb.collection("presence").limit(50).get());
+  await assertFails(aliceDb.collection("presence").limit(50).get());
+  await assertFails(bobDb.collection("presence").doc(OP_UID).get());
+  await assertFails(
+    aliceDb.collection("presence").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      online: true,
+      name: "Spoofer",
+      role: "MAIN_ADMIN",
+      activeScreen: "operator",
+      connectedAtMillis: nowMs,
+      connectedAt: pastTimestamp(),
+      lastSeenMillis: nowMs,
+      lastSeen: pastTimestamp(),
+    })
+  );
+
+  // Presence update (online: false on disconnect) and presenceLog creation
+  await assertSucceeds(
+    opDb.collection("presence").doc(OP_UID).update({
+      online: false,
+      lastSeenMillis: Date.now() - 500,
+      lastSeen: pastTimestamp(),
+    })
+  );
+  await assertSucceeds(
+    opDb.collection("presenceLog").doc("log_op_online").set({
+      uid: OP_UID,
+      name: "Оператор-1",
+      role: "OPERATOR",
+      event: "ONLINE",
+      screen: "radar",
+      timestampMillis: nowMs,
+      createdAt: pastTimestamp(),
+    })
+  );
+  await assertFails(opDb.collection("presenceLog").orderBy("timestampMillis", "desc").limit(50).get());
+  await assertFails(opDb.collection("presenceLog").doc("log_op_online").delete());
+
+  // Both MAIN_ADMIN role doc and custom claim { role: "superadmin" } CAN list /presence and /presenceLog
+  await assertSucceeds(mainAdminDb.collection("presence").limit(100).get());
+  await assertSucceeds(mainAdminDb.collection("presenceLog").orderBy("timestampMillis", "desc").limit(100).get());
+  await assertSucceeds(superadminClaimDb.collection("presence").limit(100).get());
+  await assertSucceeds(superadminClaimDb.collection("presenceLog").orderBy("timestampMillis", "desc").limit(100).get());
 
   // Map reports: Alice creates PENDING, lists own; Bob cannot read Alice's report; Operator can resolve
   await assertSucceeds(

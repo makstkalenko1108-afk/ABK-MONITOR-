@@ -37,6 +37,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -115,8 +116,10 @@ import com.example.data.geo.CityBoundary
 import com.example.data.geo.GeoMath
 import com.example.data.geo.LatLon
 import com.example.data.geo.OblastBoundary
+import com.example.data.geo.OsmShelterPoint
 import com.example.data.geo.RaionBoundary
 import com.example.data.model.AutoSyncHealth
+import com.example.data.model.ConnectionStatusKind
 import com.example.data.model.HomeLocation
 import com.example.data.model.MapLayersConfig
 import com.example.data.model.MapThemeMode
@@ -135,6 +138,7 @@ import com.example.ui.components.HomeLocationPickerSheet
 import com.example.ui.components.OblastDetailCard
 import com.example.ui.components.RadarMapCanvas
 import com.example.ui.components.RaionDetailCard
+import com.example.ui.components.ShelterDetailCard
 import com.example.ui.components.TargetDetailCard
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.RadarAmber
@@ -217,6 +221,9 @@ fun RadarScreen(
     onMarkChangelogSeen: () -> Unit = {},
     onFetchNearbyShelters: () -> Unit = {},
     onDismissNearbyShelters: () -> Unit = {},
+    onSelectShelter: (OsmShelterPoint?) -> Unit = {},
+    onToggleSheltersLayer: (Boolean) -> Unit = {},
+    onViewportChanged: (Double, Double, Double, Double, Float) -> Unit = { _, _, _, _, _ -> },
     onSubmitMapErrorReport: (String?, String, String, Double?, Double?) -> Unit = { _, _, _, _, _ -> },
     onSoftDeleteTarget: (RadarTarget) -> Unit = {},
     onMarkAsNotTarget: (RadarTarget) -> Unit = {},
@@ -283,6 +290,10 @@ fun RadarScreen(
             tacticalEvents = uiState.tacticalEvents,
             heatmapPoints = uiState.heatmapPoints,
             approachCorridors = uiState.analyticsSnapshot.kyivApproachCorridors,
+            shelters = uiState.viewportShelters,
+            selectedShelterId = uiState.selectedShelter?.id,
+            onShelterTap = onSelectShelter,
+            onViewportChanged = onViewportChanged,
             followedTargetId = uiState.followedTargetId,
             onBreakFollowMode = onBreakFollowMode,
             onZoomChanged = { rawZoom ->
@@ -424,21 +435,25 @@ fun RadarScreen(
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            val autoModeLabel = when (uiState.autoSyncHealth) {
-                                AutoSyncHealth.SYNCING -> "СИНХР"
-                                AutoSyncHealth.ACTIVE -> "LIVE ${uiState.settings.refreshIntervalSeconds}с"
-                                AutoSyncHealth.RETRYING -> "ПОВТОР"
-                                AutoSyncHealth.MANUAL -> "РУЧН."
+                            val conn = uiState.connectionStatus
+                            val connBadgeColor = when (conn.kind) {
+                                ConnectionStatusKind.ONLINE -> RadarGreen
+                                ConnectionStatusKind.RECONNECTING -> RadarAmber
+                                ConnectionStatusKind.OFFLINE -> ThreatBallisticRed
                             }
-                            val syncBadgeColor = when (uiState.autoSyncHealth) {
-                                AutoSyncHealth.ACTIVE, AutoSyncHealth.SYNCING -> RadarGreen
-                                AutoSyncHealth.RETRYING -> ThreatUavAmber
-                                AutoSyncHealth.MANUAL -> TextSecondary
+                            val connBadgeLabel = when (conn.kind) {
+                                ConnectionStatusKind.ONLINE -> if (conn.lastDataMillis > 0L) {
+                                    "ОНЛАЙН ${formatTimeHm(conn.lastDataMillis)}"
+                                } else {
+                                    "ОНЛАЙН"
+                                }
+                                ConnectionStatusKind.RECONNECTING -> if (uiState.isSyncing) "СИНХР" else "ЗВ'ЯЗОК…"
+                                ConnectionStatusKind.OFFLINE -> "НЕМАЄ ЗВ'ЯЗКУ"
                             }
                             val telemetryLabel = buildString {
                                 append("Цілей: ${uiState.totalTargetUnits}")
                                 if (uiState.settings.layers.showAlertFills && uiState.activeAlertRaionsCount > 0) {
-                                    append(" • Тривог: ${uiState.activeAlertRaionsCount}")
+                                    append(" • Тр:${uiState.activeAlertRaionsCount}")
                                 } else if (home.isConfigured && uiState.nextThreatToHomeEtaMinutes != null) {
                                     append(" • ~${uiState.nextThreatToHomeEtaMinutes}хв")
                                 }
@@ -448,22 +463,33 @@ fun RadarScreen(
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Surface(
-                                    color = syncBadgeColor.copy(alpha = 0.16f),
+                                    color = connBadgeColor.copy(alpha = 0.16f),
                                     shape = RoundedCornerShape(5.dp),
-                                    border = BorderStroke(1.dp, syncBadgeColor.copy(alpha = 0.52f))
+                                    border = BorderStroke(1.dp, connBadgeColor.copy(alpha = 0.52f))
                                 ) {
-                                    Text(
-                                        text = autoModeLabel,
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontFamily = JetBrainsMonoFontFamily
-                                        ),
-                                        color = syncBadgeColor,
-                                        maxLines = 1,
-                                        softWrap = false,
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
                                         modifier = Modifier
                                             .padding(horizontal = 4.dp, vertical = 1.dp)
                                             .testTag("auto_sync_status_badge")
-                                    )
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(5.dp)
+                                                .clip(CircleShape)
+                                                .background(connBadgeColor)
+                                        )
+                                        Text(
+                                            text = connBadgeLabel,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFamily = JetBrainsMonoFontFamily
+                                            ),
+                                            color = connBadgeColor,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
                                 }
                                 Text(
                                     text = telemetryLabel,
@@ -857,12 +883,15 @@ fun RadarScreen(
                         )
 
                         HudUtilityPill(
-                            label = "Укриття",
+                            label = if (uiState.isLoadingShelters) "Укриття…" else "Укриття",
                             icon = Icons.Default.Shield,
                             accent = RadarCyan,
-                            active = uiState.nearbySheltersState is NearbySheltersUiState.Success,
+                            active = uiState.settings.layers.showShelters || uiState.nearbySheltersState is NearbySheltersUiState.Success,
                             testTag = "nearby_shelters_pill",
                             onClick = {
+                                if (!uiState.settings.layers.showShelters) {
+                                    onToggleSheltersLayer(true)
+                                }
                                 showSheltersSheet = true
                                 onFetchNearbyShelters()
                             }
@@ -1303,6 +1332,7 @@ fun RadarScreen(
                 uiState.selectedCity == null &&
                 uiState.selectedRaion == null &&
                 uiState.selectedOblast == null &&
+                uiState.selectedShelter == null &&
                 !isRulerActive &&
                 !uiState.timelineState.isActive &&
                 recentFeed.isNotEmpty()
@@ -1369,7 +1399,8 @@ fun RadarScreen(
                 val hasSelection = uiState.selectedTarget != null ||
                     uiState.selectedCity != null ||
                     uiState.selectedRaion != null ||
-                    uiState.selectedOblast != null
+                    uiState.selectedOblast != null ||
+                    uiState.selectedShelter != null
 
                 androidx.compose.animation.AnimatedVisibility(
                     visible = hasSelection,
@@ -1431,6 +1462,11 @@ fun RadarScreen(
                             },
                             onClose = onClearSelection
                         )
+                        uiState.selectedShelter != null -> ShelterDetailCard(
+                            shelter = uiState.selectedShelter,
+                            homeLocation = home,
+                            onClose = onClearSelection
+                        )
                     }
                 }
 
@@ -1489,12 +1525,16 @@ fun RadarScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text("Шари мапи ABK_MONITOR", style = MaterialTheme.typography.headlineSmall)
                 val layers = uiState.settings.layers
+                LayerSwitchRow("Укриття на мапі (Київ / Ірпінь / OSM)", layers.showShelters) { checked ->
+                    onToggleSheltersLayer(checked)
+                }
                 LayerSwitchRow("Формуляри цілей (Ц-01..)", layers.showVirazhFormulas) { checked ->
                     onUpdateLayers { it.copy(showVirazhFormulas = checked) }
                 }
@@ -1555,7 +1595,7 @@ fun RadarScreen(
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("Найближчі укриття (OpenStreetMap)", style = MaterialTheme.typography.headlineSmall, color = RadarCyan)
+                Text("Найближчі укриття (Київ / Ірпінь / OSM)", style = MaterialTheme.typography.headlineSmall, color = RadarCyan)
                 when (val st = uiState.nearbySheltersState) {
                     NearbySheltersUiState.Idle, NearbySheltersUiState.Loading -> {
                         Row(
@@ -1570,7 +1610,10 @@ fun RadarScreen(
                     }
                     is NearbySheltersUiState.Error -> {
                         Text(st.message, color = ThreatBallisticRed, style = MaterialTheme.typography.bodyMedium)
-                        OutlinedButton(onClick = onFetchNearbyShelters) {
+                        OutlinedButton(
+                            onClick = onFetchNearbyShelters,
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
                             Text("Спробувати знову", color = RadarCyan)
                         }
                     }
@@ -1582,7 +1625,7 @@ fun RadarScreen(
                         )
                         if (st.shelters.isEmpty()) {
                             Text(
-                                text = "Поруч не знайдено позначених укриттів у базі OpenStreetMap (радіус 3.5 км).",
+                                text = "Поруч не знайдено позначених укриттів у джерелах КМДА / Ірпеня / OpenStreetMap (радіус 3.5 км).",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = TextSecondary
                             )
@@ -1601,6 +1644,10 @@ fun RadarScreen(
                                             .minimumInteractiveComponentSize()
                                             .clip(RoundedCornerShape(12.dp))
                                             .clickable {
+                                                if (!uiState.settings.layers.showShelters) {
+                                                    onToggleSheltersLayer(true)
+                                                }
+                                                onSelectShelter(shelter)
                                                 onFocusCoordinate(shelter.coordinate, 3.8f)
                                                 showSheltersSheet = false
                                             }
@@ -1613,7 +1660,14 @@ fun RadarScreen(
                                         ) {
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(shelter.name, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                                                Text(shelter.categoryLabel, style = MaterialTheme.typography.labelSmall, color = RadarGreen)
+                                                if (shelter.address.isNotBlank()) {
+                                                    Text(shelter.address, style = MaterialTheme.typography.bodySmall, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                }
+                                                Text(
+                                                    text = "${shelter.categoryLabel} • ${shelter.sourceAttribution}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (shelter.isOfficialSource) RadarCyan else RadarGreen
+                                                )
                                             }
                                             Text(
                                                 text = String.format(Locale.US, "%.1f км", shelter.distanceKm),
@@ -2151,7 +2205,7 @@ private fun MapLegendCard(onDismiss: () -> Unit) {
                 LegendDotItem("Мій сектор", RadarGreen)
             }
             Text(
-                text = "Дані: публічні Telegram-канали • Межі та укриття © OpenStreetMap",
+                text = "Дані: Telegram-канали • Межі та укриття: КМДА, Ірпінь, © OpenStreetMap",
                 style = MaterialTheme.typography.labelSmall,
                 color = TextSecondary
             )

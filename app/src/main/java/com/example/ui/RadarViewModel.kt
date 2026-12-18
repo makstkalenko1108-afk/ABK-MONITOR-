@@ -11,6 +11,8 @@ import com.example.ai.AiMergeSuggestion
 import com.example.ai.AiParsedMessageSuggestion
 import com.example.ai.AiRadarAssistant
 import com.example.ai.AiTextUiState
+import com.example.data.firebase.CloudOperatorRepository
+import com.example.data.firebase.PresenceSyncMeta
 import com.example.data.firebase.UserRoleKind
 import com.example.data.geo.CityBoundary
 import com.example.data.geo.CityGazetteerData
@@ -30,6 +32,8 @@ import com.example.data.model.AnalyticsSnapshot
 import com.example.data.model.AppLanguage
 import com.example.data.model.AutoSyncHealth
 import com.example.data.model.AutonomousFilterStats
+import com.example.data.model.ConnectionStatusInfo
+import com.example.data.model.ConnectionStatusKind
 import com.example.data.model.DisputeResolutionStatus
 import com.example.data.model.DisputedMessageItem
 import com.example.data.model.FlashEffectEvent
@@ -45,6 +49,7 @@ import com.example.data.model.OperatorAuditEntry
 import com.example.data.model.OperatorPresenceInfo
 import com.example.data.model.OperatorTrackMutation
 import com.example.data.model.ParsedTelegramMessage
+import com.example.data.model.PresenceLogEntry
 import com.example.data.model.RadarSettings
 import com.example.data.model.RadarTarget
 import com.example.data.model.RaionStatus
@@ -66,10 +71,18 @@ import com.example.service.RadarMonitorService
 import com.example.service.RadarSyncCoordinator
 import com.example.service.SyncUiMeta
 import com.example.ui.auth.AdminIdentityGuard
+import com.example.ui.auth.AuthSignInResult
+import com.example.ui.auth.AuthUserSession
+import com.example.ui.auth.GoogleAuthController
+import com.example.ui.auth.isFirebaseConfigured
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -85,7 +98,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 
 data class MapFocusRequest(
     val coordinate: LatLon,
@@ -153,7 +168,13 @@ data class RadarUiState(
     val statusBanner: String? = null,
     val isOperatorUnlocked: Boolean = false,
     val currentUserRole: UserRoleKind = UserRoleKind.USER,
+    val authSession: AuthUserSession? = null,
+    val isAuthLoading: Boolean = false,
+    val authError: String? = null,
     val onlineOperators: List<OperatorPresenceInfo> = emptyList(),
+    val presenceLog: List<PresenceLogEntry> = emptyList(),
+    val connectionStatus: ConnectionStatusInfo = ConnectionStatusInfo(),
+    val presenceEvalNowMillis: Long = System.currentTimeMillis(),
     val auditLog: List<OperatorAuditEntry> = emptyList(),
     val managedRoles: List<ManagedUserRole> = emptyList(),
     val mapErrorReports: List<MapErrorReport> = emptyList(),
@@ -164,7 +185,11 @@ data class RadarUiState(
     val aiParsingMessageId: String? = null,
     val aiDestinationForecasts: Map<String, List<String>> = emptyMap(),
     val aiForecastingTargetId: String? = null,
-    val nearbySheltersState: NearbySheltersUiState = NearbySheltersUiState.Idle
+    val nearbySheltersState: NearbySheltersUiState = NearbySheltersUiState.Idle,
+    val viewportShelters: List<OsmShelterPoint> = emptyList(),
+    val selectedShelter: OsmShelterPoint? = null,
+    val isLoadingShelters: Boolean = false,
+    val sheltersError: String? = null
 ) {
     val homeLocation: HomeLocation
         get() = settings.homeLocation
@@ -191,6 +216,12 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     private val coordinator = RadarSyncCoordinator.getInstance(application)
     private val repository = coordinator.repository
     private val alertEngine = coordinator.alertEngine
+    private val authController = GoogleAuthController()
+    private val cloudOperatorRepo: CloudOperatorRepository? = if (isFirebaseConfigured(application)) {
+        runCatching { CloudOperatorRepository(application) }.getOrNull()
+    } else {
+        null
+    }
 
     private val syncState = coordinator.syncState
     private val flashFlow = coordinator.latestFlashEvent
@@ -212,23 +243,57 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     private val aiDestinationForecastsFlow = MutableStateFlow<Map<String, List<String>>>(emptyMap())
     private val aiForecastingTargetIdFlow = MutableStateFlow<String?>(null)
     private val nearbySheltersFlow = MutableStateFlow<NearbySheltersUiState>(NearbySheltersUiState.Idle)
+    private val viewportSheltersFlow = MutableStateFlow<List<OsmShelterPoint>>(emptyList())
+    private val isLoadingSheltersFlow = MutableStateFlow(false)
+    private val sheltersErrorFlow = MutableStateFlow<String?>(null)
+
+    private val isAuthLoadingFlow = MutableStateFlow(false)
+    private val authErrorFlow = MutableStateFlow<String?>(null)
+    private val isForegroundFlow = MutableStateFlow(true)
+    private val activeScreenFlow = MutableStateFlow("radar")
+    private val networkAvailableFlow = MutableStateFlow(checkCurrentNetworkAvailable())
+    private val presenceSyncMetaFlow = MutableStateFlow(PresenceSyncMeta())
+    private val presenceEvalNowMillisFlow = MutableStateFlow(System.currentTimeMillis())
 
     companion object {
         const val OPERATOR_ACCESS_CODE = "abk4308_tyv"
         const val CURRENT_CHANGELOG_VERSION = 3
     }
 
+    private data class ViewportBounds(
+        val minLat: Double,
+        val minLon: Double,
+        val maxLat: Double,
+        val maxLon: Double,
+        val zoom: Float
+    )
+
+    private val latestViewportFlow = MutableStateFlow<ViewportBounds?>(null)
+    private var fetchedShelterBox: ViewportBounds? = null
+    private var viewportSheltersJob: Job? = null
+
+    private val sessionConnectedAtMillis = AtomicLong(0L)
+    private var sessionLoggedOnlineForUid: String? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var timelineTickerJob: Job? = null
     private var nightSummaryJob: Job? = null
     private var deepLinkConsumedKey: String? = null
     private val latestEvents24hRef = java.util.concurrent.atomic.AtomicReference<List<HistoricalEventEntity>>(emptyList())
 
+    private fun checkCurrentNetworkAvailable(): Boolean {
+        val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return true
+        val active = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(active) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
     private data class MapSelection(
         val targetId: String? = null,
         val cityId: String? = null,
         val raionId: String? = null,
-        val oblastId: String? = null
+        val oblastId: String? = null,
+        val shelterId: String? = null
     )
 
     private data class SourcesBundle(
@@ -276,72 +341,219 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         val nextThreatToHomeEtaMinutes: Int?
     )
 
-    private val myRoleFlow = combine(
+    private val authSessionFlow: StateFlow<AuthUserSession?> = authController
+        .observeAuthSession(application)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    private val cloudRoleFlow: Flow<UserRoleKind?> = authSessionFlow.flatMapLatest { session ->
+        val repo = cloudOperatorRepo
+        if (session == null || repo == null) {
+            flowOf(null)
+        } else {
+            repo.observeMyRole(
+                uid = session.uid,
+                isSuperadminClaim = session.isSuperadminClaim,
+                email = session.email,
+                emailVerified = session.emailVerified
+            )
+        }
+    }
+
+    private val myRoleFlow: StateFlow<UserRoleKind> = combine(
+        authSessionFlow,
+        cloudRoleFlow,
         repository.mainAdminClaimedFlow,
         operatorUnlockedState
-    ) { mainAdminClaimed, unlocked ->
+    ) { session, cloudRole, localMainAdmin, unlocked ->
         when {
-            mainAdminClaimed -> UserRoleKind.MAIN_ADMIN
+            session != null -> when {
+                session.isSuperadminClaim -> UserRoleKind.MAIN_ADMIN
+                else -> cloudRole ?: UserRoleKind.USER
+            }
+            localMainAdmin -> UserRoleKind.MAIN_ADMIN
             unlocked -> UserRoleKind.OPERATOR
             else -> UserRoleKind.USER
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, UserRoleKind.USER)
 
-    private val onlineOperatorsFlow = combine(
-        myRoleFlow,
-        repository.settingsFlow.map { it.chatNickname }.distinctUntilChanged()
-    ) { role, nick ->
-        if (role != UserRoleKind.MAIN_ADMIN) emptyList()
-        else listOf(
-            OperatorPresenceInfo(
-                uid = "local_main_admin",
-                displayName = nick.ifBlank { AdminIdentityGuard.MAIN_ADMIN_NICKNAME },
-                role = role.name,
-                online = true,
-                lastSeenMillis = System.currentTimeMillis(),
-                activeScreen = "operator"
-            )
-        )
-    }
+    private val onlineOperatorsAndMetaFlow: Flow<Pair<List<OperatorPresenceInfo>, PresenceSyncMeta>> =
+        combine(authSessionFlow, myRoleFlow) { session, role ->
+            session to role
+        }.flatMapLatest { (session, role) ->
+            val repo = cloudOperatorRepo
+            if (session != null && role == UserRoleKind.MAIN_ADMIN && repo != null) {
+                repo.observeAllPresence()
+            } else {
+                flowOf(emptyList<OperatorPresenceInfo>() to PresenceSyncMeta())
+            }
+        }
+
+    private val presenceLogFlow: Flow<List<PresenceLogEntry>> =
+        combine(authSessionFlow, myRoleFlow) { session, role ->
+            session to role
+        }.flatMapLatest { (session, role) ->
+            val repo = cloudOperatorRepo
+            if (session != null && role == UserRoleKind.MAIN_ADMIN && repo != null) {
+                repo.observePresenceLog()
+            } else {
+                flowOf(emptyList())
+            }
+        }
 
     private val auditLogFlow = myRoleFlow.flatMapLatest { role ->
         if (role != UserRoleKind.MAIN_ADMIN) flowOf(emptyList())
         else repository.operatorAuditLogFlow
     }
 
-    private val managedRolesFlow = flowOf(emptyList<ManagedUserRole>())
+    private val managedRolesFlow: Flow<List<ManagedUserRole>> =
+        combine(authSessionFlow, myRoleFlow) { session, role ->
+            session to role
+        }.flatMapLatest { (session, role) ->
+            val repo = cloudOperatorRepo
+            if (session != null && role == UserRoleKind.MAIN_ADMIN && repo != null) {
+                repo.observeManagedRoles()
+            } else {
+                flowOf(emptyList())
+            }
+        }
+
     private val mapErrorReportsFlow = repository.mapErrorReportsFlow
-    private val onlineVisitorsCountFlow = flowOf(1)
+
+    private val onlineVisitorsCountFlow: Flow<Int> = authSessionFlow.flatMapLatest { session ->
+        val repo = cloudOperatorRepo
+        if (session != null && repo != null) {
+            repo.observeOnlineVisitorsCount()
+        } else {
+            flowOf(1)
+        }
+    }
+
+    private val connectionStatusFlow: Flow<ConnectionStatusInfo> = combine(
+        networkAvailableFlow,
+        syncState,
+        presenceSyncMetaFlow
+    ) { netAvailable, sync, presenceMeta ->
+        val lastDataMs = maxOf(sync.lastSyncMillis, presenceMeta.lastServerSyncMillis)
+        when {
+            !netAvailable -> ConnectionStatusInfo(
+                kind = ConnectionStatusKind.OFFLINE,
+                isNetworkAvailable = false,
+                isCloudConnected = false,
+                lastDataMillis = lastDataMs
+            )
+            sync.isSyncing -> ConnectionStatusInfo(
+                kind = ConnectionStatusKind.RECONNECTING,
+                isNetworkAvailable = true,
+                isCloudConnected = !presenceMeta.isFromCache,
+                lastDataMillis = lastDataMs
+            )
+            !sync.hadSyncError && (lastDataMs > 0L || !presenceMeta.isFromCache) -> ConnectionStatusInfo(
+                kind = ConnectionStatusKind.ONLINE,
+                isNetworkAvailable = true,
+                isCloudConnected = !presenceMeta.isFromCache || lastDataMs > 0L,
+                lastDataMillis = lastDataMs
+            )
+            sync.hadSyncError && sync.lastSyncMillis > 0L -> ConnectionStatusInfo(
+                kind = ConnectionStatusKind.RECONNECTING,
+                isNetworkAvailable = true,
+                isCloudConnected = !presenceMeta.isFromCache,
+                lastDataMillis = lastDataMs
+            )
+            sync.hadSyncError -> ConnectionStatusInfo(
+                kind = ConnectionStatusKind.OFFLINE,
+                isNetworkAvailable = true,
+                isCloudConnected = false,
+                lastDataMillis = lastDataMs
+            )
+            else -> ConnectionStatusInfo(
+                kind = ConnectionStatusKind.RECONNECTING,
+                isNetworkAvailable = true,
+                isCloudConnected = !presenceMeta.isFromCache,
+                lastDataMillis = lastDataMs
+            )
+        }
+    }
 
     private data class AdminSnapshot(
         val role: UserRoleKind,
+        val authSession: AuthUserSession?,
+        val isAuthLoading: Boolean,
+        val authError: String?,
         val onlineOperators: List<OperatorPresenceInfo>,
+        val presenceLog: List<PresenceLogEntry>,
+        val connectionStatus: ConnectionStatusInfo,
+        val presenceEvalNowMillis: Long,
         val auditLog: List<OperatorAuditEntry>,
         val managedRoles: List<ManagedUserRole>,
         val mapReports: List<MapErrorReport>,
         val visitorsCount: Int
     )
 
+    private val adminAuthMetaFlow = combine(
+        authSessionFlow,
+        isAuthLoadingFlow,
+        authErrorFlow,
+        connectionStatusFlow
+    ) { session, loading, err, conn ->
+        QuadAuth(session, loading, err, conn)
+    }
+
+    private data class QuadAuth(
+        val session: AuthUserSession?,
+        val isLoading: Boolean,
+        val error: String?,
+        val conn: ConnectionStatusInfo
+    )
+
     private val adminPart1 = combine(
         myRoleFlow,
-        onlineOperatorsFlow,
+        adminAuthMetaFlow,
+        onlineOperatorsAndMetaFlow,
+        presenceLogFlow,
         auditLogFlow
-    ) { role, ops, audit -> Triple(role, ops, audit) }
+    ) { role, authMeta, opsPair, pLog, audit ->
+        presenceSyncMetaFlow.value = opsPair.second
+        AdminPart1(role, authMeta, opsPair.first, pLog, audit)
+    }
+
+    private data class AdminPart1(
+        val role: UserRoleKind,
+        val authMeta: QuadAuth,
+        val ops: List<OperatorPresenceInfo>,
+        val pLog: List<PresenceLogEntry>,
+        val audit: List<OperatorAuditEntry>
+    )
 
     private val adminPart2 = combine(
         managedRolesFlow,
         mapErrorReportsFlow,
-        onlineVisitorsCountFlow
-    ) { roles, reports, visitors -> Triple(roles, reports, visitors) }
+        onlineVisitorsCountFlow,
+        presenceEvalNowMillisFlow
+    ) { roles, reports, visitors, evalNow ->
+        AdminPart2(roles, reports, visitors, evalNow)
+    }
+
+    private data class AdminPart2(
+        val roles: List<ManagedUserRole>,
+        val reports: List<MapErrorReport>,
+        val visitors: Int,
+        val evalNow: Long
+    )
 
     private val cloudSnapshotFlow = combine(adminPart1, adminPart2) { p1, p2 ->
         AdminSnapshot(
-            role = p1.first,
-            onlineOperators = p1.second,
-            auditLog = p1.third,
-            managedRoles = p2.first,
-            mapReports = p2.second,
-            visitorsCount = p2.third
+            role = p1.role,
+            authSession = p1.authMeta.session,
+            isAuthLoading = p1.authMeta.isLoading,
+            authError = p1.authMeta.error,
+            onlineOperators = p1.ops,
+            presenceLog = p1.pLog,
+            connectionStatus = p1.authMeta.conn,
+            presenceEvalNowMillis = p2.evalNow,
+            auditLog = p1.audit,
+            managedRoles = p2.roles,
+            mapReports = p2.reports,
+            visitorsCount = p2.visitors
         )
     }
 
@@ -352,7 +564,10 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         val parsingMsgId: String?,
         val destinationForecasts: Map<String, List<String>>,
         val forecastingTargetId: String?,
-        val shelters: NearbySheltersUiState
+        val shelters: NearbySheltersUiState,
+        val viewportShelters: List<OsmShelterPoint>,
+        val isLoadingShelters: Boolean,
+        val sheltersError: String?
     )
 
     private val aiPart1 = combine(
@@ -365,18 +580,33 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     private val aiPart2 = combine(
         aiDestinationForecastsFlow,
         aiForecastingTargetIdFlow,
-        nearbySheltersFlow
-    ) { forecasts, forecastingId, shelters -> Triple(forecasts, forecastingId, shelters) }
+        nearbySheltersFlow,
+        viewportSheltersFlow,
+        isLoadingSheltersFlow
+    ) { forecasts, forecastingId, shelters, vpShelters, vpLoading ->
+        AiPart2(forecasts, forecastingId, shelters, vpShelters, vpLoading)
+    }
 
-    private val aiBundleFlow = combine(aiPart1, aiPart2) { a1, a2 ->
+    private data class AiPart2(
+        val forecasts: Map<String, List<String>>,
+        val forecastingId: String?,
+        val shelters: NearbySheltersUiState,
+        val vpShelters: List<OsmShelterPoint>,
+        val vpLoading: Boolean
+    )
+
+    private val aiBundleFlow = combine(aiPart1, aiPart2, sheltersErrorFlow) { a1, a2, shErr ->
         AiAndSheltersBundle(
             nightSummary = a1.first.first,
             mergeSuggestion = a1.first.second,
             parsedSuggestions = a1.second.first,
             parsingMsgId = a1.second.second,
-            destinationForecasts = a2.first,
-            forecastingTargetId = a2.second,
-            shelters = a2.third
+            destinationForecasts = a2.forecasts,
+            forecastingTargetId = a2.forecastingId,
+            shelters = a2.shelters,
+            viewportShelters = a2.vpShelters,
+            isLoadingShelters = a2.vpLoading,
+            sheltersError = shErr
         )
     }
 
@@ -617,6 +847,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         val resolvedCity = extras.base.selection.cityId?.let { CityGazetteerData.findCityById(it) }
         val resolvedRaion = extras.base.selection.raionId?.let { RaionBoundariesData.findRaionById(it) }
         val resolvedOblast = extras.base.selection.oblastId?.let { OblastPolygonsData.findOblastById(it) }
+        val resolvedShelter = extras.base.selection.shelterId?.let { sid ->
+            ai.viewportShelters.find { it.id == sid }
+        }
 
         val activeFollowId = extras.followedTargetId?.takeIf { fid ->
             displayTargets.any { it.id == fid }
@@ -693,7 +926,13 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             statusBanner = extras.base.banner,
             isOperatorUnlocked = extras.isOperatorUnlocked || cloud.role.level >= UserRoleKind.OPERATOR.level,
             currentUserRole = cloud.role,
+            authSession = cloud.authSession,
+            isAuthLoading = cloud.isAuthLoading,
+            authError = cloud.authError,
             onlineOperators = cloud.onlineOperators,
+            presenceLog = cloud.presenceLog,
+            connectionStatus = cloud.connectionStatus,
+            presenceEvalNowMillis = cloud.presenceEvalNowMillis,
             auditLog = cloud.auditLog,
             managedRoles = cloud.managedRoles,
             mapErrorReports = cloud.mapReports,
@@ -704,7 +943,11 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             aiParsingMessageId = ai.parsingMsgId,
             aiDestinationForecasts = ai.destinationForecasts,
             aiForecastingTargetId = ai.forecastingTargetId,
-            nearbySheltersState = ai.shelters
+            nearbySheltersState = ai.shelters,
+            viewportShelters = ai.viewportShelters,
+            selectedShelter = resolvedShelter,
+            isLoadingShelters = ai.isLoadingShelters,
+            sheltersError = ai.sheltersError
         )
     }.stateIn(
         scope = viewModelScope,
@@ -716,6 +959,76 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.ensureInitialized()
             refreshNow(silent = true)
+            authController.attemptAutoSignIn(getApplication())
+        }
+        viewModelScope.launch {
+            authSessionFlow.collectLatest { session ->
+                val repo = cloudOperatorRepo ?: return@collectLatest
+                if (session != null) {
+                    repo.ensureBootstrappedMainAdminRole(
+                        uid = session.uid,
+                        isSuperadminClaim = session.isSuperadminClaim,
+                        email = session.email,
+                        emailVerified = session.emailVerified,
+                        displayName = session.displayName
+                    )
+                } else {
+                    sessionConnectedAtMillis.set(0L)
+                    sessionLoggedOnlineForUid = null
+                }
+            }
+        }
+        viewModelScope.launch {
+            combine(
+                authSessionFlow,
+                myRoleFlow,
+                isForegroundFlow
+            ) { session, role, foreground ->
+                Triple(session, role, foreground)
+            }.collectLatest { (session, role, foreground) ->
+                val repo = cloudOperatorRepo ?: return@collectLatest
+                if (session == null || !foreground) return@collectLatest
+
+                val isNewSession = sessionLoggedOnlineForUid != session.uid || sessionConnectedAtMillis.get() <= 0L
+                val connMs = if (isNewSession) {
+                    val now = System.currentTimeMillis()
+                    sessionConnectedAtMillis.set(now)
+                    sessionLoggedOnlineForUid = session.uid
+                    now
+                } else {
+                    sessionConnectedAtMillis.get()
+                }
+                val displayName = resolvePresenceName(session, role)
+                repo.setPresenceOnline(
+                    uid = session.uid,
+                    name = displayName,
+                    role = role,
+                    activeScreen = activeScreenFlow.value,
+                    isNewSession = isNewSession,
+                    connectedAtMillis = connMs
+                )
+                while (isActive) {
+                    delay(20_000L)
+                    val s = authSessionFlow.value ?: break
+                    if (!isForegroundFlow.value) break
+                    repo.heartbeatPresence(
+                        uid = s.uid,
+                        name = resolvePresenceName(s, myRoleFlow.value),
+                        role = myRoleFlow.value,
+                        activeScreen = activeScreenFlow.value,
+                        connectedAtMillis = sessionConnectedAtMillis.get()
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            myRoleFlow.collectLatest { role ->
+                if (role != UserRoleKind.MAIN_ADMIN) return@collectLatest
+                while (isActive) {
+                    presenceEvalNowMillisFlow.value = System.currentTimeMillis()
+                    delay(10_000L)
+                }
+            }
         }
         viewModelScope.launch {
             repository.settingsFlow
@@ -752,6 +1065,17 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         registerNetworkRecoveryCallback()
     }
 
+    private fun resolvePresenceName(session: AuthUserSession, role: UserRoleKind): String {
+        if (role == UserRoleKind.MAIN_ADMIN) {
+            return session.displayName?.takeIf { it.isNotBlank() } ?: AdminIdentityGuard.MAIN_ADMIN_NICKNAME
+        }
+        val nick = uiState.value.settings.chatNickname.trim()
+        return session.displayName?.takeIf { it.isNotBlank() }
+            ?: nick.takeIf { it.isNotBlank() && !AdminIdentityGuard.isReservedMainAdminNickname(it) }
+            ?: session.email?.substringBefore("@")
+            ?: "Користувач"
+    }
+
     private fun registerNetworkRecoveryCallback() {
         val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             ?: return
@@ -759,12 +1083,22 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             override fun onAvailable(network: Network) {
                 val caps = cm.getNetworkCapabilities(network)
                 val hasInternet = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) != false
+                networkAvailableFlow.value = hasInternet
                 if (hasInternet && uiState.value.settings.refreshIntervalSeconds > 0) {
                     val ageMs = System.currentTimeMillis() - syncState.value.lastSyncMillis
                     if (ageMs >= 3_500L && !syncState.value.isSyncing) {
                         refreshNow(silent = true)
                     }
                 }
+            }
+
+            override fun onLost(network: Network) {
+                networkAvailableFlow.value = checkCurrentNetworkAvailable()
+            }
+
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                networkAvailableFlow.value =
+                    networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             }
         }
         runCatching {
@@ -776,6 +1110,24 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         timelineTickerJob?.cancel()
         nightSummaryJob?.cancel()
+        viewportSheltersJob?.cancel()
+        val repo = cloudOperatorRepo
+        val session = authSessionFlow.value
+        if (repo != null && session != null) {
+            val role = myRoleFlow.value
+            val name = resolvePresenceName(session, role)
+            val screen = activeScreenFlow.value
+            val connMs = sessionConnectedAtMillis.get()
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                repo.setPresenceOffline(
+                    uid = session.uid,
+                    name = name,
+                    role = role,
+                    activeScreen = screen,
+                    connectedAtMillis = connMs
+                )
+            }
+        }
         val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         networkCallback?.let { cb ->
             runCatching { cm?.unregisterNetworkCallback(cb) }
@@ -785,11 +1137,132 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onForegroundResumed() {
+        isForegroundFlow.value = true
+        networkAvailableFlow.value = checkCurrentNetworkAvailable()
         val intervalSec = uiState.value.settings.refreshIntervalSeconds
         if (intervalSec <= 0) return
         val ageMs = System.currentTimeMillis() - syncState.value.lastSyncMillis
         if (ageMs >= 4_000L && !syncState.value.isSyncing) {
             refreshNow(silent = true)
+        }
+    }
+
+    fun onAppBackgrounded() {
+        isForegroundFlow.value = false
+        val repo = cloudOperatorRepo ?: return
+        val session = authSessionFlow.value ?: return
+        val role = myRoleFlow.value
+        val name = resolvePresenceName(session, role)
+        val screen = activeScreenFlow.value
+        val connMs = sessionConnectedAtMillis.get()
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.setPresenceOffline(
+                uid = session.uid,
+                name = name,
+                role = role,
+                activeScreen = screen,
+                connectedAtMillis = connMs
+            )
+        }
+    }
+
+    fun onActiveScreenChanged(screenName: String) {
+        val clean = screenName.trim().ifBlank { "radar" }.take(32)
+        if (activeScreenFlow.value == clean) return
+        activeScreenFlow.value = clean
+        val repo = cloudOperatorRepo ?: return
+        val session = authSessionFlow.value ?: return
+        if (!isForegroundFlow.value) return
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.heartbeatPresence(
+                uid = session.uid,
+                name = resolvePresenceName(session, myRoleFlow.value),
+                role = myRoleFlow.value,
+                activeScreen = clean,
+                connectedAtMillis = sessionConnectedAtMillis.get()
+            )
+        }
+    }
+
+    fun signInWithGoogle(context: Context) {
+        if (isAuthLoadingFlow.value) return
+        isAuthLoadingFlow.value = true
+        authErrorFlow.value = null
+        viewModelScope.launch {
+            when (val res = authController.signInWithGoogle(context)) {
+                is AuthSignInResult.Success -> {
+                    isAuthLoadingFlow.value = false
+                    authErrorFlow.value = null
+                    val label = res.session.displayName ?: res.session.email ?: "Google"
+                    showBanner("Вхід виконано: $label")
+                }
+                AuthSignInResult.Cancelled -> {
+                    isAuthLoadingFlow.value = false
+                }
+                AuthSignInResult.NoCredentials -> {
+                    isAuthLoadingFlow.value = false
+                    val msg = "На пристрої не знайдено Google-акаунта для входу"
+                    authErrorFlow.value = msg
+                    showBanner(msg)
+                }
+                is AuthSignInResult.Failure -> {
+                    isAuthLoadingFlow.value = false
+                    authErrorFlow.value = res.message
+                    showBanner(res.message)
+                }
+            }
+        }
+    }
+
+    fun signOutGoogle(context: Context) {
+        if (isAuthLoadingFlow.value) return
+        isAuthLoadingFlow.value = true
+        viewModelScope.launch {
+            val repo = cloudOperatorRepo
+            val session = authSessionFlow.value
+            if (repo != null && session != null) {
+                repo.setPresenceOffline(
+                    uid = session.uid,
+                    name = resolvePresenceName(session, myRoleFlow.value),
+                    role = myRoleFlow.value,
+                    activeScreen = activeScreenFlow.value,
+                    connectedAtMillis = sessionConnectedAtMillis.get()
+                )
+            }
+            sessionConnectedAtMillis.set(0L)
+            sessionLoggedOnlineForUid = null
+            authController.signOut(context)
+            isAuthLoadingFlow.value = false
+            authErrorFlow.value = null
+            showBanner("Ви вийшли з хмарного акаунта")
+        }
+    }
+
+    fun assignUserRole(
+        targetUid: String,
+        role: UserRoleKind,
+        email: String = "",
+        displayName: String = ""
+    ) {
+        val repo = cloudOperatorRepo
+        val actor = authSessionFlow.value
+        if (repo == null || actor == null) {
+            showBanner("Увійдіть через Google як Головний адмін")
+            return
+        }
+        viewModelScope.launch {
+            val res = repo.assignUserRole(
+                targetUid = targetUid,
+                targetRole = role,
+                actorUid = actor.uid,
+                existingEmail = email,
+                existingDisplayName = displayName
+            )
+            res.onSuccess {
+                showBanner("Роль користувача оновлено: ${role.labelUk}")
+            }.onFailure { err ->
+                showBanner(err.message ?: "Помилка оновлення ролі")
+            }
         }
     }
 
@@ -852,6 +1325,10 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectOblast(oblast: OblastBoundary?) {
         selectionState.value = MapSelection(oblastId = oblast?.id)
+    }
+
+    fun selectShelter(shelter: OsmShelterPoint?) {
+        selectionState.value = MapSelection(shelterId = shelter?.id)
     }
 
     fun clearSelection() {
@@ -1264,9 +1741,12 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             val res = NearbySheltersClient.fetchNearbyShelters(center, radiusMeters = 3500)
             res.onSuccess { list ->
                 nearbySheltersFlow.value = NearbySheltersUiState.Success(list, label)
+                if (list.isNotEmpty() && viewportSheltersFlow.value.isEmpty()) {
+                    viewportSheltersFlow.value = list
+                }
             }.onFailure { err ->
                 nearbySheltersFlow.value = NearbySheltersUiState.Error(
-                    err.message ?: "Не вдалося завантажити укриття OpenStreetMap"
+                    err.message ?: "Не вдалося завантажити укриття"
                 )
             }
         }
@@ -1274,6 +1754,90 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissNearbyShelters() {
         nearbySheltersFlow.value = NearbySheltersUiState.Idle
+    }
+
+    fun toggleSheltersLayer(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.updateLayers { it.copy(showShelters = enabled) }
+            if (enabled) {
+                val vp = latestViewportFlow.value
+                if (vp == null || vp.zoom < 1.40f) {
+                    val home = uiState.value.settings.homeLocation
+                    val focusCoord = TargetGeoParser.resolveHomeCoordinate(home) ?: LatLon(50.4501, 30.5234)
+                    focusOnCoordinate(focusCoord, zoom = 2.8f)
+                    showBanner("Шар укриттів увімкнено (наближено до сектору)")
+                } else {
+                    loadSheltersForViewport(vp, force = true)
+                    showBanner("Шар укриттів увімкнено (Київ / Ірпінь / OSM)")
+                }
+            } else {
+                viewportSheltersJob?.cancel()
+                isLoadingSheltersFlow.value = false
+                if (selectionState.value.shelterId != null) {
+                    selectionState.value = MapSelection()
+                }
+                showBanner("Шар укриттів вимкнено")
+            }
+        }
+    }
+
+    fun onMapViewportChanged(
+        minLat: Double,
+        minLon: Double,
+        maxLat: Double,
+        maxLon: Double,
+        zoom: Float
+    ) {
+        val vp = ViewportBounds(minLat, minLon, maxLat, maxLon, zoom)
+        latestViewportFlow.value = vp
+        if (!uiState.value.settings.layers.showShelters) return
+        if (zoom < 1.40f) {
+            isLoadingSheltersFlow.value = false
+            return
+        }
+        val cachedBox = fetchedShelterBox
+        val coveredByCache = cachedBox != null &&
+            minLat >= cachedBox.minLat &&
+            minLon >= cachedBox.minLon &&
+            maxLat <= cachedBox.maxLat &&
+            maxLon <= cachedBox.maxLon &&
+            viewportSheltersFlow.value.isNotEmpty()
+        if (!coveredByCache) {
+            loadSheltersForViewport(vp, force = false)
+        }
+    }
+
+    private fun loadSheltersForViewport(vp: ViewportBounds, force: Boolean) {
+        if (!force && isLoadingSheltersFlow.value) return
+        viewportSheltersJob?.cancel()
+        val latPad = ((vp.maxLat - vp.minLat) * 0.22).coerceIn(0.02, 0.12)
+        val lonPad = ((vp.maxLon - vp.minLon) * 0.22).coerceIn(0.03, 0.18)
+        val qMinLat = vp.minLat - latPad
+        val qMaxLat = vp.maxLat + latPad
+        val qMinLon = vp.minLon - lonPad
+        val qMaxLon = vp.maxLon + lonPad
+        val center = LatLon((vp.minLat + vp.maxLat) * 0.5, (vp.minLon + vp.maxLon) * 0.5)
+
+        isLoadingSheltersFlow.value = true
+        sheltersErrorFlow.value = null
+        viewportSheltersJob = viewModelScope.launch {
+            val res = NearbySheltersClient.fetchSheltersInViewport(
+                minLat = qMinLat,
+                minLon = qMinLon,
+                maxLat = qMaxLat,
+                maxLon = qMaxLon,
+                center = center,
+                maxResults = 160
+            )
+            isLoadingSheltersFlow.value = false
+            res.onSuccess { list ->
+                fetchedShelterBox = ViewportBounds(qMinLat, qMinLon, qMaxLat, qMaxLon, vp.zoom)
+                viewportSheltersFlow.value = list
+                sheltersErrorFlow.value = null
+            }.onFailure { err ->
+                sheltersErrorFlow.value = err.message ?: "Не вдалося завантажити укриття"
+            }
+        }
     }
 
     // AI Radar Assistant (Firebase AI Logic)
@@ -1387,7 +1951,14 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun resolveOperatorActorName(): String {
-        if (myRoleFlow.value == UserRoleKind.MAIN_ADMIN) return AdminIdentityGuard.MAIN_ADMIN_NICKNAME
+        if (myRoleFlow.value == UserRoleKind.MAIN_ADMIN) {
+            return authSessionFlow.value?.displayName?.takeIf { it.isNotBlank() }
+                ?: AdminIdentityGuard.MAIN_ADMIN_NICKNAME
+        }
+        val sessionName = authSessionFlow.value?.displayName?.takeIf { it.isNotBlank() }
+        if (sessionName != null && !AdminIdentityGuard.isReservedMainAdminNickname(sessionName)) {
+            return sessionName
+        }
         val nick = uiState.value.settings.chatNickname.trim()
         if (nick.isNotBlank() && !AdminIdentityGuard.isReservedMainAdminNickname(nick)) return nick
         return "Оператор"

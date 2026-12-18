@@ -32,27 +32,39 @@ service cloud.firestore {
       return /databases/$(database)/documents/roles/$(uid);
     }
 
+    function hasSuperadminClaim() {
+      return isSignedIn() &&
+             ('role' in request.auth.token) &&
+             request.auth.token.role == 'superadmin';
+    }
+
     function myRole() {
       return isSignedIn() && exists(roleDocPath(request.auth.uid))
         ? get(roleDocPath(request.auth.uid)).data.role
         : 'USER';
     }
 
+    function isMainAdmin() {
+      return hasSuperadminClaim() || myRole() == 'MAIN_ADMIN';
+    }
+
+    function effectiveMyRole() {
+      return isMainAdmin() ? 'MAIN_ADMIN' : myRole();
+    }
+
     function isOperatorOrAdmin() {
-      return myRole() in ['OPERATOR', 'ADMIN', 'MAIN_ADMIN'];
+      return isMainAdmin() || (myRole() in ['OPERATOR', 'ADMIN', 'MAIN_ADMIN']);
     }
 
     function isAdminOrMain() {
-      return myRole() in ['ADMIN', 'MAIN_ADMIN'];
-    }
-
-    function isMainAdmin() {
-      return myRole() == 'MAIN_ADMIN';
+      return isMainAdmin() || (myRole() in ['ADMIN', 'MAIN_ADMIN']);
     }
 
     function isBootstrappedMainAdminEmail() {
       return isSignedIn() &&
+             ('email_verified' in request.auth.token) &&
              request.auth.token.email_verified == true &&
+             ('email' in request.auth.token) &&
              request.auth.token.email == 'makstkalenko1108@gmail.com';
     }
 
@@ -149,7 +161,7 @@ service cloud.firestore {
              (data.senderName != 'узшник' || isMainAdmin()) &&
              (!('senderRole' in data) ||
                data.senderRole == 'USER' ||
-               (isSignedIn() && data.senderRole in ['OPERATOR', 'ADMIN', 'MAIN_ADMIN'] && myRole() == data.senderRole)) &&
+               (isSignedIn() && data.senderRole in ['OPERATOR', 'ADMIN', 'MAIN_ADMIN'] && effectiveMyRole() == data.senderRole)) &&
              data.roomId is string &&
              data.roomId == roomId &&
              isValidChatRoom(roomId) &&
@@ -275,8 +287,8 @@ service cloud.firestore {
 
     // Roles & Main Admin ("узшник") protection
     match /roles/{uid} {
-      allow get: if isOwner(uid) || isAdminOrMain();
-      allow list: if isAdminOrMain() && request.query.limit != null && request.query.limit <= 100;
+      allow get: if isOwner(uid) || isMainAdmin();
+      allow list: if isMainAdmin() && request.query.limit != null && request.query.limit <= 100;
 
       allow create: if isValidId(uid) &&
                        incoming().keys().hasAll(['uid', 'role', 'protectedMainAdmin', 'updatedByUid', 'updatedAt']) &&
@@ -285,7 +297,7 @@ service cloud.firestore {
                        incoming().updatedAt is timestamp &&
                        incoming().updatedAt <= request.time &&
                        (
-                         (isAdminOrMain() &&
+                         (isMainAdmin() &&
                            incoming().role in ['USER', 'OPERATOR', 'ADMIN'] &&
                            incoming().protectedMainAdmin == false &&
                            incoming().updatedByUid == request.auth.uid) ||
@@ -293,7 +305,8 @@ service cloud.firestore {
                            incoming().role == 'MAIN_ADMIN' &&
                            incoming().protectedMainAdmin == true &&
                            incoming().updatedByUid == uid &&
-                           (isBootstrappedMainAdminEmail() ||
+                           (hasSuperadminClaim() ||
+                            isBootstrappedMainAdminEmail() ||
                             (exists(/databases/$(database)/documents/system_config/moderation) &&
                              get(/databases/$(database)/documents/system_config/moderation).data.mainAdminUid == uid)))
                        );
@@ -305,7 +318,7 @@ service cloud.firestore {
                        incoming().updatedAt <= request.time &&
                        incoming().keys().hasOnly(['uid', 'email', 'displayName', 'role', 'protectedMainAdmin', 'updatedByUid', 'updatedAtMillis', 'updatedAt']) &&
                        (
-                         (isAdminOrMain() &&
+                         (isMainAdmin() &&
                            incoming().role in ['USER', 'OPERATOR', 'ADMIN'] &&
                            incoming().protectedMainAdmin == false &&
                            incoming().updatedByUid == request.auth.uid) ||
@@ -313,12 +326,92 @@ service cloud.firestore {
                            incoming().role == 'MAIN_ADMIN' &&
                            incoming().protectedMainAdmin == true &&
                            incoming().updatedByUid == uid &&
-                           (isBootstrappedMainAdminEmail() ||
+                           (hasSuperadminClaim() ||
+                            isBootstrappedMainAdminEmail() ||
                             (exists(/databases/$(database)/documents/system_config/moderation) &&
                              get(/databases/$(database)/documents/system_config/moderation).data.mainAdminUid == uid)))
                        );
 
-      allow delete: if isAdminOrMain() && existing().protectedMainAdmin != true;
+      allow delete: if isMainAdmin() && existing().protectedMainAdmin != true;
+    }
+
+    function isValidPresence(data, uid) {
+      return data.uid is string &&
+             data.uid == uid &&
+             data.online is bool &&
+             data.name is string &&
+             data.name.size() >= 1 &&
+             data.name.size() <= 60 &&
+             data.role is string &&
+             data.role in ['USER', 'OPERATOR', 'ADMIN', 'MAIN_ADMIN'] &&
+             data.role == effectiveMyRole() &&
+             data.activeScreen is string &&
+             data.activeScreen.size() <= 40 &&
+             data.connectedAtMillis is int &&
+             data.connectedAtMillis >= 0 &&
+             data.lastSeenMillis is int &&
+             data.lastSeenMillis >= 0 &&
+             data.connectedAt is timestamp &&
+             data.connectedAt <= request.time &&
+             data.lastSeen is timestamp &&
+             data.lastSeen <= request.time;
+    }
+
+    match /presence/{uid} {
+      allow get: if isOwner(uid) || isMainAdmin();
+      allow list: if isMainAdmin() && request.query.limit != null && request.query.limit <= 100;
+
+      allow create: if isOwner(uid) &&
+                       isValidId(uid) &&
+                       incoming().keys().hasAll([
+                         'uid', 'online', 'name', 'role', 'activeScreen',
+                         'connectedAtMillis', 'connectedAt', 'lastSeenMillis', 'lastSeen'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'uid', 'online', 'name', 'role', 'activeScreen',
+                         'connectedAtMillis', 'connectedAt', 'lastSeenMillis', 'lastSeen'
+                       ]) &&
+                       isValidPresence(incoming(), uid);
+
+      allow update: if isOwner(uid) &&
+                       isValidId(uid) &&
+                       incoming().keys().hasAll([
+                         'uid', 'online', 'name', 'role', 'activeScreen',
+                         'connectedAtMillis', 'connectedAt', 'lastSeenMillis', 'lastSeen'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'uid', 'online', 'name', 'role', 'activeScreen',
+                         'connectedAtMillis', 'connectedAt', 'lastSeenMillis', 'lastSeen'
+                       ]) &&
+                       incoming().uid == existing().uid &&
+                       isValidPresence(incoming(), uid);
+
+      allow delete: if isOwner(uid) || isMainAdmin();
+    }
+
+    match /presenceLog/{entryId} {
+      allow get: if isMainAdmin();
+      allow list: if isMainAdmin() && request.query.limit != null && request.query.limit <= 150;
+
+      allow create: if isSignedIn() &&
+                       isValidId(entryId) &&
+                       incoming().keys().hasAll(['uid', 'name', 'role', 'event', 'screen', 'timestampMillis', 'createdAt']) &&
+                       incoming().keys().hasOnly(['uid', 'name', 'role', 'event', 'screen', 'timestampMillis', 'createdAt']) &&
+                       incoming().uid == request.auth.uid &&
+                       incoming().name is string &&
+                       incoming().name.size() >= 1 &&
+                       incoming().name.size() <= 60 &&
+                       incoming().role is string &&
+                       incoming().role == effectiveMyRole() &&
+                       incoming().event in ['ONLINE', 'OFFLINE'] &&
+                       incoming().screen is string &&
+                       incoming().screen.size() <= 40 &&
+                       incoming().timestampMillis is int &&
+                       incoming().timestampMillis >= 0 &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time;
+
+      allow update, delete: if false;
     }
 
     match /system_config/{docId} {
