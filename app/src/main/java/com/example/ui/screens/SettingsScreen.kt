@@ -142,6 +142,8 @@ fun SettingsScreen(
     onSetAppLanguage: (AppLanguage) -> Unit = {},
     onGoogleSignIn: () -> Unit = {},
     onGoogleSignOut: () -> Unit = {},
+    onSetLightAppTheme: (Boolean) -> Unit = {},
+    onSetColorblindMode: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val settings = uiState.settings
@@ -484,6 +486,26 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
             AlertSwitchRow(
+                title = "Світла тема (денний режим)",
+                subtitle = "Висококонтрастна світла тема для яскравого освітлення. За замовчуванням — темна",
+                checked = settings.isLightAppTheme,
+                testTag = "settings_light_theme_switch"
+            ) { checked ->
+                onSetLightAppTheme(checked)
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+            AlertSwitchRow(
+                title = "Режим для дальтоніків (Okabe-Ito)",
+                subtitle = "Спеціальна палітра + унікальні внутрішні мітки всередині кожного значка цілі",
+                checked = settings.colorblindMode,
+                testTag = "settings_colorblind_mode_switch"
+            ) { checked ->
+                onSetColorblindMode(checked)
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+            AlertSwitchRow(
                 title = "Економний режим батареї й трафіку",
                 subtitle = "Рідший інтервал синхронізації та статичні індикатори без постійної пульсації",
                 checked = settings.economyModeEnabled,
@@ -536,10 +558,9 @@ fun SettingsScreen(
             }
             Spacer(modifier = Modifier.height(6.dp))
             val scalePresets = listOf(
-                0.9f to "Малий 0.9x",
-                1.2f to "Стандарт 1.2x",
-                1.5f to "Великий 1.5x",
-                2.0f to "Макс 2.0x"
+                0.9f to "Малий",
+                1.25f to "Середній",
+                1.6f to "Великий"
             )
             Row(
                 modifier = Modifier

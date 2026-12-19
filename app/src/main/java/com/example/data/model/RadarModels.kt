@@ -507,7 +507,8 @@ data class RaionStatus(
 )
 
 data class MapLayersConfig(
-    val showOsmBaseMap: Boolean = false,
+    val showOsmBaseMap: Boolean = true,
+    val showSatelliteBase: Boolean = false,
     val showNationalBorder: Boolean = true,
     val showOblastBorders: Boolean = true,
     val showRaionBorders: Boolean = true,
@@ -520,10 +521,10 @@ data class MapLayersConfig(
     val showAlertFills: Boolean = false,
     val showPredictionCones: Boolean = true,
     val isLightMapTheme: Boolean = false,
-    val isVirazhMode: Boolean = true,
-    val showVirazhFormulas: Boolean = true,
+    val isVirazhMode: Boolean = false,
+    val showVirazhFormulas: Boolean = false,
     val showWeeklyHeatmap: Boolean = false,
-    val themeMode: MapThemeMode = MapThemeMode.VIRAZH_GREEN,
+    val themeMode: MapThemeMode = MapThemeMode.DARK_TACTICAL,
     val showAlertRadiusRing: Boolean = true,
     val showShelters: Boolean = false
 )
@@ -593,14 +594,17 @@ data class RadarSettings(
     val refreshIntervalSeconds: Int = 6,
     val targetRetentionMinutes: Int = 35,
     val vibrateOnWatchlistThreat: Boolean = true,
-    val targetScale: Float = 1.45f,
+    val targetScale: Float = 1.25f,
     val animateTargetMotion: Boolean = true,
     val homeLocation: HomeLocation = HomeLocation(),
     val customAlertRadiusKm: Int = 35,
     val savedPlaces: List<SavedPlace> = emptyList(),
     val appLanguage: AppLanguage = AppLanguage.UK,
     val economyModeEnabled: Boolean = false,
-    val isHudCollapsed: Boolean = true,
+    val isHudCollapsed: Boolean = false,
+    val isLightAppTheme: Boolean = false,
+    val colorblindMode: Boolean = false,
+    val hasCompletedOnboarding: Boolean = false,
     val lastSafeCheckInMillis: Long? = null,
     val lastSeenChangelogVersion: Int = 0,
     val layers: MapLayersConfig = MapLayersConfig(),

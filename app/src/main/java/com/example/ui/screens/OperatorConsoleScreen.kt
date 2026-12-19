@@ -97,6 +97,8 @@ import com.example.data.model.RejectedMessageItem
 import com.example.data.model.TargetSourceKind
 import com.example.data.model.ThreatType
 import com.example.ui.RadarUiState
+import com.example.ui.components.TargetLegendGlyph
+import com.example.ui.components.resolveThreatColor
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.RadarAmber
 import com.example.ui.theme.RadarBorderBright
@@ -624,22 +626,25 @@ fun OperatorConsoleScreen(
                                 }
                             }
 
-                            // 3. Threat Type selector
+                            // 3. Threat Type selector (vector icon row, >= 48.dp touch targets)
                             Text("Тип цілі", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
+                                val cbMode = uiState.settings.colorblindMode
                                 OperatorThreatOptions.forEach { type ->
                                     val selected = selectedThreat == type
+                                    val typeColor = resolveThreatColor(type, cbMode)
                                     Surface(
-                                        color = if (selected) type.color.copy(alpha = 0.22f) else RadarSurfaceHighlight,
-                                        shape = RoundedCornerShape(10.dp),
-                                        border = BorderStroke(1.dp, if (selected) type.color else RadarBorderSubtle),
+                                        color = if (selected) typeColor.copy(alpha = 0.22f) else RadarSurfaceHighlight,
+                                        shape = RoundedCornerShape(14.dp),
+                                        border = BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) typeColor else RadarBorderSubtle),
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(10.dp))
+                                            .minimumInteractiveComponentSize()
+                                            .clip(RoundedCornerShape(14.dp))
                                             .clickable {
                                                 selectedThreat = type
                                                 altitudeText = type.defaultAltitudeMeters.toString()
@@ -647,13 +652,24 @@ fun OperatorConsoleScreen(
                                             }
                                             .testTag("operator_type_${type.name}")
                                     ) {
-                                        Text(
-                                            text = type.labelRu,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (selected) type.color else TextSecondary,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-                                        )
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            TargetLegendGlyph(
+                                                threatType = type,
+                                                colorblindMode = cbMode,
+                                                isLightSurface = false,
+                                                glyphSize = 28.dp
+                                            )
+                                            Text(
+                                                text = type.shortCode,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (selected) typeColor else TextSecondary
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -831,9 +847,10 @@ fun OperatorConsoleScreen(
                                 Text(
                                     text = when {
                                         appendToTrackTarget != null -> "Додати точку до маршруту"
-                                        editingId != null -> "Зберегти зміни на карті"
-                                        else -> "Поставити ціль на карту"
+                                        editingId != null -> "Зберегти зміни"
+                                        else -> "Поставити"
                                     },
+                                    style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold
                                 )
                             }

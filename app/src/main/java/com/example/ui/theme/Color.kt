@@ -92,3 +92,31 @@ val VirazhWarningFill = Color(0x82B45309)
 val VirazhWatchFill = Color(0x360EA5E9)
 val VirazhFormulaBg = Color(0xE807120E)
 
+// Modern Redesign — Dark Glass & Light Daylight UI Tokens
+val DarkAppBg = Color(0xFF0A0E16)
+val DarkAppSurface = Color(0xFF111722)
+val DarkAppSurfaceElevated = Color(0xFF18202F)
+val DarkAppBorder = Color(0xFF263042)
+val DarkAppGlass = Color(0xD9111722)
+
+val LightAppBg = Color(0xFFF3F6FA)
+val LightAppSurface = Color(0xFFFFFFFF)
+val LightAppSurfaceElevated = Color(0xFFE9EEF5)
+val LightAppBorder = Color(0xFFD0D9E6)
+val LightAppGlass = Color(0xE6FFFFFF)
+val LightTextPrimary = Color(0xFF0F172A)
+val LightTextSecondary = Color(0xFF475569)
+val LightTextMuted = Color(0xFF64748B)
+val LightAccentBlue = Color(0xFF0284C7)
+val LightAccentBlueContainer = Color(0xFFE0F2FE)
+val LightAccentTeal = Color(0xFF0F766E)
+val LightThreatRed = Color(0xFFDC2626)
+
+// Colorblind-safe (Okabe-Ito inspired) high-contrast threat palette
+val CbBallistic = Color(0xFFD55E00)   // Vermilion
+val CbCruiseMissile = Color(0xFFCC79A7) // Reddish purple
+val CbAviation = Color(0xFF56B4E9)    // Sky blue
+val CbCab = Color(0xFF0072B2)         // Deep blue
+val CbUav = Color(0xFFE69F00)         // Orange-yellow
+val CbRecon = Color(0xFF009E73)       // Bluish green
+val CbUnknown = Color(0xFF94A3B8)     // Neutral slate

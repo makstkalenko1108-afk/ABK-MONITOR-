@@ -1,8 +1,14 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,12 +19,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
@@ -53,12 +61,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -85,6 +95,7 @@ import com.example.data.model.TargetSourceKind
 import com.example.data.model.TargetTurnTrend
 import com.example.data.telegram.TargetGeoParser
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalIsLightTheme
 import com.example.ui.theme.RadarAmber
 import com.example.ui.theme.RadarBorderSubtle
 import com.example.ui.theme.RadarCyan
@@ -120,8 +131,12 @@ fun TargetDetailCard(
     onReportMapError: (RadarTarget) -> Unit = {},
     onSoftDeleteTarget: (RadarTarget) -> Unit = {},
     onMarkAsNotTarget: (RadarTarget) -> Unit = {},
+    colorblindMode: Boolean = false,
     onClose: () -> Unit
 ) {
+    val isLight = LocalIsLightTheme.current
+    val cs = MaterialTheme.colorScheme
+    var isExpanded by remember(target.id) { mutableStateOf(false) }
     var nowMillis by remember(target.id) { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(target.id) {
         while (true) {
@@ -170,120 +185,190 @@ fun TargetDetailCard(
     val wgs84 = remember(target.coordinate) {
         formatCoordWgs84(target.coordinate.lat, target.coordinate.lon)
     }
-    val accent = target.threatType.color
+    val accent = resolveThreatColor(target.threatType, colorblindMode)
+    val sheetBg = if (isLight) cs.surface.copy(alpha = 0.96f) else TacticalPanelBg.copy(alpha = 0.96f)
+    val primaryText = cs.onSurface
+    val secondaryText = cs.onSurfaceVariant
 
     Surface(
-        color = TacticalPanelBg,
-        shape = RoundedCornerShape(22.dp),
-        border = BorderStroke(1.2.dp, accent.copy(alpha = 0.85f)),
+        color = sheetBg,
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.65f)),
         tonalElevation = 10.dp,
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("target_detail_sheet")
+            .pointerInput(target.id, isExpanded) {
+                var accumDrag = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { accumDrag = 0f },
+                    onVerticalDrag = { _, dragAmount ->
+                        accumDrag += dragAmount
+                    },
+                    onDragEnd = {
+                        when {
+                            accumDrag < -44f -> isExpanded = true
+                            accumDrag > 52f && isExpanded -> isExpanded = false
+                            accumDrag > 68f && !isExpanded -> onClose()
+                        }
+                        accumDrag = 0f
+                    }
+                )
+            }
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(IntrinsicSize.Min)
+                .heightIn(max = 460.dp)
+                .then(if (isExpanded) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            // Swipe/tap handle pill
             Box(
                 modifier = Modifier
-                    .width(4.dp)
-                    .fillMaxHeight()
-                    .background(accent)
-            )
-            Column(
-                modifier = Modifier
-                    .padding(horizontal = 14.dp, vertical = 12.dp)
-                    .weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .fillMaxWidth()
+                    .clickable { isExpanded = !isExpanded }
+                    .padding(vertical = 4.dp)
+                    .testTag("target_sheet_handle"),
+                contentAlignment = Alignment.Center
             ) {
-                // Header Row
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Surface(
-                            color = accent.copy(alpha = 0.18f),
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, accent.copy(alpha = 0.55f))
-                        ) {
-                            Text(
-                                text = "${target.threatType.labelRu} ×${target.quantity}",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = accent,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = target.locationLabel,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            val subtitleText = listOfNotNull(raionName, oblastName).joinToString(" • ")
-                            if (subtitleText.isNotEmpty()) {
-                                Text(
-                                    text = subtitleText,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = TextSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
+                Box(
+                    modifier = Modifier
+                        .width(38.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(cs.outline.copy(alpha = 0.72f))
+                )
+            }
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+            // Compact Header Row (always visible — keeps map & target unobstructed!)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { isExpanded = !isExpanded }
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(accent.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center
                     ) {
-                        val sourceAccent = if (target.sourceKind == TargetSourceKind.OPERATOR_HUMAN) RadarGreen else RadarCyan
-                        Surface(
-                            color = sourceAccent.copy(alpha = 0.14f),
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, sourceAccent.copy(alpha = 0.45f))
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (target.sourceKind == TargetSourceKind.OPERATOR_HUMAN) Icons.Default.Person else Icons.Default.SmartToy,
-                                    contentDescription = target.sourceKind.labelUk,
-                                    tint = sourceAccent,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Text(
-                                    text = target.sourceKind.labelUk,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = sourceAccent
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = onClose,
-                            modifier = Modifier.minimumInteractiveComponentSize()
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = stringResource(R.string.action_close),
-                                tint = TextSecondary
-                            )
-                        }
+                        TargetLegendGlyph(
+                            threatType = target.threatType,
+                            colorblindMode = colorblindMode,
+                            isLightSurface = isLight,
+                            isUnconfirmed = target.isUnconfirmed,
+                            headingDeg = target.headingDegrees ?: 0f,
+                            glyphSize = 30.dp
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (target.quantity > 1) "${target.threatType.labelRu} ×${target.quantity}" else target.threatType.labelRu,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = accent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = target.locationLabel.ifBlank { listOfNotNull(raionName, oblastName).joinToString(" • ") },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = primaryText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
 
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    val sourceAccent = if (target.sourceKind == TargetSourceKind.OPERATOR_HUMAN) RadarGreen else RadarCyan
+                    Surface(
+                        color = sourceAccent.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, sourceAccent.copy(alpha = 0.45f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (target.sourceKind == TargetSourceKind.OPERATOR_HUMAN) Icons.Default.Person else Icons.Default.SmartToy,
+                                contentDescription = target.sourceKind.labelUk,
+                                tint = sourceAccent,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = target.sourceKind.labelUk,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = sourceAccent
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onClose,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = stringResource(R.string.action_close),
+                            tint = secondaryText
+                        )
+                    }
+                }
+            }
+
+            // Compact 1-line summary metrics (Alt • Heading • Speed • Status • Last Time)
+            val altMetersPeek = target.effectiveAltitudeMeters
+            val altShortPeek = if (altMetersPeek >= 1000) "${String.format(java.util.Locale.US, "%.1f", altMetersPeek / 1000f)} км" else "$altMetersPeek м"
+            val hdgShortPeek = target.headingDegrees?.let { d ->
+                val norm = ((d.roundToInt() % 360) + 360) % 360
+                "$norm°"
+            } ?: "—"
+            val spdShortPeek = if (target.calculatedSpeedKmh > 0) "${target.calculatedSpeedKmh} км/год" else "—"
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TelemetryChip(Icons.Default.Height, altShortPeek, RadarCyan, mono = true)
+                TelemetryChip(Icons.Default.Explore, hdgShortPeek, accent, mono = true)
+                TelemetryChip(Icons.Default.Speed, spdShortPeek, primaryText, mono = true)
+                val statusColor = if (target.isUnconfirmed) ThreatUavAmber else RadarGreen
+                TelemetryChip(
+                    icon = Icons.Default.Verified,
+                    text = if (target.isUnconfirmed) "Розрах." else "Підтв.",
+                    accent = statusColor
+                )
+                TelemetryChip(Icons.Default.Schedule, "$timeStrHms ($ageClock)", secondaryText, mono = true)
+            }
+
+            // Expandable full details + route history + actions
+            AnimatedVisibility(
+                visible = isExpanded,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                 // Quick Tactical Actions Bar: Follow Target / Share to Chat / AI Forecast / Report Error / Edit / Soft-Delete
                 Row(
                     modifier = Modifier
@@ -891,7 +976,8 @@ fun TargetDetailCard(
                         )
                     }
                 }
-            }
+                } // end expanded column
+            } // end AnimatedVisibility
         }
     }
 }

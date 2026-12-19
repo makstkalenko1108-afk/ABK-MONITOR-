@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -64,8 +65,10 @@ import com.example.data.geo.OblastBoundary
 import com.example.data.geo.OblastPolygonsData
 import com.example.data.geo.OsmBoundaryCache
 import com.example.data.geo.OsmShelterPoint
+import com.example.data.geo.OsmTileEngine
 import com.example.data.geo.RaionBoundariesData
 import com.example.data.geo.RaionBoundary
+import com.example.data.geo.TileStyle
 import com.example.data.geo.UkrainianHighwaysData
 import com.example.data.model.CorridorStat
 import com.example.data.model.HeatmapPoint
@@ -144,13 +147,53 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.hypot
+import kotlin.math.ln
+import kotlin.math.log2
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.PI
+import kotlin.math.tan
 
 private const val MIN_CAMERA_ZOOM = 0.72f
-private const val MAX_CAMERA_ZOOM = 42.0f
+private const val MAX_CAMERA_ZOOM = 14000.0f
+private const val MAP_MIN_LON = 21.85
+private const val MAP_MAX_LON = 40.50
+private const val MAP_MIN_LAT = 44.20
+private const val MAP_MAX_LAT = 52.55
+
+private fun lonToNormXDouble(lon: Double): Double = (lon - MAP_MIN_LON) / (MAP_MAX_LON - MAP_MIN_LON)
+
+private fun latToNormYDouble(lat: Double): Double {
+    val clamped = lat.coerceIn(-85.0511, 85.0511)
+    val mercY = ln(tan(PI / 4.0 + Math.toRadians(clamped) / 2.0))
+    val mercMin = ln(tan(PI / 4.0 + Math.toRadians(MAP_MIN_LAT) / 2.0))
+    val mercMax = ln(tan(PI / 4.0 + Math.toRadians(MAP_MAX_LAT) / 2.0))
+    return 1.0 - (mercY - mercMin) / (mercMax - mercMin)
+}
+
+private fun normYToLatDouble(ny: Double): Double {
+    val mercMin = ln(tan(PI / 4.0 + Math.toRadians(MAP_MIN_LAT) / 2.0))
+    val mercMax = ln(tan(PI / 4.0 + Math.toRadians(MAP_MAX_LAT) / 2.0))
+    val mercY = mercMin + (1.0 - ny) * (mercMax - mercMin)
+    return Math.toDegrees(2.0 * kotlin.math.atan(kotlin.math.exp(mercY)) - PI / 2.0)
+}
+
+private fun normXToLonDouble(nx: Double): Double = MAP_MIN_LON + nx * (MAP_MAX_LON - MAP_MIN_LON)
+
+private fun rotatePoint(p: Offset, pivot: Offset, deg: Float): Offset {
+    if (abs(deg) < 0.01f) return p
+    val rad = Math.toRadians(deg.toDouble())
+    val c = cos(rad).toFloat()
+    val s = sin(rad).toFloat()
+    val dx = p.x - pivot.x
+    val dy = p.y - pivot.y
+    return Offset(pivot.x + dx * c - dy * s, pivot.y + dx * s + dy * c)
+}
 
 private data class PreparedOblast(
     val oblast: OblastBoundary,
@@ -245,22 +288,32 @@ fun RadarMapCanvas(
     selectedShelterId: String? = null,
     onShelterTap: (OsmShelterPoint) -> Unit = {},
     onViewportChanged: (Double, Double, Double, Double, Float) -> Unit = { _, _, _, _, _ -> },
+    isLightTheme: Boolean = false,
+    colorblindMode: Boolean = false,
+    userGpsLocation: LatLon? = null,
+    resetBearingTrigger: Int = 0,
+    onBearingChanged: (Float) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val osmBoundaryCache = remember(context) { OsmBoundaryCache.getInstance(context) }
+    val osmTileEngine = remember(context) { OsmTileEngine.getInstance(context) }
     LaunchedEffect(osmBoundaryCache) {
         osmBoundaryCache.ensureLoaded()
     }
     val adminGeoSnapshot by osmBoundaryCache.snapshotFlow.collectAsStateWithLifecycle()
+    val tileVersion by osmTileEngine.tileVersion.collectAsStateWithLifecycle()
 
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     val zoomState = remember { mutableFloatStateOf(1.00f) }
-    val panState = remember { mutableStateOf(Offset.Zero) }
+    val bearingState = remember { mutableFloatStateOf(0f) }
+    val centerNormX = remember { mutableDoubleStateOf(0.5) }
+    val centerNormY = remember { mutableDoubleStateOf(0.5) }
     val tabloBoost = if (layers.themeMode == MapThemeMode.TABLO_BIG_SCREEN) 1.24f else 1.0f
-    val scaleFactor = (targetScale * tabloBoost).coerceIn(0.8f, 2.5f)
+    val scaleFactor = (targetScale * tabloBoost).coerceIn(0.75f, 2.0f)
     val animScope = rememberCoroutineScope()
     val cameraAnim = remember { Animatable(0f) }
+    val bearingAnim = remember { Animatable(0f) }
 
     val textMeasurer = rememberTextMeasurer()
 
@@ -275,34 +328,69 @@ fun RadarMapCanvas(
     val clusterUnits = remember { IntArray(128) }
     val clusterLeadIdx = remember { IntArray(128) }
 
-    fun clampPan(rawPan: Offset, z: Float, sz: IntSize): Offset {
-        if (sz.width == 0 || sz.height == 0) return rawPan
-        val maxPanX = sz.width * 0.72f * z.coerceAtLeast(1f)
-        val maxPanY = sz.height * 0.72f * z.coerceAtLeast(1f)
-        return Offset(
-            x = rawPan.x.coerceIn(-maxPanX, maxPanX),
-            y = rawPan.y.coerceIn(-maxPanY, maxPanY)
-        )
+    fun clampCenterNorm(nx: Double, ny: Double): Pair<Double, Double> {
+        return nx.coerceIn(-0.45, 1.45) to ny.coerceIn(-0.45, 1.45)
     }
 
-    suspend fun animateCameraTo(targetZoom: Float, targetPan: Offset) {
+    fun screenPanFromCenter(nx: Double, ny: Double, z: Float, sz: IntSize): Offset {
+        if (sz.width == 0 || sz.height == 0) return Offset.Zero
+        val baseScale = min(sz.width.toFloat(), sz.height.toFloat() * 1.18f).toDouble().coerceAtLeast(1.0)
+        val totalScale = baseScale * z.toDouble()
+        val px = (0.5 - nx) * totalScale
+        val py = (0.5 - ny) * totalScale * MERCATOR_HEIGHT_RATIO.toDouble()
+        return Offset(px.toFloat(), py.toFloat())
+    }
+
+    fun computeProjectionDouble(sizeF: Size, z: Float, nx: Double, ny: Double): CameraProjection {
+        val baseScale = min(sizeF.width, sizeF.height * 1.18f).coerceAtLeast(1f)
+        val totalScale = baseScale * z
+        val cx = sizeF.width / 2f
+        val cy = sizeF.height / 2f
+        val tx = (cx - nx * totalScale.toDouble()).toFloat()
+        val ty = (cy - ny * MERCATOR_HEIGHT_RATIO.toDouble() * totalScale.toDouble()).toFloat()
+        val pad = 48f / totalScale
+        val viewport = Rect(
+            left = (nx - (cx.toDouble() / totalScale.toDouble())).toFloat() - pad,
+            top = (ny * MERCATOR_HEIGHT_RATIO.toDouble() - (cy.toDouble() / totalScale.toDouble())).toFloat() - pad,
+            right = (nx + (cx.toDouble() / totalScale.toDouble())).toFloat() + pad,
+            bottom = (ny * MERCATOR_HEIGHT_RATIO.toDouble() + (cy.toDouble() / totalScale.toDouble())).toFloat() + pad
+        )
+        return CameraProjection(totalScale, tx, ty, viewport)
+    }
+
+    suspend fun animateCameraToCenter(targetZoom: Float, targetNx: Double, targetNy: Double) {
         val startZoom = zoomState.floatValue
-        val startPan = panState.value
         val endZoom = targetZoom.coerceIn(MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM)
-        val endPan = clampPan(targetPan, endZoom, canvasSize)
+        val startNx = centerNormX.doubleValue
+        val startNy = centerNormY.doubleValue
+        val (endNx, endNy) = clampCenterNorm(targetNx, targetNy)
         cameraAnim.snapTo(0f)
         cameraAnim.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing)
+            animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing)
         ) {
-            val t = value
-            val z = startZoom + (endZoom - startZoom) * t
+            val t = value.toDouble()
+            val z = startZoom + (endZoom - startZoom) * value
             zoomState.floatValue = z
-            panState.value = Offset(
-                x = startPan.x + (endPan.x - startPan.x) * t,
-                y = startPan.y + (endPan.y - startPan.y) * t
-            )
+            centerNormX.doubleValue = startNx + (endNx - startNx) * t
+            centerNormY.doubleValue = startNy + (endNy - startNy) * t
             onZoomChanged(z)
+        }
+    }
+
+    LaunchedEffect(resetBearingTrigger) {
+        if (resetBearingTrigger > 0) {
+            val startB = bearingState.floatValue
+            val shortestDelta = ((0f - startB + 540f) % 360f) - 180f
+            bearingAnim.snapTo(0f)
+            bearingAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
+            ) {
+                val b = ((startB + shortestDelta * value) % 360f + 360f) % 360f
+                bearingState.floatValue = if (abs(b) < 0.2f || abs(b - 360f) < 0.2f) 0f else b
+                onBearingChanged(bearingState.floatValue)
+            }
         }
     }
 
@@ -693,16 +781,10 @@ fun RadarMapCanvas(
     LaunchedEffect(followedTargetId, preparedTargets, canvasSize) {
         if (followedTargetId != null && canvasSize.width > 0 && canvasSize.height > 0) {
             val followed = preparedTargets.firstOrNull { it.target.id == followedTargetId } ?: return@LaunchedEffect
-            val targetZoom = zoomState.floatValue.coerceAtLeast(2.4f).coerceIn(MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM)
-            val baseScale = min(canvasSize.width.toFloat(), canvasSize.height.toFloat() * 1.18f)
-            val mapH = baseScale * MERCATOR_HEIGHT_RATIO
-            val mapOriginX = (canvasSize.width - baseScale) / 2f
-            val mapOriginY = (canvasSize.height - mapH) / 2f
-            val planar = toPlanarOffset(followed.target.coordinate.lat, followed.target.coordinate.lon)
-            val basePoint = Offset(mapOriginX + planar.x * baseScale, mapOriginY + planar.y * baseScale)
-            val centerScreen = Offset(canvasSize.width / 2f, canvasSize.height / 2f)
-            val targetPan = centerScreen - (basePoint - centerScreen) * targetZoom - centerScreen
-            animateCameraTo(targetZoom, targetPan)
+            val targetZoom = zoomState.floatValue.coerceAtLeast(3.5f).coerceIn(MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM)
+            val tx = lonToNormXDouble(followed.target.coordinate.lon)
+            val ty = latToNormYDouble(followed.target.coordinate.lat)
+            animateCameraToCenter(targetZoom, tx, ty)
         }
     }
 
@@ -797,23 +879,16 @@ fun RadarMapCanvas(
     LaunchedEffect(focusRequest, canvasSize) {
         if (focusRequest != null && canvasSize.width > 0 && canvasSize.height > 0) {
             val targetZoom = focusRequest.zoom.coerceIn(MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM)
-            val baseScale = min(canvasSize.width.toFloat(), canvasSize.height.toFloat() * 1.18f)
-            val mapH = baseScale * MERCATOR_HEIGHT_RATIO
-            val mapOriginX = (canvasSize.width - baseScale) / 2f
-            val mapOriginY = (canvasSize.height - mapH) / 2f
-            val planar = toPlanarOffset(focusRequest.coordinate.lat, focusRequest.coordinate.lon)
-            val basePoint = Offset(mapOriginX + planar.x * baseScale, mapOriginY + planar.y * baseScale)
-            val centerScreen = Offset(canvasSize.width / 2f, canvasSize.height / 2f)
-            val targetPan = centerScreen - (basePoint - centerScreen) * targetZoom - centerScreen
-            animateCameraTo(targetZoom, targetPan)
+            val tx = lonToNormXDouble(focusRequest.coordinate.lon)
+            val ty = latToNormYDouble(focusRequest.coordinate.lat)
+            animateCameraToCenter(targetZoom, tx, ty)
         }
     }
 
     LaunchedEffect(externalZoomTrigger) {
         if (externalZoomTrigger != 0f) {
             val next = (zoomState.floatValue * externalZoomTrigger).coerceIn(MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM)
-            val ratio = next / zoomState.floatValue
-            animateCameraTo(next, panState.value * ratio)
+            animateCameraToCenter(next, centerNormX.doubleValue, centerNormY.doubleValue)
         }
     }
 
@@ -855,16 +930,17 @@ fun RadarMapCanvas(
     val currentShelters by rememberUpdatedState(preparedShelters)
     val currentOnShelterTap by rememberUpdatedState(onShelterTap)
     val currentOnViewportChanged by rememberUpdatedState(onViewportChanged)
+    val currentOnBearingChanged by rememberUpdatedState(onBearingChanged)
 
-    LaunchedEffect(canvasSize, zoomState.floatValue, panState.value) {
+    LaunchedEffect(canvasSize, zoomState.floatValue, centerNormX.doubleValue, centerNormY.doubleValue) {
         if (canvasSize.width <= 0 || canvasSize.height <= 0) return@LaunchedEffect
-        delay(320L)
+        delay(280L)
         val z = zoomState.floatValue
-        val pan = panState.value
-        val proj = computeCameraProjection(
+        val proj = computeProjectionDouble(
             Size(canvasSize.width.toFloat(), canvasSize.height.toFloat()),
             z,
-            pan
+            centerNormX.doubleValue,
+            centerNormY.doubleValue
         )
         val tl = GeoMath.unprojectNormalized(
             proj.viewportPlanar.left,
@@ -888,19 +964,25 @@ fun RadarMapCanvas(
     val dashHomeRing1 = remember { PathEffect.dashPathEffect(floatArrayOf(7f, 6f)) }
     val dashHomeRing2 = remember { PathEffect.dashPathEffect(floatArrayOf(9f, 8f)) }
     val dashTether = remember { PathEffect.dashPathEffect(floatArrayOf(8f, 6f)) }
-
     val dashUnconfirmed = remember { PathEffect.dashPathEffect(floatArrayOf(5f, 4f)) }
 
     val themeMode = layers.themeMode
     val isVirazh = themeMode == MapThemeMode.VIRAZH_GREEN || themeMode == MapThemeMode.TABLO_BIG_SCREEN
-    val isDarkTactical = themeMode == MapThemeMode.DARK_TACTICAL
     val isLowLight = themeMode == MapThemeMode.LOW_LIGHT
-    val useOsmTiles = false
-    val isLight = false
-    val containerBg = when (themeMode) {
-        MapThemeMode.VIRAZH_GREEN, MapThemeMode.TABLO_BIG_SCREEN -> VirazhBg
-        MapThemeMode.DARK_TACTICAL -> MapWaterFill
-        MapThemeMode.LOW_LIGHT -> Color(0xFF040605)
+    val isSatellite = layers.showSatelliteBase
+    val isLight = isLightTheme && !isSatellite && !isVirazh
+    val useOsmTiles = layers.showOsmBaseMap || isSatellite
+    val tileStyle = when {
+        isSatellite -> TileStyle.SATELLITE
+        isLight -> TileStyle.LIGHT
+        else -> TileStyle.DARK
+    }
+    val containerBg = when {
+        isSatellite -> Color(0xFF0A0F18)
+        isLight -> LightMapWaterFill
+        isVirazh -> VirazhBg
+        isLowLight -> Color(0xFF040605)
+        else -> MapWaterFill
     }
     val themeWater = when (themeMode) {
         MapThemeMode.VIRAZH_GREEN, MapThemeMode.TABLO_BIG_SCREEN -> VirazhWater
@@ -934,44 +1016,88 @@ fun RadarMapCanvas(
             .background(containerBg)
             .onSizeChanged { canvasSize = it }
             .pointerInput(Unit) {
-                detectTransformGestures { centroid, pan, gestureZoom, _ ->
-                    if (abs(pan.x) > 4f || abs(pan.y) > 4f) {
+                detectTransformGestures { centroid, pan, gestureZoom, rotation ->
+                    if (abs(pan.x) > 3f || abs(pan.y) > 3f) {
                         currentOnBreakFollowMode()
                     }
                     val oldZoom = zoomState.floatValue
                     val newZoom = (oldZoom * gestureZoom).coerceIn(MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM)
+                    val baseScale = min(size.width.toFloat(), size.height.toFloat() * 1.18f).toDouble().coerceAtLeast(1.0)
+                    val oldTotal = baseScale * oldZoom.toDouble()
+                    val newTotal = baseScale * newZoom.toDouble()
                     val center = Offset(size.width / 2f, size.height / 2f)
-                    val zoomRatio = newZoom / oldZoom
-                    val rawPan = (panState.value - (centroid - center)) * zoomRatio + (centroid - center) + pan
+
+                    // Update bearing if user rotates with two fingers
+                    val prevBearing = bearingState.floatValue
+                    val nextBearing = if (abs(rotation) > 0.35f) {
+                        ((prevBearing + rotation) % 360f + 360f) % 360f
+                    } else prevBearing
+                    if (nextBearing != prevBearing) {
+                        bearingState.floatValue = nextBearing
+                        currentOnBearingChanged(nextBearing)
+                    }
+
+                    // Transform pan & centroid delta into unrotated map space
+                    val unrotPan = rotatePoint(pan, Offset.Zero, -nextBearing)
+                    val unrotCentroid = rotatePoint(centroid - center, Offset.Zero, -nextBearing)
+
+                    val anchorNx = centerNormX.doubleValue + (unrotCentroid.x.toDouble() / oldTotal)
+                    val anchorNy = centerNormY.doubleValue + (unrotCentroid.y.toDouble() / (oldTotal * MERCATOR_HEIGHT_RATIO.toDouble()))
+
+                    val rawNx = anchorNx - ((unrotCentroid.x.toDouble() + unrotPan.x.toDouble()) / newTotal)
+                    val rawNy = anchorNy - ((unrotCentroid.y.toDouble() + unrotPan.y.toDouble()) / (newTotal * MERCATOR_HEIGHT_RATIO.toDouble()))
+                    val (clampedNx, clampedNy) = clampCenterNorm(rawNx, rawNy)
+
                     zoomState.floatValue = newZoom
-                    panState.value = clampPan(rawPan, newZoom, size)
+                    centerNormX.doubleValue = clampedNx
+                    centerNormY.doubleValue = clampedNy
                     currentOnZoomChanged(newZoom)
                 }
             }
             .pointerInput(staticGeo) {
                 detectTapGestures(
-                    onDoubleTap = { tap ->
+                    onDoubleTap = { rawTap ->
                         val curZ = zoomState.floatValue
-                        val curP = panState.value
                         val center = Offset(size.width / 2f, size.height / 2f)
+                        val tap = rotatePoint(rawTap, center, -bearingState.floatValue)
                         val nextZoom = when {
-                            curZ < 2.2f -> 3.8f
-                            curZ < 10.0f -> 14.0f
+                            curZ < 3.0f -> 5.0f
+                            curZ < 14.0f -> 22.0f
+                            curZ < 90.0f -> 160.0f
+                            curZ < 800.0f -> 1800.0f
                             else -> 1.00f
                         }
-                        val ratio = nextZoom / curZ
-                        val nextPan = if (nextZoom <= 1.05f) {
-                            Offset.Zero
+                        if (nextZoom <= 1.05f) {
+                            animScope.launch { animateCameraToCenter(1.00f, 0.5, 0.5) }
                         } else {
-                            (curP - (tap - center)) * ratio + (tap - center)
+                            val baseScale = min(size.width.toFloat(), size.height.toFloat() * 1.18f).toDouble().coerceAtLeast(1.0)
+                            val oldTotal = baseScale * curZ.toDouble()
+                            val newTotal = baseScale * nextZoom.toDouble()
+                            val dx = (tap.x - center.x).toDouble()
+                            val dy = (tap.y - center.y).toDouble()
+                            val anchorNx = centerNormX.doubleValue + dx / oldTotal
+                            val anchorNy = centerNormY.doubleValue + dy / (oldTotal * MERCATOR_HEIGHT_RATIO.toDouble())
+                            val targetNx = anchorNx - dx / newTotal
+                            val targetNy = anchorNy - dy / (newTotal * MERCATOR_HEIGHT_RATIO.toDouble())
+                            animScope.launch { animateCameraToCenter(nextZoom, targetNx, targetNy) }
                         }
-                        animScope.launch { animateCameraTo(nextZoom, nextPan) }
                     },
-                    onTap = { tap ->
+                    onTap = { rawTap ->
                         val curZ = zoomState.floatValue
-                        val curP = panState.value
                         val sizeF = Size(size.width.toFloat(), size.height.toFloat())
-                        val proj = computeCameraProjection(sizeF, curZ, curP)
+                        val center = Offset(sizeF.width / 2f, sizeF.height / 2f)
+                        val tap = rotatePoint(rawTap, center, -bearingState.floatValue)
+                        val proj = computeProjectionDouble(sizeF, curZ, centerNormX.doubleValue, centerNormY.doubleValue)
+                        val totalScaleD = proj.totalScale.toDouble()
+
+                        fun screenOfLatLon(coord: LatLon): Offset {
+                            val nx = lonToNormXDouble(coord.lon)
+                            val ny = latToNormYDouble(coord.lat)
+                            return Offset(
+                                x = center.x + ((nx - centerNormX.doubleValue) * totalScaleD).toFloat(),
+                                y = center.y + ((ny - centerNormY.doubleValue) * MERCATOR_HEIGHT_RATIO.toDouble() * totalScaleD).toFloat()
+                            )
+                        }
 
                         if (currentIsRulerActive && currentOnRulerTap != null) {
                             val planar = proj.toPlanar(tap)
@@ -980,7 +1106,7 @@ fun RadarMapCanvas(
                             return@detectTapGestures
                         }
 
-                        val hitRadius = 58f * currentScaleFactor.coerceAtLeast(1.0f)
+                        val hitRadius = 60f * currentScaleFactor.coerceAtLeast(1.0f)
                         val glideNow = glideAnim.value.coerceIn(0f, 1f)
 
                         val hitTarget = currentTargets.minByOrNull { pt ->
@@ -993,7 +1119,7 @@ fun RadarMapCanvas(
                             } else {
                                 pt.target.coordinate
                             }
-                            val screenPos = proj.toScreen(toPlanarOffset(dispCoord.lat, dispCoord.lon))
+                            val screenPos = screenOfLatLon(dispCoord)
                             hypot(tap.x - screenPos.x, tap.y - screenPos.y)
                         }?.takeIf { pt ->
                             val prevCoord = prevCoordByTrack[pt.stableTrackKey]
@@ -1005,7 +1131,7 @@ fun RadarMapCanvas(
                             } else {
                                 pt.target.coordinate
                             }
-                            val screenPos = proj.toScreen(toPlanarOffset(dispCoord.lat, dispCoord.lon))
+                            val screenPos = screenOfLatLon(dispCoord)
                             hypot(tap.x - screenPos.x, tap.y - screenPos.y) < hitRadius
                         }
                         if (hitTarget != null) {
@@ -1058,80 +1184,151 @@ fun RadarMapCanvas(
                 )
             }
     ) {
-        // LAYER 1: OSM Tiles + Camera-Transformed Cartography (does NOT redraw on pulse/sweep animation!)
+        // LAYER 1: Live Web Mercator Tiles (Dark / Light / Satellite up to z=20) + Cartographic Vectors
         Canvas(modifier = Modifier.fillMaxSize()) {
             val geo = staticGeo ?: return@Canvas
             val z = zoomState.floatValue
-            val pan = panState.value
-            val proj = computeCameraProjection(size, z, pan)
+            val bearing = bearingState.floatValue
+            val cNx = centerNormX.doubleValue
+            val cNy = centerNormY.doubleValue
+            val proj = computeProjectionDouble(size, z, cNx, cNy)
             val invScale = 1f / proj.totalScale
             val vp = proj.viewportPlanar
+            @Suppress("UNUSED_VARIABLE")
+            val tileRev = tileVersion
 
-            // Transform-space geometry (ZERO Path allocations per frame!)
             withTransform({
-                translate(proj.tx, proj.ty)
-                scale(proj.totalScale, proj.totalScale, Offset.Zero)
+                if (abs(bearing) > 0.05f) {
+                    rotate(degrees = bearing, pivot = Offset(size.width / 2f, size.height / 2f))
+                }
             }) {
-                // 1. Tactical Sea basin gradient
-                drawPath(
-                    path = geo.seaPath,
-                    brush = Brush.verticalGradient(
-                        colors = listOf(themeWater, containerBg),
-                        startY = MERCATOR_HEIGHT_RATIO * 0.45f,
-                        endY = MERCATOR_HEIGHT_RATIO * 1.48f
-                    )
-                )
+                // 0. Live Web Mercator Tiles (Double-precision placement for zero jitter at z=19..20)
+                if (useOsmTiles) {
+                    val baseScaleD = min(size.width, size.height * 1.18f).toDouble().coerceAtLeast(1.0)
+                    val totalScaleD = baseScaleD * z.toDouble()
+                    val lonSpanFrac = (MAP_MAX_LON - MAP_MIN_LON) / 360.0
+                    val exactZoom = log2((totalScaleD / lonSpanFrac) / 256.0)
+                    val tileZ = exactZoom.roundToInt().coerceIn(OsmTileEngine.MIN_TILE_ZOOM, OsmTileEngine.MAX_RENDER_ZOOM)
+                    val numTilesD = 2.0.pow(tileZ.toDouble())
+                    val maxIdx = (1 shl tileZ) - 1
+                    val tileWorldPxD = (totalScaleD / lonSpanFrac) / numTilesD
 
-                // 2. Fallback neighboring borders ONLY when OSM oblast boundaries are not loaded yet
-                if (!geo.hasOsmOblastPolygons) {
-                    geo.neighborPaths.forEach { nbPath ->
+                    val centerLon = normXToLonDouble(cNx)
+                    val centerLat = normYToLatDouble(cNy)
+                    val centerTileX = OsmTileEngine.lonToExactTileX(centerLon, tileZ)
+                    val centerTileY = OsmTileEngine.latToExactTileY(centerLat, tileZ)
+
+                    // Account for rotation diagonal coverage so corners never show blank strips
+                    val halfSpan = if (abs(bearing) > 1f) hypot(size.width, size.height).toDouble() * 0.56 else maxOf(size.width, size.height).toDouble() * 0.56
+                    val halfW = (if (abs(bearing) > 1f) halfSpan else size.width.toDouble() * 0.55) / tileWorldPxD
+                    val halfH = (if (abs(bearing) > 1f) halfSpan else size.height.toDouble() * 0.55) / tileWorldPxD
+                    val minTx = floor(centerTileX - halfW).toInt().coerceIn(0, maxIdx)
+                    val maxTx = floor(centerTileX + halfW).toInt().coerceIn(0, maxIdx)
+                    val minTy = floor(centerTileY - halfH).toInt().coerceIn(0, maxIdx)
+                    val maxTy = floor(centerTileY + halfH).toInt().coerceIn(0, maxIdx)
+                    val cx = size.width.toDouble() / 2.0
+                    val cy = size.height.toDouble() / 2.0
+
+                    // Draw sea backdrop behind unloaded tiles
+                    drawRect(color = containerBg, size = size)
+
+                    for (txIdx in minTx..maxTx) {
+                        for (tyIdx in minTy..maxTy) {
+                            val match = osmTileEngine.getTileOrAncestor(
+                                style = tileStyle,
+                                z = tileZ,
+                                x = txIdx,
+                                y = tyIdx,
+                                economyMode = economyModeEnabled
+                            ) ?: continue
+                            val leftPx = (cx + (txIdx.toDouble() - centerTileX) * tileWorldPxD).floorToIntSafe()
+                            val topPx = (cy + (tyIdx.toDouble() - centerTileY) * tileWorldPxD).floorToIntSafe()
+                            val rightPx = (cx + ((txIdx + 1).toDouble() - centerTileX) * tileWorldPxD).ceilToIntSafe()
+                            val bottomPx = (cy + ((tyIdx + 1).toDouble() - centerTileY) * tileWorldPxD).ceilToIntSafe()
+                            val dstW = (rightPx - leftPx).coerceAtLeast(1)
+                            val dstH = (bottomPx - topPx).coerceAtLeast(1)
+                            drawImage(
+                                image = match.tile.bitmap,
+                                srcOffset = match.srcOffset,
+                                srcSize = match.srcSize,
+                                dstOffset = IntOffset(leftPx, topPx),
+                                dstSize = IntSize(dstW, dstH),
+                                alpha = if (isSatellite) 0.94f else 0.98f,
+                                filterQuality = FilterQuality.Medium
+                            )
+                        }
+                    }
+                    // Subtle scrim on satellite layer so borders & alert fills stay legible
+                    if (isSatellite) {
+                        drawRect(color = Color(0x28060B14), size = size)
+                    }
+                }
+
+                // Transform-space vector geometry (skip heavy base fills when live tiles are active)
+                if (z <= 28f || !useOsmTiles) withTransform({
+                    translate(proj.tx, proj.ty)
+                    scale(proj.totalScale, proj.totalScale, Offset.Zero)
+                }) {
+                    if (!useOsmTiles) {
+                        // 1. Tactical Sea basin gradient
                         drawPath(
-                            path = nbPath,
-                            color = Color(0x661F5E46),
-                            style = Stroke(width = 0.95f * invScale, join = StrokeJoin.Round)
+                            path = geo.seaPath,
+                            brush = Brush.verticalGradient(
+                                colors = listOf(themeWater, containerBg),
+                                startY = MERCATOR_HEIGHT_RATIO * 0.45f,
+                                endY = MERCATOR_HEIGHT_RATIO * 1.48f
+                            )
                         )
-                    }
-                }
-
-                // 3. Subtle cartographic coordinate grid lines
-                if (layers.showRiversAndGrid) {
-                    val gridW = 0.75f * invScale
-                    geo.latGridLines.forEach { (p1, p2, _) ->
-                        drawLine(themeGrid, p1, p2, strokeWidth = gridW)
-                    }
-                    geo.lonGridLines.forEach { (p1, p2, _) ->
-                        drawLine(themeGrid, p1, p2, strokeWidth = gridW)
-                    }
-                }
-
-                // 4. Unified Landmass Base Fill (uses OSM oblast polygons cleanly with ZERO coarse fallback ghost borders)
-                if (geo.hasOsmOblastPolygons) {
-                    geo.oblasts.forEach { po ->
-                        if (po.oblast.id != "kyiv_city" && vp.overlaps(po.bounds)) {
-                            drawPath(path = po.path, color = themeLand)
+                        // 2. Fallback neighboring borders ONLY when OSM oblast boundaries are not loaded yet
+                        if (!geo.hasOsmOblastPolygons) {
+                            geo.neighborPaths.forEach { nbPath ->
+                                drawPath(
+                                    path = nbPath,
+                                    color = Color(0x661F5E46),
+                                    style = Stroke(width = 0.95f * invScale, join = StrokeJoin.Round)
+                                )
+                            }
+                        }
+                        // 3. Subtle cartographic coordinate grid lines
+                        if (layers.showRiversAndGrid) {
+                            val gridW = 0.75f * invScale
+                            geo.latGridLines.forEach { (p1, p2, _) ->
+                                drawLine(themeGrid, p1, p2, strokeWidth = gridW)
+                            }
+                            geo.lonGridLines.forEach { (p1, p2, _) ->
+                                drawLine(themeGrid, p1, p2, strokeWidth = gridW)
+                            }
+                        }
+                        // 4. Unified Landmass Base Fill
+                        if (geo.hasOsmOblastPolygons) {
+                            geo.oblasts.forEach { po ->
+                                if (po.oblast.id != "kyiv_city" && vp.overlaps(po.bounds)) {
+                                    drawPath(path = po.path, color = themeLand)
+                                }
+                            }
+                            geo.oblasts.firstOrNull { it.oblast.id == "kyiv_city" }?.let { kyivPo ->
+                                if (vp.overlaps(kyivPo.bounds)) {
+                                    drawPath(path = kyivPo.path, color = themeLand)
+                                }
+                            }
+                        } else {
+                            drawPath(
+                                path = geo.nationalBorderPath,
+                                color = Color(0x5522C55E),
+                                style = Stroke(width = 6f * invScale, join = StrokeJoin.Round)
+                            )
+                            drawPath(
+                                path = geo.nationalBorderPath,
+                                color = themeLand
+                            )
                         }
                     }
-                    geo.oblasts.firstOrNull { it.oblast.id == "kyiv_city" }?.let { kyivPo ->
-                        if (vp.overlaps(kyivPo.bounds)) {
-                            drawPath(path = kyivPo.path, color = themeLand)
-                        }
-                    }
-                } else {
-                    drawPath(
-                        path = geo.nationalBorderPath,
-                        color = Color(0x5522C55E),
-                        style = Stroke(width = 6f * invScale, join = StrokeJoin.Round)
-                    )
-                    drawPath(
-                        path = geo.nationalBorderPath,
-                        color = themeLand
-                    )
-                }
 
-                val fillAlphaScale = if (useOsmTiles) {
-                    if (isLight) 1.0f else 0.56f
-                } else {
-                    1.0f
+                val fillAlphaScale = when {
+                    isSatellite -> 0.42f
+                    useOsmTiles && isLight -> 0.30f
+                    useOsmTiles -> 0.36f
+                    else -> 1.0f
                 }
 
                 // 5. Oblast Alert Fills (always include kyiv_city as unified city polygon since city districts are excluded)
@@ -1645,21 +1842,43 @@ fun RadarMapCanvas(
                 }
             }
 
-            // Geodesic Scale Bar & North Compass (tucked neatly next to bottom-left zoom controls)
+            // Geodesic Scale Bar (rotation-aware)
             drawGeodesicScaleBarAndCompassCached(scaleBarCache, proj)
+            } // end Layer 1 rotation transform
         }
 
-        // LAYER 2: Lightweight 60fps Live Targets, Virazh Azimuthal Sweep, Formulas & Tactical Ruler
+        // LAYER 2: Lightweight 60fps Live Targets (ZERO text beside icons!), Freshness Ring, Cone, GPS Dot & Tactical Ruler
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .drawBehind {
                     val z = zoomState.floatValue
-                    val pan = panState.value
-                    val proj = computeCameraProjection(size, z, pan)
+                    val bearing = bearingState.floatValue
+                    val cNx = centerNormX.doubleValue
+                    val cNy = centerNormY.doubleValue
+                    val proj = computeProjectionDouble(size, z, cNx, cNy)
+                    val totalScaleD = proj.totalScale.toDouble()
+                    val cx = size.width / 2f
+                    val cy = size.height / 2f
+
+                    fun screenOfDouble(coord: LatLon): Offset {
+                        val nx = lonToNormXDouble(coord.lon)
+                        val ny = latToNormYDouble(coord.lat)
+                        return Offset(
+                            x = cx + ((nx - cNx) * totalScaleD).toFloat(),
+                            y = cy + ((ny - cNy) * MERCATOR_HEIGHT_RATIO.toDouble() * totalScaleD).toFloat()
+                        )
+                    }
+
                     val pulse = if (economyModeEnabled) 0.22f else pulsePhaseState.value
                     val activeMotion = if (animateTargetMotion && !economyModeEnabled) motionPhaseState.value else 0f
                     val glideT = glideAnim.value.coerceIn(0f, 1f)
+
+                    withTransform({
+                        if (abs(bearing) > 0.05f) {
+                            rotate(degrees = bearing, pivot = Offset(cx, cy))
+                        }
+                    }) {
 
                     // PVO Azimuthal Range Rings & Degree Grid (static, no spinning sweep)
                     val geoNow = staticGeo
@@ -1770,7 +1989,7 @@ fun RadarMapCanvas(
                         } else {
                             rawDisplay
                         }
-                        val pos = proj.toScreen(toPlanarOffset(smoothCoord.lat, smoothCoord.lon))
+                        val pos = screenOfDouble(smoothCoord)
 
                         // Render Ballistic Launcher Vehicle (ОТРК TEL) at launch origin; draw full launch arc ONLY on tap
                         val originPlanar = pt.launchOriginPlanar
@@ -1848,7 +2067,7 @@ fun RadarMapCanvas(
                         if (isSelected) {
                             selectedScreenPos = pos
                         }
-                        val threatColor = target.threatType.color
+                        val threatColor = resolveThreatColor(target.threatType, colorblindMode)
                         val trailColor = speedToTrailColor(target.calculatedSpeedKmh, threatColor)
                         val highlightTarget = pt.relevance?.isRelevant == true
                         val blinkWave = if (target.isDowned) {
@@ -1857,15 +2076,18 @@ fun RadarMapCanvas(
                             1f
                         }
                         val ageMin = ((nowDrawMillis - target.lastSeenMillis).coerceAtLeast(0L)) / 60_000f
+                        val freshnessRatio = (1f - (ageMin / 16f)).coerceIn(0.08f, 1f)
                         val stalenessAlpha = if (!target.isDowned && !isSelected) {
-                            (1f - ((ageMin - 3f).coerceAtLeast(0f) / 22f) * 0.62f).coerceIn(0.38f, 1f)
+                            (1f - ((ageMin - 4f).coerceAtLeast(0f) / 24f) * 0.50f).coerceIn(0.45f, 1f)
                         } else {
                             1f
                         }
                         val motionOpacity = motionState?.opacity ?: 1f
                         val glyphAlpha = stalenessAlpha * blinkWave * motionOpacity
+                        val adaptiveScale = computeAdaptiveTargetScale(z, scaleFactor)
+                        val isEstimated = target.isUnconfirmed || (motionState?.isDashedExtrapolated == true)
 
-                        // Expanding uncertainty ring while extrapolating without fresh report
+                        // Expanding uncertainty circle while extrapolating without fresh report
                         val uncertaintyKm = motionState?.uncertaintyRadiusKm ?: 0.0
                         if (uncertaintyKm > 0.5 && radarPxPerKm > 0.05f && !target.isDowned) {
                             drawUncertaintyCircle(
@@ -1873,29 +2095,18 @@ fun RadarMapCanvas(
                                 radiusPx = (uncertaintyKm.toFloat() * radarPxPerKm),
                                 color = threatColor,
                                 dashEffect = dashUnconfirmed,
-                                alpha = if (isSelected) 0.90f else 0.52f * glyphAlpha
+                                alpha = if (isSelected) 0.90f else 0.50f * glyphAlpha
                             )
                         }
 
-                        // Dashed line between previous reported point and latest point (even without selection)
+                        // Dashed line between previous reported point and latest point
                         if (pt.waypointPlanar.size >= 2) {
                             val prevScreenPt = proj.toScreen(pt.waypointPlanar[pt.waypointPlanar.lastIndex - 1])
                             drawDashedLastSegment(
                                 prevPoint = prevScreenPt,
                                 latestPoint = pos,
                                 color = trailColor,
-                                alpha = (if (isSelected) 0.92f else 0.54f) * glyphAlpha
-                            )
-                        }
-
-                        // Pulsing ring on latest point
-                        if (!target.isDowned && motionState?.isUnknownPosition != true) {
-                            drawLatestPointPulseRing(
-                                center = pos,
-                                color = threatColor,
-                                pulse = pulse,
-                                scale = scaleFactor,
-                                alpha = if (pt.isFresh || isSelected) glyphAlpha else glyphAlpha * 0.55f
+                                alpha = (if (isSelected) 0.92f else 0.46f) * glyphAlpha
                             )
                         }
 
@@ -1911,7 +2122,7 @@ fun RadarMapCanvas(
                             drawGroupHalo(
                                 center = pos,
                                 color = threatColor,
-                                scale = scaleFactor,
+                                scale = adaptiveScale,
                                 pulse = pulse,
                                 alpha = glyphAlpha
                             )
@@ -1922,21 +2133,21 @@ fun RadarMapCanvas(
                                 center = pos,
                                 color = threatColor,
                                 pulse = pulse,
-                                scale = scaleFactor
+                                scale = adaptiveScale
                             )
                         } else if (target.isDowned) {
                             drawCircle(
                                 color = threatColor.copy(alpha = 0.85f * blinkWave),
-                                radius = 17.5f * scaleFactor.coerceAtMost(1.35f),
+                                radius = 21f * adaptiveScale.coerceAtMost(1.35f),
                                 center = pos,
                                 style = Stroke(width = 1.8f, pathEffect = dashSelection)
                             )
                         } else if (highlightTarget) {
                             drawCircle(
-                                color = threatColor.copy(alpha = 0.82f),
-                                radius = 18f * scaleFactor.coerceAtMost(1.4f),
+                                color = threatColor.copy(alpha = 0.78f),
+                                radius = 21.5f * adaptiveScale.coerceAtMost(1.4f),
                                 center = pos,
-                                style = Stroke(width = 1.8f, pathEffect = dashSelection)
+                                style = Stroke(width = 1.7f, pathEffect = dashSelection)
                             )
                         }
 
@@ -1954,35 +2165,30 @@ fun RadarMapCanvas(
                             smoothHeading
                         }
 
-                        // MotionCue.TOWARD_ARROW_FIRST: extend projected forward arrow FIRST (0f..0.48f), then move target
-                        if (target.motionCue == MotionCue.TOWARD_ARROW_FIRST && smoothHeading != null && layers.showTrajectoryVectors) {
-                            val arrowGrow = easeOutCubic((glideT / 0.48f).coerceIn(0f, 1f))
-                            val cueLen = 58f * arrowGrow * scaleFactor.coerceIn(0.85f, 1.25f)
-                            if (cueLen > 4f) {
-                                drawTrajectoryVector(
-                                    origin = pos,
-                                    headingDeg = smoothHeading,
-                                    color = trailColor,
-                                    lengthPx = cueLen
-                                )
-                            }
-                        }
-
-                        // Forward intercept beam on selected targets when prediction cones are enabled
-                        if (layers.showTrajectoryVectors && smoothHeading != null &&
-                            layers.showPredictionCones && target.calculatedSpeedKmh > 0 && isSelected
-                        ) {
-                            val isFast = target.calculatedSpeedKmh >= 650 || target.isHighSpeed || target.isReactiveUav
-                            val beamLen = (if (isFast) 94f else 62f) *
-                                z.coerceIn(0.90f, 1.65f) *
-                                scaleFactor.coerceIn(0.90f, 1.25f)
-                            drawForwardInterceptBeam(
+                        // Directional uncertainty cone ahead of moving target (Idea #2)
+                        if (layers.showPredictionCones && smoothHeading != null && target.calculatedSpeedKmh > 0 && !target.isDowned) {
+                            drawUncertaintyCone(
                                 origin = pos,
                                 headingDeg = smoothHeading,
-                                color = trailColor,
-                                beamLenPx = beamLen,
-                                isFastThreat = isFast,
-                                pulse = pulse
+                                color = threatColor,
+                                speedKmh = target.calculatedSpeedKmh,
+                                ageMinutes = ageMin,
+                                cameraZoom = z,
+                                scale = adaptiveScale,
+                                alpha = (if (isSelected) 1.0f else 0.72f) * glyphAlpha
+                            )
+                        }
+
+                        // Freshness ring around target icon (Idea #1 — pure visual arc, zero text)
+                        if (!target.isDowned) {
+                            drawFreshnessRing(
+                                center = pos,
+                                color = threatColor,
+                                radiusPx = 17.5f * adaptiveScale.coerceIn(0.82f, 1.38f),
+                                freshnessRatio = freshnessRatio,
+                                isLightMap = isLight,
+                                isUnconfirmed = isEstimated,
+                                dashedEffect = dashUnconfirmed
                             )
                         }
 
@@ -1990,56 +2196,55 @@ fun RadarMapCanvas(
                             drawFallingEmberEffect(
                                 center = pos,
                                 pulse = pulse,
-                                scale = scaleFactor,
+                                scale = adaptiveScale,
                                 alpha = glyphAlpha
                             )
                         }
 
-                        drawTargetGlyph(
+                        // Clean vector silhouette — NO text labels anywhere next to target icon!
+                        drawCleanTargetIcon(
                             center = pos,
                             threatType = target.threatType,
-                            headingDeg = renderHeading ?: 45f,
+                            headingDeg = (renderHeading ?: 0f),
                             color = threatColor,
-                            scale = scaleFactor * 0.92f,
+                            scale = adaptiveScale,
                             alpha = glyphAlpha * themeAlertAlphaMul,
-                            isLightMap = false,
-                            isUnconfirmed = target.isUnconfirmed || (motionState?.isDashedExtrapolated == true),
+                            isLightMap = isLight,
+                            isSatelliteMap = isSatellite,
+                            isUnconfirmed = isEstimated,
+                            colorblindMode = colorblindMode,
                             dashedStrokeEffect = dashUnconfirmed
                         )
 
                         // Pulsing takedown cross indicator while blinking
                         if (target.isDowned) {
-                            val cr = 9.5f * scaleFactor.coerceAtMost(1.3f)
+                            val cr = 10f * adaptiveScale.coerceAtMost(1.3f)
                             val xColor = ThreatBallisticRed.copy(alpha = 0.92f * blinkWave)
                             drawLine(xColor, Offset(pos.x - cr, pos.y - cr), Offset(pos.x + cr, pos.y + cr), strokeWidth = 2.0f, cap = StrokeCap.Round)
                             drawLine(xColor, Offset(pos.x + cr, pos.y - cr), Offset(pos.x - cr, pos.y + cr), strokeWidth = 2.0f, cap = StrokeCap.Round)
                         }
 
-                        // Dark circular count badge ("5") for multi-unit or clustered threats
+                        // Numeric-only group badge ("5") — zero words!
                         if (groupedUnits > 1 && !isSelected) {
-                            drawClusterBadge(
-                                center = pos + Offset(11.5f * scaleFactor.coerceAtMost(1.35f), 11.5f * scaleFactor.coerceAtMost(1.35f)),
+                            drawNumericGroupBadge(
+                                center = pos + Offset(12.5f * adaptiveScale.coerceAtMost(1.35f), -12.5f * adaptiveScale.coerceAtMost(1.35f)),
                                 layout = clusterBadgeCache.layoutFor(groupedUnits),
-                                scale = scaleFactor
+                                accentColor = threatColor,
+                                isLightMap = isLight,
+                                scale = adaptiveScale
                             )
-                        }
-
-                        // Compact track formula callout ("Ц-01 БпЛА [ОПЕР] / 210км/г 245° • 280м")
-                        if (layers.showVirazhFormulas && !isSelected && z >= 0.85f) {
-                            pt.formulaLayout?.let { fLayout ->
-                                drawVirazhTargetFormula(
-                                    pos = pos,
-                                    layout = fLayout,
-                                    accentColor = threatColor,
-                                    slotIndex = c,
-                                    alpha = glyphAlpha,
-                                    isLightMap = false
-                                )
-                            }
                         }
                     }
 
-                    // Draw timestamped Tactical Events (Falling, Downed, Air Defense Work, Explosion/Impact)
+                    // Live GPS My Location dot (Idea #4)
+                    if (userGpsLocation != null) {
+                        val gpsPos = screenOfDouble(userGpsLocation)
+                        if (isInsideCanvas(gpsPos, size, margin = 48f)) {
+                            drawMyLocationDot(center = gpsPos, pulse = pulse)
+                        }
+                    }
+
+                    // Draw timestamped Tactical Events
                     for ((evt, planarEvt, evtLabelLayout) in preparedEvents) {
                         val evtPos = proj.toScreen(planarEvt)
                         if (!isInsideCanvas(evtPos, size, margin = 80f)) continue
@@ -2050,14 +2255,14 @@ fun RadarMapCanvas(
                             kind = evt.kind,
                             lifeRatio = lifeRatio,
                             pulse = pulse,
-                            labelLayout = if (z >= 1.15f) evtLabelLayout else null
+                            labelLayout = if (z >= 1.25f) evtLabelLayout else null
                         )
                     }
 
                     // Selected target-to-home dashed tactical range tether & distance pill
                     val selPos = selectedScreenPos
                     if (selPos != null && homeBeaconPlanar != null && homeCoord != null && homeLocation.isConfigured && selectedHomeDistLayout != null) {
-                        val homePos = proj.toScreen(homeBeaconPlanar)
+                        val homePos = screenOfDouble(homeCoord)
                         val distPx = hypot(selPos.x - homePos.x, selPos.y - homePos.y)
                         if (distPx >= 28f) {
                             drawLine(
@@ -2084,14 +2289,15 @@ fun RadarMapCanvas(
 
                     // Interactive PVO Tactical Ruler (A -> B vector)
                     if (rulerPointA != null) {
-                        val screenA = proj.toScreen(toPlanarOffset(rulerPointA.lat, rulerPointA.lon))
-                        val screenB = rulerPointB?.let { proj.toScreen(toPlanarOffset(it.lat, it.lon)) }
+                        val screenA = screenOfDouble(rulerPointA)
+                        val screenB = rulerPointB?.let { screenOfDouble(it) }
                         drawVirazhTacticalRuler(
                             pointA = screenA,
                             pointB = screenB,
                             labelLayout = rulerLabelLayout
                         )
                     }
+                    } // end Layer 2 rotation transform
                 }
         )
     }
@@ -2117,3 +2323,6 @@ private class StaticGeoBundle(
     val kyivCenterPlanar: Offset,
     val hasOsmOblastPolygons: Boolean = false
 )
+
+private fun Double.floorToIntSafe(): Int = floor(this).toInt()
+private fun Double.ceilToIntSafe(): Int = kotlin.math.ceil(this).toInt()

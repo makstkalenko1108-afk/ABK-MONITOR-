@@ -94,6 +94,11 @@ class RadarSettingsStore(private val context: Context) {
         val MIGRATED_GREEN_FAST_V5 = booleanPreferencesKey("migrated_green_fast_v5")
         val LAYER_WEEKLY_HEATMAP = booleanPreferencesKey("layer_weekly_heatmap")
         val LAYER_SHELTERS = booleanPreferencesKey("layer_shelters")
+        val LAYER_SATELLITE_BASE = booleanPreferencesKey("layer_satellite_base")
+        val IS_LIGHT_APP_THEME = booleanPreferencesKey("is_light_app_theme")
+        val COLORBLIND_MODE = booleanPreferencesKey("colorblind_mode")
+        val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed_v1")
+        val MIGRATED_CLEAN_REDESIGN_V6 = booleanPreferencesKey("migrated_clean_redesign_v6")
 
         val ALERT_SOUND_ENABLED = booleanPreferencesKey("alert_sound_enabled")
         val ALERT_VOICE_ENABLED = booleanPreferencesKey("alert_voice_enabled")
@@ -162,6 +167,8 @@ class RadarSettingsStore(private val context: Context) {
             else runCatching { json.decodeFromString<List<SavedPlace>>(raw) }.getOrDefault(emptyList())
         }
 
+        val isLightAppTheme = prefs[Keys.IS_LIGHT_APP_THEME] ?: false
+        val cleanV6 = prefs[Keys.MIGRATED_CLEAN_REDESIGN_V6] == true
         RadarSettings(
             radarTitle = storedTitle,
             chatNickname = prefs[Keys.CHAT_NICKNAME].orEmpty(),
@@ -172,18 +179,22 @@ class RadarSettingsStore(private val context: Context) {
             },
             targetRetentionMinutes = prefs[Keys.RETENTION_MINUTES] ?: 35,
             vibrateOnWatchlistThreat = prefs[Keys.VIBRATE_WATCHLIST] ?: true,
-            targetScale = (prefs[Keys.TARGET_SCALE] ?: 1.45f).coerceIn(0.8f, 2.2f),
+            targetScale = (prefs[Keys.TARGET_SCALE] ?: 1.25f).coerceIn(0.8f, 2.2f),
             animateTargetMotion = prefs[Keys.ANIMATE_TARGET_MOTION] ?: true,
             homeLocation = homeLocation,
             customAlertRadiusKm = (prefs[Keys.CUSTOM_ALERT_RADIUS_KM] ?: 35).coerceIn(10, 120),
             savedPlaces = savedPlaces,
             appLanguage = appLanguage,
             economyModeEnabled = prefs[Keys.ECONOMY_MODE] ?: false,
-            isHudCollapsed = prefs[Keys.HUD_COLLAPSED] ?: true,
+            isHudCollapsed = if (cleanV6) (prefs[Keys.HUD_COLLAPSED] ?: false) else false,
+            isLightAppTheme = isLightAppTheme,
+            colorblindMode = prefs[Keys.COLORBLIND_MODE] ?: false,
+            hasCompletedOnboarding = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
             lastSafeCheckInMillis = prefs[Keys.LAST_SAFE_CHECKIN_MILLIS]?.takeIf { it > 0L },
             lastSeenChangelogVersion = prefs[Keys.LAST_SEEN_CHANGELOG_VERSION] ?: 0,
             layers = MapLayersConfig(
-                showOsmBaseMap = false,
+                showOsmBaseMap = if (cleanV6) (prefs[Keys.LAYER_OSM_BASEMAP] ?: true) else true,
+                showSatelliteBase = prefs[Keys.LAYER_SATELLITE_BASE] ?: false,
                 showNationalBorder = prefs[Keys.LAYER_NATIONAL] ?: true,
                 showOblastBorders = prefs[Keys.LAYER_OBLASTS] ?: true,
                 showRaionBorders = prefs[Keys.LAYER_RAIONS] ?: true,
@@ -195,11 +206,11 @@ class RadarSettingsStore(private val context: Context) {
                 showTrajectoryVectors = prefs[Keys.LAYER_VECTORS] ?: true,
                 showAlertFills = prefs[Keys.LAYER_ALERT_FILLS] ?: false,
                 showPredictionCones = prefs[Keys.LAYER_PREDICTION_CONES] ?: true,
-                isLightMapTheme = false,
-                isVirazhMode = true,
-                showVirazhFormulas = prefs[Keys.LAYER_VIRAZH_FORMULAS] ?: true,
+                isLightMapTheme = isLightAppTheme,
+                isVirazhMode = false,
+                showVirazhFormulas = false,
                 showWeeklyHeatmap = prefs[Keys.LAYER_WEEKLY_HEATMAP] ?: false,
-                themeMode = themeMode,
+                themeMode = if (cleanV6) themeMode else MapThemeMode.DARK_TACTICAL,
                 showAlertRadiusRing = prefs[Keys.LAYER_ALERT_RADIUS_RING] ?: true,
                 showShelters = prefs[Keys.LAYER_SHELTERS] ?: false
             ),
@@ -501,6 +512,28 @@ class RadarSettingsStore(private val context: Context) {
         context.radarDataStore.edit { it[Keys.LAST_SEEN_CHANGELOG_VERSION] = version }
     }
 
+    suspend fun updateLightAppTheme(isLight: Boolean) {
+        context.radarDataStore.edit { prefs ->
+            prefs[Keys.IS_LIGHT_APP_THEME] = isLight
+            prefs[Keys.LAYER_LIGHT_MAP_THEME] = isLight
+            prefs[Keys.MIGRATED_CLEAN_REDESIGN_V6] = true
+        }
+    }
+
+    suspend fun updateColorblindMode(enabled: Boolean) {
+        context.radarDataStore.edit { prefs ->
+            prefs[Keys.COLORBLIND_MODE] = enabled
+            prefs[Keys.MIGRATED_CLEAN_REDESIGN_V6] = true
+        }
+    }
+
+    suspend fun markOnboardingCompleted() {
+        context.radarDataStore.edit { prefs ->
+            prefs[Keys.ONBOARDING_COMPLETED] = true
+            prefs[Keys.MIGRATED_CLEAN_REDESIGN_V6] = true
+        }
+    }
+
     suspend fun updateHomeLocation(home: HomeLocation, autoScope: Boolean = true) {
         context.radarDataStore.edit { prefs ->
             prefs[Keys.HOME_CITY_ID] = home.cityId.orEmpty()
@@ -523,9 +556,11 @@ class RadarSettingsStore(private val context: Context) {
         context.radarDataStore.edit { prefs ->
             val currentTheme = prefs[Keys.MAP_THEME_MODE]?.let { raw ->
                 runCatching { MapThemeMode.valueOf(raw) }.getOrNull()
-            } ?: MapThemeMode.VIRAZH_GREEN
+            } ?: MapThemeMode.DARK_TACTICAL
+            val isLight = prefs[Keys.IS_LIGHT_APP_THEME] ?: false
             val current = MapLayersConfig(
-                showOsmBaseMap = false,
+                showOsmBaseMap = prefs[Keys.LAYER_OSM_BASEMAP] ?: true,
+                showSatelliteBase = prefs[Keys.LAYER_SATELLITE_BASE] ?: false,
                 showNationalBorder = prefs[Keys.LAYER_NATIONAL] ?: true,
                 showOblastBorders = prefs[Keys.LAYER_OBLASTS] ?: true,
                 showRaionBorders = prefs[Keys.LAYER_RAIONS] ?: true,
@@ -537,16 +572,17 @@ class RadarSettingsStore(private val context: Context) {
                 showTrajectoryVectors = prefs[Keys.LAYER_VECTORS] ?: true,
                 showAlertFills = prefs[Keys.LAYER_ALERT_FILLS] ?: false,
                 showPredictionCones = prefs[Keys.LAYER_PREDICTION_CONES] ?: true,
-                isLightMapTheme = false,
-                isVirazhMode = true,
-                showVirazhFormulas = prefs[Keys.LAYER_VIRAZH_FORMULAS] ?: true,
+                isLightMapTheme = isLight,
+                isVirazhMode = false,
+                showVirazhFormulas = false,
                 showWeeklyHeatmap = prefs[Keys.LAYER_WEEKLY_HEATMAP] ?: false,
                 themeMode = currentTheme,
                 showAlertRadiusRing = prefs[Keys.LAYER_ALERT_RADIUS_RING] ?: true,
                 showShelters = prefs[Keys.LAYER_SHELTERS] ?: false
             )
             val next = transform(current)
-            prefs[Keys.LAYER_OSM_BASEMAP] = false
+            prefs[Keys.LAYER_OSM_BASEMAP] = next.showOsmBaseMap
+            prefs[Keys.LAYER_SATELLITE_BASE] = next.showSatelliteBase
             prefs[Keys.LAYER_NATIONAL] = next.showNationalBorder
             prefs[Keys.LAYER_OBLASTS] = next.showOblastBorders
             prefs[Keys.LAYER_RAIONS] = next.showRaionBorders
@@ -559,32 +595,38 @@ class RadarSettingsStore(private val context: Context) {
             prefs[Keys.LAYER_ALERT_FILLS] = next.showAlertFills
             prefs[Keys.MIGRATED_NO_ALERT_FILLS_V4] = true
             prefs[Keys.LAYER_PREDICTION_CONES] = next.showPredictionCones
-            prefs[Keys.LAYER_LIGHT_MAP_THEME] = false
+            prefs[Keys.LAYER_LIGHT_MAP_THEME] = next.isLightMapTheme
+            prefs[Keys.IS_LIGHT_APP_THEME] = next.isLightMapTheme
             prefs[Keys.MIGRATED_OSM_CARTO_V2] = true
-            prefs[Keys.LAYER_VIRAZH_MODE] = true
-            prefs[Keys.LAYER_VIRAZH_FORMULAS] = next.showVirazhFormulas
+            prefs[Keys.LAYER_VIRAZH_MODE] = false
+            prefs[Keys.LAYER_VIRAZH_FORMULAS] = false
             prefs[Keys.LAYER_WEEKLY_HEATMAP] = next.showWeeklyHeatmap
             prefs[Keys.MAP_THEME_MODE] = next.themeMode.name
             prefs[Keys.LAYER_ALERT_RADIUS_RING] = next.showAlertRadiusRing
             prefs[Keys.LAYER_SHELTERS] = next.showShelters
             prefs[Keys.MIGRATED_VIRAZH_V3] = true
             prefs[Keys.MIGRATED_GREEN_FAST_V5] = true
+            prefs[Keys.MIGRATED_CLEAN_REDESIGN_V6] = true
         }
     }
 
     suspend fun ensureOsmCartoDefaultMigration() {
         context.radarDataStore.edit { prefs ->
             if (prefs[Keys.MIGRATED_GREEN_FAST_V5] != true) {
-                prefs[Keys.LAYER_VIRAZH_MODE] = true
-                prefs[Keys.LAYER_VIRAZH_FORMULAS] = true
-                prefs[Keys.LAYER_OSM_BASEMAP] = false
-                prefs[Keys.LAYER_LIGHT_MAP_THEME] = false
                 prefs[Keys.LAYER_ALERT_FILLS] = false
                 prefs[Keys.REFRESH_INTERVAL] = 6
                 prefs[Keys.MIGRATED_OSM_CARTO_V2] = true
                 prefs[Keys.MIGRATED_VIRAZH_V3] = true
                 prefs[Keys.MIGRATED_NO_ALERT_FILLS_V4] = true
                 prefs[Keys.MIGRATED_GREEN_FAST_V5] = true
+            }
+            if (prefs[Keys.MIGRATED_CLEAN_REDESIGN_V6] != true) {
+                prefs[Keys.LAYER_OSM_BASEMAP] = true
+                prefs[Keys.LAYER_VIRAZH_FORMULAS] = false
+                prefs[Keys.LAYER_VIRAZH_MODE] = false
+                prefs[Keys.MAP_THEME_MODE] = MapThemeMode.DARK_TACTICAL.name
+                prefs[Keys.HUD_COLLAPSED] = false
+                prefs[Keys.MIGRATED_CLEAN_REDESIGN_V6] = true
             }
         }
     }

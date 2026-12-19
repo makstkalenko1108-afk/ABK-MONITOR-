@@ -913,6 +913,9 @@ class RadarRepository(context: Context) {
     suspend fun updateEconomyMode(enabled: Boolean) = settingsStore.updateEconomyMode(enabled)
     suspend fun recordSafeCheckIn(ts: Long = System.currentTimeMillis()) = settingsStore.recordSafeCheckIn(ts)
     suspend fun markChangelogSeen(version: Int) = settingsStore.markChangelogSeen(version)
+    suspend fun updateLightAppTheme(isLight: Boolean) = settingsStore.updateLightAppTheme(isLight)
+    suspend fun updateColorblindMode(enabled: Boolean) = settingsStore.updateColorblindMode(enabled)
+    suspend fun markOnboardingCompleted() = settingsStore.markOnboardingCompleted()
     suspend fun updateHomeLocation(home: com.example.data.model.HomeLocation, autoScope: Boolean = true) =
         settingsStore.updateHomeLocation(home, autoScope)
     suspend fun updateLayers(transform: (MapLayersConfig) -> MapLayersConfig) = settingsStore.updateLayers(transform)

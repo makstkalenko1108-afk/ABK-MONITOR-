@@ -1,6 +1,13 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.location.LocationManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
@@ -47,7 +54,9 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BatterySaver
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Home
@@ -55,6 +64,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Pause
@@ -66,6 +76,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Straighten
+import androidx.compose.material.icons.filled.Summarize
 import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
@@ -92,6 +103,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -101,9 +113,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -111,6 +125,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.data.geo.CityBoundary
 import com.example.data.geo.GeoMath
@@ -135,12 +150,17 @@ import com.example.ui.TimelinePlaybackState
 import com.example.ui.components.ActiveThreatsDrawerSheet
 import com.example.ui.components.CityDetailCard
 import com.example.ui.components.HomeLocationPickerSheet
+import com.example.ui.components.IconLegendDialog
 import com.example.ui.components.OblastDetailCard
 import com.example.ui.components.RadarMapCanvas
 import com.example.ui.components.RaionDetailCard
 import com.example.ui.components.ShelterDetailCard
+import com.example.ui.components.SummaryDialog
 import com.example.ui.components.TargetDetailCard
+import com.example.ui.components.resolveThreatColor
+import com.example.ui.components.shareMapSnapshotWithWatermark
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalIsLightTheme
 import com.example.ui.theme.RadarAmber
 import com.example.ui.theme.RadarBorderBright
 import com.example.ui.theme.RadarBorderSubtle
@@ -231,15 +251,30 @@ fun RadarScreen(
     onClearLastDeletedUndo: () -> Unit = {},
     onForecastTargetWithAi: (RadarTarget) -> Unit = {},
     onBuildShareViewUri: () -> String = { "abkmonitor://view?lat=48.6500&lon=31.2000&z=1.50" },
+    onToggleLightAppTheme: (Boolean) -> Unit = {},
+    onToggleColorblindMode: (Boolean) -> Unit = {},
+    onCompleteOnboarding: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val isLightTheme = LocalIsLightTheme.current
+    val cs = MaterialTheme.colorScheme
+    val colorblindMode = uiState.settings.colorblindMode
+    val glassPanelBg = cs.surface.copy(alpha = if (isLightTheme) 0.90f else 0.88f)
+    val glassBorder = cs.outline.copy(alpha = if (isLightTheme) 0.55f else 0.72f)
+    val onPanelPrimary = cs.onSurface
+    val onPanelSecondary = cs.onSurfaceVariant
+
     // Rounded to 0.1x so pinch-zoom does NOT recompose RadarScreen 60 times/sec!
     var displayedZoom by remember { mutableFloatStateOf(1.0f) }
     var zoomTrigger by remember { mutableFloatStateOf(0f) }
+    var mapBearing by remember { mutableFloatStateOf(0f) }
+    var resetBearingTrigger by remember { mutableIntStateOf(0) }
+    var userGpsLocation by remember { mutableStateOf<LatLon?>(null) }
     var showLayersSheet by remember { mutableStateOf(false) }
     var showHomePicker by remember { mutableStateOf(false) }
     var showMapSearch by remember { mutableStateOf(false) }
     var showLegend by remember { mutableStateOf(false) }
+    var showSummaryDialog by remember { mutableStateOf(false) }
     var showThreatsSheet by remember { mutableStateOf(false) }
     var showChangelogDialog by remember { mutableStateOf(false) }
     var showSheltersSheet by remember { mutableStateOf(false) }
@@ -250,7 +285,48 @@ fun RadarScreen(
     var rulerPointA by remember { mutableStateOf<LatLon?>(null) }
     var rulerPointB by remember { mutableStateOf<LatLon?>(null) }
     val context = LocalContext.current
+    val rootView = LocalView.current
     val clipboard = LocalClipboardManager.current
+
+    @SuppressLint("MissingPermission")
+    fun readLastKnownGpsAndFocus() {
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        val loc = runCatching {
+            lm?.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+                ?: lm?.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+        }.getOrNull()
+        if (loc != null) {
+            val coord = LatLon(loc.latitude, loc.longitude)
+            userGpsLocation = coord
+            onFocusCoordinate(coord, 24.0f)
+        } else {
+            onFocusHome()
+        }
+    }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (granted) {
+            readLastKnownGpsAndFocus()
+        } else {
+            onFocusHome()
+        }
+    }
+
+    fun handleMyLocationTap() {
+        val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (fine || coarse) {
+            readLastKnownGpsAndFocus()
+        } else {
+            locationPermissionLauncher.launch(
+                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+            )
+        }
+    }
 
     val urgentBallisticTarget = remember(uiState.allTargets) {
         uiState.allTargets.firstOrNull { it.threatType == ThreatType.BALLISTIC }
@@ -322,8 +398,46 @@ fun RadarScreen(
                         rulerPointB = null
                     }
                 }
-            }
+            },
+            isLightTheme = isLightTheme,
+            colorblindMode = colorblindMode,
+            userGpsLocation = userGpsLocation,
+            resetBearingTrigger = resetBearingTrigger,
+            onBearingChanged = { b -> mapBearing = b }
         )
+
+        // Subtle loading indicator pill while initial sync completes (never blank screen)
+        AnimatedVisibility(
+            visible = uiState.isSyncing && uiState.allTargets.isEmpty(),
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.Center)
+                .testTag("radar_initial_loading_pill")
+        ) {
+            Surface(
+                color = glassPanelBg,
+                shape = RoundedCornerShape(999.dp),
+                border = BorderStroke(1.dp, glassBorder)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = cs.primary
+                    )
+                    Text(
+                        text = "Синхронізація радара…",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = onPanelPrimary
+                    )
+                }
+            }
+        }
 
         // Screen-edge tactical flash effect for explosion / falling impact
         val flashAlpha = remember { Animatable(0f) }
@@ -365,7 +479,7 @@ fun RadarScreen(
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            RadarDeepBg.copy(alpha = 0.82f),
+                            cs.background.copy(alpha = if (isLightTheme) 0.72f else 0.80f),
                             Color.Transparent
                         )
                     )
@@ -382,9 +496,9 @@ fun RadarScreen(
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Surface(
-                color = TacticalPanelBg,
+                color = glassPanelBg,
                 shape = RoundedCornerShape(18.dp),
-                border = BorderStroke(1.dp, RadarBorderSubtle.copy(alpha = 0.9f)),
+                border = BorderStroke(1.dp, glassBorder),
                 tonalElevation = 8.dp
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
@@ -430,7 +544,7 @@ fun RadarScreen(
                                 text = uiState.settings.radarTitle,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = TextPrimary,
+                                color = onPanelPrimary,
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis
@@ -528,6 +642,18 @@ fun RadarScreen(
                                 )
                             }
                             HudCircleAction(
+                                active = isLightTheme,
+                                onClick = { onToggleLightAppTheme(!isLightTheme) },
+                                testTag = "theme_toggle_button"
+                            ) {
+                                Icon(
+                                    imageVector = if (isLightTheme) Icons.Default.DarkMode else Icons.Default.LightMode,
+                                    contentDescription = if (isLightTheme) "Темна тема" else "Світла тема",
+                                    tint = if (isLightTheme) cs.primary else onPanelPrimary,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                            HudCircleAction(
                                 active = showLayersSheet,
                                 onClick = { showLayersSheet = true },
                                 testTag = "layers_button"
@@ -535,7 +661,7 @@ fun RadarScreen(
                                 Icon(
                                     imageVector = Icons.Default.Layers,
                                     contentDescription = stringResource(R.string.action_layers),
-                                    tint = if (showLayersSheet) RadarAmber else TextPrimary,
+                                    tint = if (showLayersSheet) cs.primary else onPanelPrimary,
                                     modifier = Modifier.size(17.dp)
                                 )
                             }
@@ -694,7 +820,7 @@ fun RadarScreen(
             ) {
                 FilterChipOptions.forEach { (type, label) ->
                     val selected = uiState.activeThreatFilter == type
-                    val accent = type?.color ?: RadarAmber
+                    val accent = type?.let { resolveThreatColor(it, colorblindMode) } ?: cs.primary
                     val count = if (type == null) uiState.allTargets.size else (typeCounts[type] ?: 0)
                     Box(
                         contentAlignment = Alignment.Center,
@@ -705,10 +831,10 @@ fun RadarScreen(
                             .testTag("filter_chip_${type?.name ?: "ALL"}")
                     ) {
                         Surface(
-                            color = if (selected) accent.copy(alpha = 0.22f) else TacticalPanelBg,
+                            color = if (selected) accent.copy(alpha = 0.22f) else glassPanelBg,
                             shape = RoundedCornerShape(999.dp),
-                            border = BorderStroke(1.dp, if (selected) accent else RadarBorderSubtle),
-                            modifier = Modifier.height(28.dp)
+                            border = BorderStroke(1.dp, if (selected) accent else glassBorder),
+                            modifier = Modifier.height(30.dp)
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp),
@@ -908,27 +1034,15 @@ fun RadarScreen(
                         HudUtilityPill(
                             label = "Поділитись",
                             icon = Icons.Default.Share,
-                            accent = TextPrimary,
+                            accent = onPanelPrimary,
                             active = false,
                             testTag = "share_radar_view_pill",
                             onClick = {
-                                val deepLink = onBuildShareViewUri()
-                                val summary = buildString {
-                                    append("ABK_MONITOR • Активних цілей: ${uiState.totalTargetUnits}")
-                                    if (uiState.activeAlertRaionsCount > 0) {
-                                        append(" • Тривог по районах: ${uiState.activeAlertRaionsCount}")
-                                    }
-                                    uiState.selectedTarget?.let { t ->
-                                        append("\nЦіль: ${t.threatType.labelRu} (${t.locationLabel})")
-                                    }
-                                    append("\nВідкрити точку на мапі: $deepLink")
-                                }
-                                clipboard.setText(AnnotatedString(summary))
-                                val intent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, summary)
-                                }
-                                context.startActivity(Intent.createChooser(intent, "Поділитися обстановкою"))
+                                shareMapSnapshotWithWatermark(
+                                    context = context,
+                                    targetView = rootView,
+                                    activeTargetCount = uiState.totalTargetUnits
+                                )
                             }
                         )
 
@@ -1035,14 +1149,26 @@ fun RadarScreen(
                 }
             }
 
-            // Optional Floating Map Legend Card
-            AnimatedVisibility(
-                visible = showLegend,
-                enter = fadeIn(),
-                exit = fadeOut()
-            ) {
-                MapLegendCard(onDismiss = { showLegend = false })
-            }
+        }
+
+        // Icon Legend Dialog (Idea #3)
+        if (showLegend) {
+            IconLegendDialog(
+                colorblindMode = colorblindMode,
+                onDismiss = { showLegend = false }
+            )
+        }
+
+        // One-tap Summary Dialog (Idea #10)
+        if (showSummaryDialog) {
+            SummaryDialog(
+                targets = uiState.allTargets,
+                referenceCoord = userGpsLocation ?: homeCoord,
+                referenceLabel = if (userGpsLocation != null) "GPS" else home.displayLabel.ifBlank { "Центр" },
+                colorblindMode = colorblindMode,
+                onJumpToTarget = onJumpToTarget,
+                onDismiss = { showSummaryDialog = false }
+            )
         }
 
         // 3. Bottom Stack: Floating Map Controls (Bottom-Left/Right) + Bottom Dock Card
@@ -1095,10 +1221,53 @@ fun RadarScreen(
                         }
                     }
 
+                    // Compass / North Up button (rotates with map bearing, resets to 0° on tap — Idea #5)
+                    if (kotlin.math.abs(mapBearing) > 1.0f) {
+                        Surface(
+                            color = glassPanelBg,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, cs.primary.copy(alpha = 0.72f))
+                        ) {
+                            IconButton(
+                                onClick = { resetBearingTrigger++ },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("compass_north_up_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Explore,
+                                    contentDescription = "Повернути на північ",
+                                    tint = cs.primary,
+                                    modifier = Modifier.graphicsLayer { rotationZ = mapBearing }
+                                )
+                            }
+                        }
+                    }
+
+                    // My Location (live GPS dot with fallback to home sector — Idea #4)
                     Surface(
-                        color = TacticalPanelBg,
+                        color = glassPanelBg,
                         shape = CircleShape,
-                        border = BorderStroke(1.dp, RadarBorderSubtle)
+                        border = BorderStroke(1.dp, if (userGpsLocation != null) cs.primary else glassBorder)
+                    ) {
+                        IconButton(
+                            onClick = { handleMyLocationTap() },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("my_location_gps_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MyLocation,
+                                contentDescription = "Моє місцезнаходження",
+                                tint = if (userGpsLocation != null) cs.primary else onPanelPrimary
+                            )
+                        }
+                    }
+
+                    Surface(
+                        color = glassPanelBg,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, glassBorder)
                     ) {
                         IconButton(
                             onClick = onCenterMap,
@@ -1106,13 +1275,13 @@ fun RadarScreen(
                                 .minimumInteractiveComponentSize()
                                 .testTag("center_map_button")
                         ) {
-                            Icon(Icons.Default.MyLocation, contentDescription = stringResource(R.string.action_center_map), tint = TextPrimary)
+                            Icon(Icons.Default.GpsFixed, contentDescription = stringResource(R.string.action_center_map), tint = onPanelPrimary)
                         }
                     }
 
                     if (home.isConfigured) {
                         Surface(
-                            color = TacticalPanelBg,
+                            color = glassPanelBg,
                             shape = CircleShape,
                             border = BorderStroke(1.dp, RadarGreen.copy(alpha = 0.75f))
                         ) {
@@ -1217,8 +1386,28 @@ fun RadarScreen(
                         }
                     }
 
+                    // One-tap Summary button ("Зведення" — Idea #10)
                     Surface(
-                        color = TacticalPanelBg,
+                        color = glassPanelBg,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, glassBorder)
+                    ) {
+                        IconButton(
+                            onClick = { showSummaryDialog = true },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("summary_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Summarize,
+                                contentDescription = "Зведення цілей у повітрі",
+                                tint = cs.primary
+                            )
+                        }
+                    }
+
+                    Surface(
+                        color = glassPanelBg,
                         shape = CircleShape,
                         border = BorderStroke(1.dp, RadarAmber.copy(alpha = 0.58f)),
                         modifier = Modifier
@@ -1434,6 +1623,7 @@ fun RadarScreen(
                             },
                             onSoftDeleteTarget = onSoftDeleteTarget,
                             onMarkAsNotTarget = onMarkAsNotTarget,
+                            colorblindMode = colorblindMode,
                             onClose = onClearSelection
                         )
                         uiState.selectedCity != null -> CityDetailCard(
@@ -1479,10 +1669,41 @@ fun RadarScreen(
                 }
 
                 if (!hasSelection) {
-                    HomeSectorDockCard(
-                        uiState = uiState,
-                        onPickHome = { showHomePicker = true }
-                    )
+                    val nearestDistKm = remember(uiState.allTargets, userGpsLocation, homeCoord) {
+                        val ref = userGpsLocation ?: homeCoord ?: return@remember null
+                        uiState.allTargets
+                            .filterNot { it.isDowned }
+                            .minOfOrNull { GeoMath.distanceKm(ref, it.coordinate) }
+                            ?.roundToInt()
+                    }
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (nearestDistKm != null) {
+                            Surface(
+                                color = glassPanelBg,
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(1.dp, glassBorder),
+                                modifier = Modifier
+                                    .align(Alignment.Start)
+                                    .clickable { showSummaryDialog = true }
+                                    .testTag("nearest_target_distance_pill")
+                            ) {
+                                Text(
+                                    text = "Найближча ціль: $nearestDistKm км",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (nearestDistKm <= 40) ThreatBallisticRed else cs.primary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        HomeSectorDockCard(
+                            uiState = uiState,
+                            onPickHome = { showHomePicker = true }
+                        )
+                    }
                 }
             }
         }
@@ -1527,8 +1748,8 @@ fun RadarScreen(
     if (showLayersSheet) {
         ModalBottomSheet(
             onDismissRequest = { showLayersSheet = false },
-            containerColor = RadarSurface,
-            contentColor = TextPrimary
+            containerColor = cs.surface,
+            contentColor = cs.onSurface
         ) {
             Column(
                 modifier = Modifier
@@ -1538,18 +1759,31 @@ fun RadarScreen(
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("Шари мапи ABK_MONITOR", style = MaterialTheme.typography.headlineSmall)
+                Text("Шари та вигляд мапи", style = MaterialTheme.typography.headlineSmall)
                 val layers = uiState.settings.layers
+                LayerSwitchRow("Світла тема (день)", isLightTheme) { checked ->
+                    onToggleLightAppTheme(checked)
+                }
+                LayerSwitchRow("Супутникова підкладка (Esri)", layers.showSatelliteBase) { checked ->
+                    onUpdateLayers { it.copy(showSatelliteBase = checked) }
+                }
+                LayerSwitchRow("Карта вулиць і будинків (до z=20)", layers.showOsmBaseMap) { checked ->
+                    onUpdateLayers { it.copy(showOsmBaseMap = checked) }
+                }
+                LayerSwitchRow("Режим для дальтоніків (Okabe-Ito)", colorblindMode) { checked ->
+                    onToggleColorblindMode(checked)
+                }
+                HorizontalDivider(color = cs.outline.copy(alpha = 0.35f))
                 LayerSwitchRow("Укриття на мапі (Київ / Ірпінь / OSM)", layers.showShelters) { checked ->
                     onToggleSheltersLayer(checked)
-                }
-                LayerSwitchRow("Формуляри цілей (Ц-01..)", layers.showVirazhFormulas) { checked ->
-                    onUpdateLayers { it.copy(showVirazhFormulas = checked) }
                 }
                 LayerSwitchRow("Живий рух цілей на мапі", uiState.settings.animateTargetMotion) { checked ->
                     onUpdateAnimateMotion(checked)
                 }
-                HorizontalDivider(color = RadarBorderSubtle.copy(alpha = 0.5f))
+                LayerSwitchRow("Конус напрямку та невизначеності", layers.showPredictionCones) { checked ->
+                    onUpdateLayers { it.copy(showPredictionCones = checked) }
+                }
+                HorizontalDivider(color = cs.outline.copy(alpha = 0.35f))
                 LayerSwitchRow("Державний кордон", layers.showNationalBorder) { checked ->
                     onUpdateLayers { it.copy(showNationalBorder = checked) }
                 }
@@ -1576,9 +1810,6 @@ fun RadarScreen(
                 }
                 LayerSwitchRow("Маршрути (при натисканні) та БР", layers.showTrajectoryVectors) { checked ->
                     onUpdateLayers { it.copy(showTrajectoryVectors = checked) }
-                }
-                LayerSwitchRow("Конус та проєкція траєкторії попереду", layers.showPredictionCones) { checked ->
-                    onUpdateLayers { it.copy(showPredictionCones = checked) }
                 }
                 LayerSwitchRow("Теплова карта за 7 днів", layers.showWeeklyHeatmap) { checked ->
                     onToggleHeatmap(checked)

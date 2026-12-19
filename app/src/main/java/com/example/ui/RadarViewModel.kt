@@ -2245,6 +2245,28 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setLightAppTheme(isLight: Boolean) {
+        viewModelScope.launch {
+            repository.updateLightAppTheme(isLight)
+        }
+    }
+
+    fun setColorblindMode(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.updateColorblindMode(enabled)
+            showBanner(
+                if (enabled) "Режим для дальтоніків увімкнено (контрастні форми й кольори)"
+                else "Стандартна палітра цілей"
+            )
+        }
+    }
+
+    fun completeOnboarding() {
+        viewModelScope.launch {
+            repository.markOnboardingCompleted()
+        }
+    }
+
     fun exportAnalyticsCsv(): String {
         return AnalyticsEngine.exportAnalyticsCsv(
             snapshot = uiState.value.analyticsSnapshot,

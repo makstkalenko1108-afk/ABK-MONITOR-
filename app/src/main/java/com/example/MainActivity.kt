@@ -62,6 +62,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -134,8 +140,11 @@ class MainActivity : ComponentActivity() {
         val initialLon = intent?.data?.getQueryParameter("lon")?.toDoubleOrNull()
         val initialZoom = intent?.data?.getQueryParameter("z")?.toFloatOrNull()
         setContent {
-            SkyRadarTheme {
+            val sharedVm: RadarViewModel = viewModel()
+            val appState by sharedVm.uiState.collectAsStateWithLifecycle()
+            SkyRadarTheme(isLightTheme = appState.settings.isLightAppTheme) {
                 SkyRadarApp(
+                    viewModel = sharedVm,
                     initialDeepLinkLat = initialLat,
                     initialDeepLinkLon = initialLon,
                     initialDeepLinkZoom = initialZoom
@@ -238,20 +247,37 @@ fun SkyRadarApp(
         }
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    val isOnSecondaryScreen = currentDestination != null && currentDestination.hasRoute(RouteRadar::class) == false
+    if (isOnSecondaryScreen) {
+        BackHandler { exitToRadar() }
+    }
+
+    val cs = MaterialTheme.colorScheme
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .onPreviewKeyEvent { keyEvent ->
+                if (keyEvent.type == KeyEventType.KeyDown && keyEvent.key == Key.Escape && isOnSecondaryScreen) {
+                    exitToRadar()
+                    true
+                } else {
+                    false
+                }
+            }
+    ) {
         val isWideScreen = maxWidth >= 720.dp
 
         Scaffold(
             modifier = Modifier.fillMaxSize(),
-            containerColor = RadarDeepBg,
+            containerColor = cs.background,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             snackbarHost = {
                 SnackbarHost(snackbarHostState) { data ->
                     Snackbar(
                         snackbarData = data,
-                        containerColor = RadarSurfaceElevated,
-                        contentColor = TextPrimary,
-                        actionColor = RadarCyan,
+                        containerColor = cs.surfaceVariant,
+                        contentColor = cs.onSurface,
+                        actionColor = cs.primary,
                         shape = RoundedCornerShape(14.dp)
                     )
                 }
@@ -259,7 +285,7 @@ fun SkyRadarApp(
             bottomBar = {
                 if (!isWideScreen) {
                     Surface(
-                        color = TacticalPanelBg,
+                        color = cs.surface.copy(alpha = 0.96f),
                         tonalElevation = 8.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -268,19 +294,11 @@ fun SkyRadarApp(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(1.dp)
-                                    .background(
-                                        Brush.horizontalGradient(
-                                            listOf(
-                                                RadarBorderSubtle,
-                                                RadarBorderBright,
-                                                RadarBorderSubtle
-                                            )
-                                        )
-                                    )
+                                    .background(cs.outline.copy(alpha = 0.45f))
                             )
                             NavigationBar(
-                                containerColor = TacticalPanelBg,
-                                contentColor = TextPrimary,
+                                containerColor = cs.surface.copy(alpha = 0.96f),
+                                contentColor = cs.onSurface,
                                 tonalElevation = 0.dp,
                                 modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)
                             ) {
@@ -317,11 +335,11 @@ fun SkyRadarApp(
                                             )
                                         },
                                         colors = NavigationBarItemDefaults.colors(
-                                            selectedIconColor = RadarAmber,
-                                            selectedTextColor = RadarAmber,
-                                            indicatorColor = RadarAmberDim.copy(alpha = 0.72f),
-                                            unselectedIconColor = TextMuted,
-                                            unselectedTextColor = TextMuted
+                                            selectedIconColor = cs.primary,
+                                            selectedTextColor = cs.primary,
+                                            indicatorColor = cs.primaryContainer,
+                                            unselectedIconColor = cs.onSurfaceVariant,
+                                            unselectedTextColor = cs.onSurfaceVariant
                                         ),
                                         modifier = Modifier.testTag(tab.testTag)
                                     )
@@ -339,8 +357,8 @@ fun SkyRadarApp(
             ) {
                 if (isWideScreen) {
                     NavigationRail(
-                        containerColor = RadarSurface,
-                        contentColor = TextPrimary
+                        containerColor = cs.surface,
+                        contentColor = cs.onSurface
                     ) {
                         tabs.forEach { tab ->
                             val selected = currentDestination?.hasRoute(tab.route::class) == true
@@ -364,17 +382,17 @@ fun SkyRadarApp(
                                 },
                                 label = { Text(stringResource(tab.labelRes), maxLines = 1) },
                                 colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = RadarAmber,
-                                    selectedTextColor = RadarAmber,
-                                    indicatorColor = RadarAmberDim.copy(alpha = 0.72f),
-                                    unselectedIconColor = TextMuted,
-                                    unselectedTextColor = TextMuted
+                                    selectedIconColor = cs.primary,
+                                    selectedTextColor = cs.primary,
+                                    indicatorColor = cs.primaryContainer,
+                                    unselectedIconColor = cs.onSurfaceVariant,
+                                    unselectedTextColor = cs.onSurfaceVariant
                                 ),
                                 modifier = Modifier.testTag(tab.testTag)
                             )
                         }
                     }
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = RadarBorderSubtle)
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = cs.outline.copy(alpha = 0.35f))
                 }
 
                 Box(modifier = Modifier.weight(1f).fillMaxSize()) {
@@ -460,7 +478,10 @@ fun SkyRadarApp(
                                 onUndoSoftDelete = { viewModel.undoSoftDeleteTrack() },
                                 onClearLastDeletedUndo = { viewModel.clearLastDeletedUndoPrompt() },
                                 onForecastTargetWithAi = { target -> viewModel.forecastTargetDestinationsWithAi(target) },
-                                onBuildShareViewUri = { viewModel.buildShareViewUri() }
+                                onBuildShareViewUri = { viewModel.buildShareViewUri() },
+                                onToggleLightAppTheme = { viewModel.setLightAppTheme(it) },
+                                onToggleColorblindMode = { viewModel.setColorblindMode(it) },
+                                onCompleteOnboarding = { viewModel.completeOnboarding() }
                             )
                         }
                         composable<RouteFeed> {
@@ -548,7 +569,9 @@ fun SkyRadarApp(
                                 onToggleEconomyMode = { viewModel.toggleEconomyMode(it) },
                                 onSetAppLanguage = { viewModel.setAppLanguage(it) },
                                 onGoogleSignIn = { viewModel.signInWithGoogle(context) },
-                                onGoogleSignOut = { viewModel.signOutGoogle(context) }
+                                onGoogleSignOut = { viewModel.signOutGoogle(context) },
+                                onSetLightAppTheme = { viewModel.setLightAppTheme(it) },
+                                onSetColorblindMode = { viewModel.setColorblindMode(it) }
                             )
                         }
                         composable<RouteAnalytics> {
@@ -624,6 +647,13 @@ fun SkyRadarApp(
                     }
                 }
             }
+        }
+
+        // First-launch 3-screen onboarding overlay (Idea #9)
+        if (!uiState.settings.hasCompletedOnboarding) {
+            com.example.ui.components.OnboardingOverlay(
+                onComplete = { viewModel.completeOnboarding() }
+            )
         }
     }
 }
