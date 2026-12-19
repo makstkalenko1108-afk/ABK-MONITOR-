@@ -66,14 +66,18 @@ import com.example.data.geo.OblastPolygonsData
 import com.example.data.geo.OsmBoundaryCache
 import com.example.data.geo.OsmShelterPoint
 import com.example.data.geo.OsmTileEngine
+import com.example.data.geo.MapTilerStatus
+import com.example.data.geo.TargetFlightPhysics
 import com.example.data.geo.RaionBoundariesData
 import com.example.data.geo.RaionBoundary
 import com.example.data.geo.TileStyle
 import com.example.data.geo.UkrainianHighwaysData
+import com.example.data.model.AnimationQuality
 import com.example.data.model.CorridorStat
 import com.example.data.model.HeatmapPoint
 import com.example.data.model.HomeLocation
 import com.example.data.model.HomeRelevance
+import com.example.data.model.IconSetVariant
 import com.example.data.model.MapLayersConfig
 import com.example.data.model.MapThemeMode
 import com.example.data.model.MotionCue
@@ -293,6 +297,11 @@ fun RadarMapCanvas(
     userGpsLocation: LatLon? = null,
     resetBearingTrigger: Int = 0,
     onBearingChanged: (Float) -> Unit = {},
+    mapTilerApiKey: String = "",
+    animationQuality: AnimationQuality = AnimationQuality.FULL,
+    iconSetVariant: IconSetVariant = IconSetVariant.CLASSIC_BLACK,
+    targetSpeedsByType: Map<String, Int> = emptyMap(),
+    onMapTilerStatusChanged: (MapTilerStatus) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -301,8 +310,15 @@ fun RadarMapCanvas(
     LaunchedEffect(osmBoundaryCache) {
         osmBoundaryCache.ensureLoaded()
     }
+    LaunchedEffect(osmTileEngine, mapTilerApiKey) {
+        osmTileEngine.setMapTilerApiKey(mapTilerApiKey)
+    }
     val adminGeoSnapshot by osmBoundaryCache.snapshotFlow.collectAsStateWithLifecycle()
     val tileVersion by osmTileEngine.tileVersion.collectAsStateWithLifecycle()
+    val mapTilerStatus by osmTileEngine.mapTilerStatus.collectAsStateWithLifecycle()
+    LaunchedEffect(mapTilerStatus) {
+        onMapTilerStatusChanged(mapTilerStatus)
+    }
 
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     val zoomState = remember { mutableFloatStateOf(1.00f) }
@@ -323,6 +339,9 @@ fun RadarMapCanvas(
     val currentCoordSnapshot = remember { mutableMapOf<String, LatLon>() }
     val prevHeadingByTrack = remember { mutableStateMapOf<String, Float>() }
     val currentHeadingSnapshot = remember { mutableMapOf<String, Float>() }
+    // Exact rendered screen position per track (in unrotated canvas coordinates) so tapping a
+    // far-flying/extrapolated animated target always hits what the user actually sees.
+    val renderedTargetPositions = remember { mutableMapOf<String, Offset>() }
     val clusterScreenX = remember { FloatArray(128) }
     val clusterScreenY = remember { FloatArray(128) }
     val clusterUnits = remember { IntArray(128) }
@@ -634,8 +653,13 @@ fun RadarMapCanvas(
             color = TextPrimary
         )
         targets.mapIndexed { idx, target ->
-            val wpPlanar = target.waypoints.map { toPlanarOffset(it.lat, it.lon) }
-            val wpPath = if (wpPlanar.size >= 2) buildSmoothRoutePath(wpPlanar) else null
+            val splineGeo = if (target.waypoints.size >= 2) {
+                TargetFlightPhysics.buildSmoothSplinePoints(target.waypoints, subdivisionsPerSegment = 6)
+            } else {
+                target.waypoints
+            }
+            val wpPlanar = splineGeo.map { toPlanarOffset(it.lat, it.lon) }
+            val wpPath = if (wpPlanar.size >= 2) buildPolylinePath(wpPlanar) else null
             val wpLayouts = target.waypointLabels.mapIndexed { wpIdx, lbl ->
                 if (lbl.isNotBlank()) textMeasurer.measure("${wpIdx + 1}.$lbl", wpStyle) else null
             }
@@ -740,10 +764,21 @@ fun RadarMapCanvas(
             val newCoord = pt.target.coordinate
             nextSnapshot[pt.stableTrackKey] = newCoord
             val oldCoord = currentCoordSnapshot[pt.stableTrackKey]
-            val segBearing = if (oldCoord != null && GeoMath.distanceKm(oldCoord, newCoord) > 0.25) {
+            val segBearing = if (
+                oldCoord != null &&
+                GeoMath.distanceKm(oldCoord, newCoord) > 0.25 &&
+                TargetFlightPhysics.isPlausibleStep(
+                    from = oldCoord,
+                    to = newCoord,
+                    elapsedMillis = 15_000L,
+                    threatType = pt.target.threatType,
+                    isReactiveFlag = pt.target.isReactiveUav,
+                    speedOverrides = targetSpeedsByType
+                )
+            ) {
                 prevCoordByTrack[pt.stableTrackKey] = oldCoord
                 anyMoved = true
-                GeoMath.bearingDegrees(oldCoord, newCoord)
+                TargetFlightPhysics.initialBearingDegrees(oldCoord, newCoord)
             } else {
                 prevCoordByTrack.remove(pt.stableTrackKey)
                 null
@@ -753,7 +788,7 @@ fun RadarMapCanvas(
             val targetHdg = pt.target.headingDegrees ?: segBearing
             if (targetHdg != null) {
                 nextHeadings[pt.stableTrackKey] = targetHdg
-                if (oldHdg != null && abs(oldHdg - targetHdg) > 2f) {
+                if (oldHdg != null && abs(TargetFlightPhysics.shortestAngleDelta(oldHdg, targetHdg)) > 2f) {
                     prevHeadingByTrack[pt.stableTrackKey] = oldHdg
                 } else {
                     prevHeadingByTrack.remove(pt.stableTrackKey)
@@ -767,13 +802,14 @@ fun RadarMapCanvas(
         currentHeadingSnapshot.clear()
         currentHeadingSnapshot.putAll(nextHeadings)
 
-        if (anyMoved) {
+        if (anyMoved && animationQuality != AnimationQuality.OFF && animateTargetMotion) {
             glideAnim.snapTo(0f)
+            val animMs = if (animationQuality == AnimationQuality.LITE) 650 else 1050
             glideAnim.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 1050, easing = FastOutSlowInEasing)
+                animationSpec = tween(durationMillis = animMs, easing = FastOutSlowInEasing)
             )
-        } else if (glideAnim.value < 1f) {
+        } else {
             glideAnim.snapTo(1f)
         }
     }
@@ -966,50 +1002,27 @@ fun RadarMapCanvas(
     val dashTether = remember { PathEffect.dashPathEffect(floatArrayOf(8f, 6f)) }
     val dashUnconfirmed = remember { PathEffect.dashPathEffect(floatArrayOf(5f, 4f)) }
 
-    val themeMode = layers.themeMode
-    val isVirazh = themeMode == MapThemeMode.VIRAZH_GREEN || themeMode == MapThemeMode.TABLO_BIG_SCREEN
-    val isLowLight = themeMode == MapThemeMode.LOW_LIGHT
-    val isSatellite = layers.showSatelliteBase
-    val isLight = isLightTheme && !isSatellite && !isVirazh
-    val useOsmTiles = layers.showOsmBaseMap || isSatellite
+    val themeMode = MapThemeMode.DARK_TACTICAL
+    val isVirazh = false
+    val isLowLight = false
+    val isSatellite = false
+    val isLight = isLightTheme
+    // Borders-only by default: ONLY render MapTiler tiles when user provides a key & enables the tile overlay
+    val hasMapTilerKey = mapTilerApiKey.isNotBlank()
+    val useOsmTiles = layers.showOsmBaseMap && hasMapTilerKey
     val tileStyle = when {
-        isSatellite -> TileStyle.SATELLITE
+        useOsmTiles && isLight -> TileStyle.MAPTILER_LIGHT
+        useOsmTiles -> TileStyle.MAPTILER_DARK
         isLight -> TileStyle.LIGHT
         else -> TileStyle.DARK
     }
-    val containerBg = when {
-        isSatellite -> Color(0xFF0A0F18)
-        isLight -> LightMapWaterFill
-        isVirazh -> VirazhBg
-        isLowLight -> Color(0xFF040605)
-        else -> MapWaterFill
-    }
-    val themeWater = when (themeMode) {
-        MapThemeMode.VIRAZH_GREEN, MapThemeMode.TABLO_BIG_SCREEN -> VirazhWater
-        MapThemeMode.DARK_TACTICAL -> MapWaterDeep
-        MapThemeMode.LOW_LIGHT -> Color(0xFF050807)
-    }
-    val themeLand = when (themeMode) {
-        MapThemeMode.VIRAZH_GREEN, MapThemeMode.TABLO_BIG_SCREEN -> VirazhLand
-        MapThemeMode.DARK_TACTICAL -> MapLandBase
-        MapThemeMode.LOW_LIGHT -> Color(0xFF0A100D)
-    }
-    val themeGrid = when (themeMode) {
-        MapThemeMode.VIRAZH_GREEN, MapThemeMode.TABLO_BIG_SCREEN -> VirazhGridStroke
-        MapThemeMode.DARK_TACTICAL -> MapGridStroke
-        MapThemeMode.LOW_LIGHT -> Color(0x141F5E46)
-    }
-    val themeOblastStroke = when (themeMode) {
-        MapThemeMode.VIRAZH_GREEN, MapThemeMode.TABLO_BIG_SCREEN -> VirazhBorderOblast
-        MapThemeMode.DARK_TACTICAL -> MapOblastStroke
-        MapThemeMode.LOW_LIGHT -> Color(0x6E1B5E46)
-    }
-    val themeRaionStroke = when (themeMode) {
-        MapThemeMode.VIRAZH_GREEN, MapThemeMode.TABLO_BIG_SCREEN -> VirazhBorderRaion
-        MapThemeMode.DARK_TACTICAL -> MapRaionStroke
-        MapThemeMode.LOW_LIGHT -> Color(0x451B5E46)
-    }
-    val themeAlertAlphaMul = if (isLowLight) 0.58f else 1.0f
+    val containerBg = if (isLight) Color(0xFFF3F5F8) else Color(0xFF0A0F18)
+    val themeWater = if (isLight) Color(0xFFE7EDF4) else Color(0xFF070C14)
+    val themeLand = if (isLight) Color(0xFFFFFFFF) else Color(0xFF101722)
+    val themeGrid = if (isLight) LightMapGridStroke else MapGridStroke
+    val themeOblastStroke = if (isLight) Color(0xFF475569) else Color(0x9E94A3B8)
+    val themeRaionStroke = if (isLight) Color(0x6B64748B) else Color(0x5594A3B8)
+    val themeAlertAlphaMul = 1.0f
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -1109,7 +1122,11 @@ fun RadarMapCanvas(
                         val hitRadius = 60f * currentScaleFactor.coerceAtLeast(1.0f)
                         val glideNow = glideAnim.value.coerceIn(0f, 1f)
 
-                        val hitTarget = currentTargets.minByOrNull { pt ->
+                        fun distanceToTarget(pt: PreparedTarget): Float {
+                            // 1. Live animated/extrapolated position (exact match to rendered icon even if it flew far ahead!)
+                            val livePos = renderedTargetPositions[pt.stableTrackKey]
+                            val liveDist = livePos?.let { hypot(tap.x - it.x, tap.y - it.y) } ?: Float.MAX_VALUE
+                            // 2. Fallback to last reported/interpolated coordinate
                             val prevCoord = prevCoordByTrack[pt.stableTrackKey]
                             val dispCoord = if (glideNow < 0.999f && prevCoord != null) {
                                 LatLon(
@@ -1119,21 +1136,16 @@ fun RadarMapCanvas(
                             } else {
                                 pt.target.coordinate
                             }
-                            val screenPos = screenOfLatLon(dispCoord)
-                            hypot(tap.x - screenPos.x, tap.y - screenPos.y)
-                        }?.takeIf { pt ->
-                            val prevCoord = prevCoordByTrack[pt.stableTrackKey]
-                            val dispCoord = if (glideNow < 0.999f && prevCoord != null) {
-                                LatLon(
-                                    lat = prevCoord.lat + (pt.target.coordinate.lat - prevCoord.lat) * glideNow,
-                                    lon = prevCoord.lon + (pt.target.coordinate.lon - prevCoord.lon) * glideNow
-                                )
-                            } else {
-                                pt.target.coordinate
-                            }
-                            val screenPos = screenOfLatLon(dispCoord)
-                            hypot(tap.x - screenPos.x, tap.y - screenPos.y) < hitRadius
+                            val anchorPos = screenOfLatLon(dispCoord)
+                            val anchorDist = hypot(tap.x - anchorPos.x, tap.y - anchorPos.y)
+                            return minOf(liveDist, anchorDist)
                         }
+
+                        val hitTarget = currentTargets
+                            .map { pt -> pt to distanceToTarget(pt) }
+                            .filter { (_, dist) -> dist < hitRadius }
+                            .minByOrNull { (_, dist) -> dist }
+                            ?.first
                         if (hitTarget != null) {
                             currentOnTargetTap(hitTarget.target)
                             return@detectTapGestures
@@ -1279,26 +1291,7 @@ fun RadarMapCanvas(
                                 endY = MERCATOR_HEIGHT_RATIO * 1.48f
                             )
                         )
-                        // 2. Fallback neighboring borders ONLY when OSM oblast boundaries are not loaded yet
-                        if (!geo.hasOsmOblastPolygons) {
-                            geo.neighborPaths.forEach { nbPath ->
-                                drawPath(
-                                    path = nbPath,
-                                    color = Color(0x661F5E46),
-                                    style = Stroke(width = 0.95f * invScale, join = StrokeJoin.Round)
-                                )
-                            }
-                        }
-                        // 3. Subtle cartographic coordinate grid lines
-                        if (layers.showRiversAndGrid) {
-                            val gridW = 0.75f * invScale
-                            geo.latGridLines.forEach { (p1, p2, _) ->
-                                drawLine(themeGrid, p1, p2, strokeWidth = gridW)
-                            }
-                            geo.lonGridLines.forEach { (p1, p2, _) ->
-                                drawLine(themeGrid, p1, p2, strokeWidth = gridW)
-                            }
-                        }
+                        // Clean borders-only backdrop: skip neighbor strokes, grid, and rivers per user request
                         // 4. Unified Landmass Base Fill
                         if (geo.hasOsmOblastPolygons) {
                             geo.oblasts.forEach { po ->
@@ -1436,57 +1429,7 @@ fun RadarMapCanvas(
                     }
                 }
 
-                // 7. Rivers & Reservoirs
-                if (layers.showRiversAndGrid && !useOsmTiles) {
-                    val zoomMul = z.coerceIn(0.85f, 2.0f)
-                    val riverColor = when {
-                        isVirazh -> Color(0x88166534)
-                        isLight -> Color(0x88749BC2)
-                        else -> Color(0x661C2736)
-                    }
-                    geo.rivers.forEach { (isDnieper, rPath) ->
-                        val baseWidth = (if (isDnieper) 2.1f else 1.2f) * zoomMul
-                        drawPath(
-                            path = rPath,
-                            color = riverColor,
-                            style = Stroke(width = baseWidth * invScale, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                        )
-                    }
-                    geo.waterBodyPaths.forEach { (wbPath, wbBounds) ->
-                        if (!vp.overlaps(wbBounds)) return@forEach
-                        drawPath(
-                            path = wbPath,
-                            color = when {
-                                isVirazh -> VirazhWater
-                                isLight -> LightMapReservoirFill
-                                else -> MapReservoirFill
-                            }
-                        )
-                        drawPath(
-                            path = wbPath,
-                            color = when {
-                                isVirazh -> Color(0x7A22C55E)
-                                isLight -> LightMapReservoirStroke
-                                else -> MapReservoirStroke
-                            },
-                            style = Stroke(width = 0.8f * invScale, join = StrokeJoin.Round)
-                        )
-                    }
-                }
-
-                // 7a. Ukrainian Arterial Highways Layer (M-/H- corridors)
-                if (layers.showHighways) {
-                    drawHighwaysLayer(
-                        highwayPaths = geo.highwayPaths,
-                        invScale = invScale,
-                        isVirazh = isVirazh
-                    )
-                }
-
-                // 7b. Weekly 7-Day Threat Heatmap Layer (when enabled in Analytics/Layers)
-                if (layers.showWeeklyHeatmap && preparedHeatmap.isNotEmpty()) {
-                    drawHeatmapOverlay(planarPoints = preparedHeatmap, invScale = invScale)
-                }
+                // Extra rivers, highways, and heatmap clutter omitted to keep ONLY country & raion borders.
 
                 // 8. Oblast Borders (unified kyiv_city outline without internal district slices)
                 if (layers.showOblastBorders || (layers.showNationalBorder && geo.hasOsmOblastPolygons)) {
@@ -1870,9 +1813,17 @@ fun RadarMapCanvas(
                         )
                     }
 
-                    val pulse = if (economyModeEnabled) 0.22f else pulsePhaseState.value
-                    val activeMotion = if (animateTargetMotion && !economyModeEnabled) motionPhaseState.value else 0f
-                    val glideT = glideAnim.value.coerceIn(0f, 1f)
+                    val pulse = when {
+                        economyModeEnabled || animationQuality == AnimationQuality.OFF -> 0.22f
+                        animationQuality == AnimationQuality.LITE -> 0.22f
+                        else -> pulsePhaseState.value
+                    }
+                    val activeMotion = when {
+                        !animateTargetMotion || economyModeEnabled || animationQuality == AnimationQuality.OFF -> 0f
+                        animationQuality == AnimationQuality.LITE -> 0f
+                        else -> motionPhaseState.value
+                    }
+                    val glideT = if (animationQuality == AnimationQuality.OFF) 1f else glideAnim.value.coerceIn(0f, 1f)
 
                     withTransform({
                         if (abs(bearing) > 0.05f) {
@@ -1956,6 +1907,7 @@ fun RadarMapCanvas(
                     var clusterCount = 0
                     val maxProc = min(preparedTargets.size, 128)
                     val motionStates = arrayOfNulls<TargetMotionState>(maxProc)
+                    renderedTargetPositions.clear()
 
                     for (i in 0 until maxProc) {
                         val pt = preparedTargets[i]
@@ -1966,30 +1918,46 @@ fun RadarMapCanvas(
                         val rawDisplay = motionState.coord
                         val prevCoord = prevCoordByTrack[pt.stableTrackKey]
 
-                        // Curved Bezier interpolation between prevCoord & extrapolated rawDisplay + MotionCue timing
+                        val tuning = TargetFlightPhysics.defaultTuning(
+                            threatType = target.threatType,
+                            isReactiveFlag = target.isReactiveUav,
+                            speedOverrides = targetSpeedsByType
+                        )
+                        // Great-circle + type-dependent fly-around turn arc between prevCoord and latest display
                         val flyProgress = when (target.motionCue) {
                             MotionCue.NEXT_CITY_FLY_FIRST -> easeOutCubic((glideT / 0.80f).coerceIn(0f, 1f))
                             MotionCue.TOWARD_ARROW_FIRST -> easeOutCubic(((glideT - 0.30f) / 0.70f).coerceIn(0f, 1f))
                             else -> glideT
                         }
                         val smoothCoord = if (flyProgress < 0.999f && prevCoord != null) {
-                            val midLat = (prevCoord.lat + rawDisplay.lat) * 0.5
-                            val midLon = (prevCoord.lon + rawDisplay.lon) * 0.5
-                            val dLat = rawDisplay.lat - prevCoord.lat
-                            val dLon = rawDisplay.lon - prevCoord.lon
-                            val sign = if (i % 2 == 0) 0.14 else -0.14
-                            val ctrlLat = midLat - dLon * sign
-                            val ctrlLon = midLon + dLat * sign
-                            val omt = 1.0 - flyProgress
-                            val t = flyProgress.toDouble()
-                            LatLon(
-                                lat = omt * omt * prevCoord.lat + 2.0 * omt * t * ctrlLat + t * t * rawDisplay.lat,
-                                lon = omt * omt * prevCoord.lon + 2.0 * omt * t * ctrlLon + t * t * rawDisplay.lon
+                            val gcPoint = TargetFlightPhysics.greatCircleInterpolate(
+                                prevCoord,
+                                rawDisplay,
+                                flyProgress.toDouble()
                             )
+                            val arcOffset = TargetFlightPhysics.computeTurnArcOffsetFactor(
+                                prevHeadingByTrack[pt.stableTrackKey],
+                                target.headingDegrees,
+                                tuning.turnRadiusKm
+                            )
+                            if (arcOffset > 0.005 && animationQuality == AnimationQuality.FULL) {
+                                val dLat = rawDisplay.lat - prevCoord.lat
+                                val dLon = rawDisplay.lon - prevCoord.lon
+                                val sign = if (i % 2 == 0) arcOffset else -arcOffset
+                                val arcBell = sin(flyProgress.toDouble() * PI)
+                                LatLon(
+                                    lat = gcPoint.lat - dLon * sign * arcBell,
+                                    lon = gcPoint.lon + dLat * sign * arcBell
+                                )
+                            } else {
+                                gcPoint
+                            }
                         } else {
                             rawDisplay
                         }
                         val pos = screenOfDouble(smoothCoord)
+                        // Record exact live animated screen position so tapping a far-flying target always opens its card
+                        renderedTargetPositions[pt.stableTrackKey] = pos
 
                         // Render Ballistic Launcher Vehicle (ОТРК TEL) at launch origin; draw full launch arc ONLY on tap
                         val originPlanar = pt.launchOriginPlanar
@@ -2082,10 +2050,17 @@ fun RadarMapCanvas(
                         } else {
                             1f
                         }
+                        // Dim non-selected targets slightly when a target is actively inspected
+                        val selectionDim = if (selectedTargetId != null && !isSelected) 0.42f else 1.0f
                         val motionOpacity = motionState?.opacity ?: 1f
-                        val glyphAlpha = stalenessAlpha * blinkWave * motionOpacity
+                        val glyphAlpha = stalenessAlpha * blinkWave * motionOpacity * selectionDim
                         val adaptiveScale = computeAdaptiveTargetScale(z, scaleFactor)
                         val isEstimated = target.isUnconfirmed || (motionState?.isDashedExtrapolated == true)
+                        val targetTuning = TargetFlightPhysics.defaultTuning(
+                            threatType = target.threatType,
+                            isReactiveFlag = target.isReactiveUav,
+                            speedOverrides = targetSpeedsByType
+                        )
 
                         // Expanding uncertainty circle while extrapolating without fresh report
                         val uncertaintyKm = motionState?.uncertaintyRadiusKm ?: 0.0
@@ -2095,18 +2070,33 @@ fun RadarMapCanvas(
                                 radiusPx = (uncertaintyKm.toFloat() * radarPxPerKm),
                                 color = threatColor,
                                 dashEffect = dashUnconfirmed,
-                                alpha = if (isSelected) 0.90f else 0.50f * glyphAlpha
+                                alpha = if (isSelected) 0.90f else 0.42f * glyphAlpha
                             )
                         }
 
-                        // Dashed line between previous reported point and latest point
+                        // Time-gradient trail (REACTIVE_UAV gets longer & thinner trail!)
                         if (pt.waypointPlanar.size >= 2) {
+                            val trailCount = min(pt.waypointPlanar.size, if (targetTuning.trailLengthFactor > 1.3f) 14 else 9)
+                            val startIdx = (pt.waypointPlanar.size - trailCount).coerceAtLeast(0)
+                            val trailW = targetTuning.trailWidthPx * (if (isSelected) 1.35f else 1.0f)
+                            for (wIdx in startIdx until pt.waypointPlanar.lastIndex) {
+                                val p1 = proj.toScreen(pt.waypointPlanar[wIdx])
+                                val p2 = proj.toScreen(pt.waypointPlanar[wIdx + 1])
+                                val frac = (wIdx - startIdx + 1).toFloat() / (pt.waypointPlanar.lastIndex - startIdx + 1).coerceAtLeast(1)
+                                drawLine(
+                                    color = trailColor.copy(alpha = (0.14f + 0.72f * frac) * (if (isSelected) 1.0f else 0.62f) * glyphAlpha),
+                                    start = p1,
+                                    end = p2,
+                                    strokeWidth = trailW * (0.65f + 0.45f * frac),
+                                    cap = StrokeCap.Round
+                                )
+                            }
                             val prevScreenPt = proj.toScreen(pt.waypointPlanar[pt.waypointPlanar.lastIndex - 1])
                             drawDashedLastSegment(
                                 prevPoint = prevScreenPt,
                                 latestPoint = pos,
                                 color = trailColor,
-                                alpha = (if (isSelected) 0.92f else 0.46f) * glyphAlpha
+                                alpha = (if (isSelected) 0.94f else 0.50f) * glyphAlpha
                             )
                         }
 
@@ -2151,18 +2141,23 @@ fun RadarMapCanvas(
                             )
                         }
 
-                        // Smoothly interpolated heading + nose-dive tilt when falling
+                        // Angular-rate-limited heading rotation (REACTIVE_UAV turns wider/slower deg/s than missile)
                         val targetHeading = target.headingDegrees
                         val prevHdg = prevHeadingByTrack[pt.stableTrackKey]
                         val smoothHeading = if (targetHeading != null && prevHdg != null && glideT < 0.999f) {
-                            lerpAngleDegrees(prevHdg, targetHeading, glideT)
+                            TargetFlightPhysics.stepHeadingToward(
+                                currentDeg = prevHdg,
+                                targetDeg = targetHeading,
+                                dtSec = glideT * 4.5f,
+                                maxTurnRateDegPerSec = targetTuning.turnRateDegPerSec
+                            )
                         } else {
                             targetHeading
                         }
                         val renderHeading = if (isFalling) {
                             ((smoothHeading ?: 45f) + 52f + sin(pulse * 12.566f) * 8f)
                         } else {
-                            smoothHeading
+                            smoothHeading?.let { TargetFlightPhysics.bearingAwareRotationDeg(it, bearing) }
                         }
 
                         // Directional uncertainty cone ahead of moving target (Idea #2)
@@ -2204,7 +2199,11 @@ fun RadarMapCanvas(
                         // Clean vector silhouette — NO text labels anywhere next to target icon!
                         drawCleanTargetIcon(
                             center = pos,
-                            threatType = target.threatType,
+                            threatType = if (target.threatType == com.example.data.model.ThreatType.UAV && target.isReactiveUav) {
+                                com.example.data.model.ThreatType.REACTIVE_UAV
+                            } else {
+                                target.threatType
+                            },
                             headingDeg = (renderHeading ?: 0f),
                             color = threatColor,
                             scale = adaptiveScale,
@@ -2213,7 +2212,8 @@ fun RadarMapCanvas(
                             isSatelliteMap = isSatellite,
                             isUnconfirmed = isEstimated,
                             colorblindMode = colorblindMode,
-                            dashedStrokeEffect = dashUnconfirmed
+                            dashedStrokeEffect = dashUnconfirmed,
+                            iconSetVariant = iconSetVariant
                         )
 
                         // Pulsing takedown cross indicator while blinking

@@ -1053,6 +1053,14 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             repository.settingsFlow
+                .map { it.reactiveTriggerWords }
+                .distinctUntilChanged()
+                .collectLatest { words ->
+                    TargetGeoParser.setReactiveTriggerWords(words)
+                }
+        }
+        viewModelScope.launch {
+            repository.settingsFlow
                 .map { it.refreshIntervalSeconds to it.economyModeEnabled }
                 .distinctUntilChanged()
                 .collectLatest { (intervalSec, economyMode) ->
@@ -2264,6 +2272,45 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     fun completeOnboarding() {
         viewModelScope.launch {
             repository.markOnboardingCompleted()
+        }
+    }
+
+    fun setMapTilerApiKey(apiKey: String) {
+        viewModelScope.launch {
+            repository.updateMapTilerApiKey(apiKey)
+            showBanner(
+                if (apiKey.trim().isNotEmpty()) "Ключ MapTiler збережено"
+                else "Ключ MapTiler очищено (режим меж районів і країни)"
+            )
+        }
+    }
+
+    fun setAnimationQuality(quality: com.example.data.model.AnimationQuality) {
+        viewModelScope.launch {
+            repository.updateAnimationQuality(quality)
+            showBanner("Якість анімації: ${quality.labelUk}")
+        }
+    }
+
+    fun setIconSetVariant(variant: com.example.data.model.IconSetVariant) {
+        viewModelScope.launch {
+            repository.updateIconSetVariant(variant)
+            showBanner("Набір значків: ${variant.labelUk}")
+        }
+    }
+
+    fun updateReactiveTriggerWords(words: List<String>) {
+        viewModelScope.launch {
+            repository.updateReactiveTriggerWords(words)
+            TargetGeoParser.setReactiveTriggerWords(words)
+            showBanner("Слова-тригери РБпЛА оновлено (${words.size})")
+        }
+    }
+
+    fun updateTargetSpeedsByType(speeds: Map<String, Int>) {
+        viewModelScope.launch {
+            repository.updateTargetSpeedsByType(speeds)
+            showBanner("Швидкості типів цілей збережено")
         }
     }
 

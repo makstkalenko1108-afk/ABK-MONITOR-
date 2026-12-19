@@ -126,6 +126,8 @@ fun ActiveThreatsDrawerSheet(
             ThreatType.CRUISE_MISSILE,
             ThreatType.CAB_GLIDE_BOMB,
             ThreatType.AVIATION,
+            ThreatType.HELICOPTER,
+            ThreatType.REACTIVE_UAV,
             ThreatType.UAV,
             ThreatType.RECON_DRONE
         ).mapNotNull { type ->

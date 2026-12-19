@@ -54,6 +54,7 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -69,6 +70,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -127,11 +129,13 @@ private enum class OperatorStatusAction(val label: String, val color: Color) {
 
 private val OperatorThreatOptions = listOf(
     ThreatType.UAV,
+    ThreatType.REACTIVE_UAV,
     ThreatType.RECON_DRONE,
     ThreatType.CRUISE_MISSILE,
     ThreatType.BALLISTIC,
     ThreatType.CAB_GLIDE_BOMB,
-    ThreatType.AVIATION
+    ThreatType.AVIATION,
+    ThreatType.HELICOPTER
 )
 
 @Composable
@@ -165,6 +169,9 @@ fun OperatorConsoleScreen(
     onGoogleSignIn: () -> Unit = {},
     onGoogleSignOut: () -> Unit = {},
     onAssignUserRole: (String, UserRoleKind, String, String) -> Unit = { _, _, _, _ -> },
+    onUpdateReactiveTriggerWords: (List<String>) -> Unit = {},
+    onUpdateTargetSpeedsByType: (Map<String, Int>) -> Unit = {},
+    onSetIconSetVariant: (com.example.data.model.IconSetVariant) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (!isUnlocked) {
@@ -999,14 +1006,151 @@ fun OperatorConsoleScreen(
                     }
                 }
             }
-            3 -> OperatorAdminTab(
-                uiState = uiState,
-                onClaimMainAdmin = onClaimMainAdmin,
-                onUpdateAdminCode = onUpdateAdminCode,
-                onGoogleSignIn = onGoogleSignIn,
-                onGoogleSignOut = onGoogleSignOut,
-                onAssignUserRole = onAssignUserRole
-            )
+            3 -> Column(modifier = Modifier.fillMaxSize()) {
+                AdminTargetTuningCard(
+                    uiState = uiState,
+                    onUpdateReactiveTriggerWords = onUpdateReactiveTriggerWords,
+                    onUpdateTargetSpeedsByType = onUpdateTargetSpeedsByType,
+                    onSetIconSetVariant = onSetIconSetVariant
+                )
+                Box(modifier = Modifier.weight(1f)) {
+                    OperatorAdminTab(
+                        uiState = uiState,
+                        onClaimMainAdmin = onClaimMainAdmin,
+                        onUpdateAdminCode = onUpdateAdminCode,
+                        onGoogleSignIn = onGoogleSignIn,
+                        onGoogleSignOut = onGoogleSignOut,
+                        onAssignUserRole = onAssignUserRole
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminTargetTuningCard(
+    uiState: RadarUiState,
+    onUpdateReactiveTriggerWords: (List<String>) -> Unit,
+    onUpdateTargetSpeedsByType: (Map<String, Int>) -> Unit,
+    onSetIconSetVariant: (com.example.data.model.IconSetVariant) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    var triggersDraft by remember(uiState.settings.reactiveTriggerWords) {
+        mutableStateOf(uiState.settings.reactiveTriggerWords.joinToString(", "))
+    }
+    val tunableTypes = remember {
+        listOf(
+            ThreatType.UAV,
+            ThreatType.REACTIVE_UAV,
+            ThreatType.CRUISE_MISSILE,
+            ThreatType.BALLISTIC,
+            ThreatType.CAB_GLIDE_BOMB,
+            ThreatType.AVIATION,
+            ThreatType.HELICOPTER
+        )
+    }
+    val speedDrafts = remember(uiState.settings.targetSpeedsByType) {
+        mutableStateMapOf<String, String>().apply {
+            for (t in tunableTypes) {
+                val value = uiState.settings.targetSpeedsByType[t.name] ?: t.estimatedSpeedKmh
+                put(t.name, value.toString())
+            }
+        }
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .testTag("admin_tuning_card"),
+        shape = RoundedCornerShape(14.dp),
+        color = RadarSurfaceElevated,
+        border = BorderStroke(1.dp, RadarBorderSubtle)
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clickable { expanded = !expanded }
+                    .testTag("admin_tuning_toggle"),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Налаштування типів цілей (швидкості, РБпЛА, значки)",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = TextPrimary
+                )
+                Text(
+                    text = if (expanded) "Згорнути" else "Відкрити",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = RadarCyan
+                )
+            }
+            if (expanded) {
+                OutlinedTextField(
+                    value = triggersDraft,
+                    onValueChange = { triggersDraft = it },
+                    label = { Text("Тригер-слова РБпЛА (через кому)") },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_reactive_triggers_input"),
+                    maxLines = 2
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    com.example.data.model.IconSetVariant.entries.forEach { variant ->
+                        FilterChip(
+                            selected = uiState.settings.iconSetVariant == variant,
+                            onClick = { onSetIconSetVariant(variant) },
+                            label = { Text(variant.labelUk, style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.testTag("admin_icon_set_${variant.name}")
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    tunableTypes.forEach { type ->
+                        OutlinedTextField(
+                            value = speedDrafts[type.name].orEmpty(),
+                            onValueChange = { raw ->
+                                speedDrafts[type.name] = raw.filter { ch -> ch.isDigit() }.take(5)
+                            },
+                            label = { Text("${type.shortCode} км/г") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .width(104.dp)
+                                .testTag("admin_speed_${type.name}")
+                        )
+                    }
+                }
+                Button(
+                    onClick = {
+                        val words = triggersDraft.split(',').map { it.trim().lowercase() }.filter { it.isNotBlank() }
+                        onUpdateReactiveTriggerWords(words)
+                        val speeds = speedDrafts.mapNotNull { (k, v) ->
+                            val num = v.toIntOrNull()
+                            if (num != null && num in 40..12000) k to num else null
+                        }.toMap()
+                        onUpdateTargetSpeedsByType(speeds)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_tuning_save_btn")
+                ) {
+                    Text("Зберегти параметри цілей")
+                }
+            }
         }
     }
 }

@@ -14,8 +14,11 @@ import com.example.data.geo.RaionBoundariesData
 import com.example.data.model.AlertScopeMode
 import com.example.data.model.AlertSettings
 import com.example.data.model.AlertSoundProfile
+import com.example.data.model.AnimationQuality
 import com.example.data.model.AppLanguage
+import com.example.data.model.DEFAULT_REACTIVE_TRIGGER_WORDS
 import com.example.data.model.HomeLocation
+import com.example.data.model.IconSetVariant
 import com.example.data.model.MapErrorReport
 import com.example.data.model.MapLayersConfig
 import com.example.data.model.MapThemeMode
@@ -99,6 +102,12 @@ class RadarSettingsStore(private val context: Context) {
         val COLORBLIND_MODE = booleanPreferencesKey("colorblind_mode")
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed_v1")
         val MIGRATED_CLEAN_REDESIGN_V6 = booleanPreferencesKey("migrated_clean_redesign_v6")
+        val MIGRATED_BORDERS_ONLY_V7 = booleanPreferencesKey("migrated_borders_only_v7")
+        val MAPTILER_API_KEY = stringPreferencesKey("maptiler_api_key")
+        val ANIMATION_QUALITY = stringPreferencesKey("animation_quality")
+        val ICON_SET_VARIANT = stringPreferencesKey("icon_set_variant")
+        val REACTIVE_TRIGGER_WORDS_JSON = stringPreferencesKey("reactive_trigger_words_json")
+        val TARGET_SPEEDS_JSON = stringPreferencesKey("target_speeds_by_type_json")
 
         val ALERT_SOUND_ENABLED = booleanPreferencesKey("alert_sound_enabled")
         val ALERT_VOICE_ENABLED = booleanPreferencesKey("alert_voice_enabled")
@@ -168,7 +177,25 @@ class RadarSettingsStore(private val context: Context) {
         }
 
         val isLightAppTheme = prefs[Keys.IS_LIGHT_APP_THEME] ?: false
-        val cleanV6 = prefs[Keys.MIGRATED_CLEAN_REDESIGN_V6] == true
+        val bordersOnlyV7 = prefs[Keys.MIGRATED_BORDERS_ONLY_V7] == true
+        val animQuality = prefs[Keys.ANIMATION_QUALITY]?.let { raw ->
+            runCatching { AnimationQuality.valueOf(raw) }.getOrNull()
+        } ?: AnimationQuality.FULL
+        val iconSetVariant = prefs[Keys.ICON_SET_VARIANT]?.let { raw ->
+            runCatching { IconSetVariant.valueOf(raw) }.getOrNull()
+        } ?: IconSetVariant.CLASSIC_BLACK
+        val reactiveWords = prefs[Keys.REACTIVE_TRIGGER_WORDS_JSON].orEmpty().let { raw ->
+            if (raw.isBlank()) DEFAULT_REACTIVE_TRIGGER_WORDS
+            else runCatching { json.decodeFromString<List<String>>(raw) }
+                .getOrDefault(DEFAULT_REACTIVE_TRIGGER_WORDS)
+                .filter { it.isNotBlank() }
+                .ifEmpty { DEFAULT_REACTIVE_TRIGGER_WORDS }
+        }
+        val targetSpeeds = prefs[Keys.TARGET_SPEEDS_JSON].orEmpty().let { raw ->
+            if (raw.isBlank()) emptyMap()
+            else runCatching { json.decodeFromString<Map<String, Int>>(raw) }.getOrDefault(emptyMap())
+        }
+        val mapTilerKey = prefs[Keys.MAPTILER_API_KEY].orEmpty().trim()
         RadarSettings(
             radarTitle = storedTitle,
             chatNickname = prefs[Keys.CHAT_NICKNAME].orEmpty(),
@@ -186,31 +213,36 @@ class RadarSettingsStore(private val context: Context) {
             savedPlaces = savedPlaces,
             appLanguage = appLanguage,
             economyModeEnabled = prefs[Keys.ECONOMY_MODE] ?: false,
-            isHudCollapsed = if (cleanV6) (prefs[Keys.HUD_COLLAPSED] ?: false) else false,
+            isHudCollapsed = if (bordersOnlyV7) (prefs[Keys.HUD_COLLAPSED] ?: false) else false,
             isLightAppTheme = isLightAppTheme,
             colorblindMode = prefs[Keys.COLORBLIND_MODE] ?: false,
             hasCompletedOnboarding = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
             lastSafeCheckInMillis = prefs[Keys.LAST_SAFE_CHECKIN_MILLIS]?.takeIf { it > 0L },
             lastSeenChangelogVersion = prefs[Keys.LAST_SEEN_CHANGELOG_VERSION] ?: 0,
+            mapTilerApiKey = mapTilerKey,
+            animationQuality = animQuality,
+            iconSetVariant = iconSetVariant,
+            reactiveTriggerWords = reactiveWords,
+            targetSpeedsByType = targetSpeeds,
             layers = MapLayersConfig(
-                showOsmBaseMap = if (cleanV6) (prefs[Keys.LAYER_OSM_BASEMAP] ?: true) else true,
-                showSatelliteBase = prefs[Keys.LAYER_SATELLITE_BASE] ?: false,
+                showOsmBaseMap = if (bordersOnlyV7) (prefs[Keys.LAYER_OSM_BASEMAP] ?: false) else false,
+                showSatelliteBase = false,
                 showNationalBorder = prefs[Keys.LAYER_NATIONAL] ?: true,
                 showOblastBorders = prefs[Keys.LAYER_OBLASTS] ?: true,
                 showRaionBorders = prefs[Keys.LAYER_RAIONS] ?: true,
-                showCityBoundaries = prefs[Keys.LAYER_CITY_BORDERS] ?: false,
+                showCityBoundaries = false,
                 showCityLabels = prefs[Keys.LAYER_CITY_LABELS] ?: true,
-                showRiversAndGrid = prefs[Keys.LAYER_RIVERS_GRID] ?: true,
-                showHighways = prefs[Keys.LAYER_HIGHWAYS] ?: false,
-                showApproachCorridors = prefs[Keys.LAYER_APPROACH_CORRIDORS] ?: false,
+                showRiversAndGrid = false,
+                showHighways = false,
+                showApproachCorridors = false,
                 showTrajectoryVectors = prefs[Keys.LAYER_VECTORS] ?: true,
                 showAlertFills = prefs[Keys.LAYER_ALERT_FILLS] ?: false,
                 showPredictionCones = prefs[Keys.LAYER_PREDICTION_CONES] ?: true,
                 isLightMapTheme = isLightAppTheme,
                 isVirazhMode = false,
                 showVirazhFormulas = false,
-                showWeeklyHeatmap = prefs[Keys.LAYER_WEEKLY_HEATMAP] ?: false,
-                themeMode = if (cleanV6) themeMode else MapThemeMode.DARK_TACTICAL,
+                showWeeklyHeatmap = false,
+                themeMode = if (isLightAppTheme) MapThemeMode.DARK_TACTICAL else MapThemeMode.DARK_TACTICAL,
                 showAlertRadiusRing = prefs[Keys.LAYER_ALERT_RADIUS_RING] ?: true,
                 showShelters = prefs[Keys.LAYER_SHELTERS] ?: false
             ),
@@ -531,6 +563,49 @@ class RadarSettingsStore(private val context: Context) {
         context.radarDataStore.edit { prefs ->
             prefs[Keys.ONBOARDING_COMPLETED] = true
             prefs[Keys.MIGRATED_CLEAN_REDESIGN_V6] = true
+            prefs[Keys.MIGRATED_BORDERS_ONLY_V7] = true
+        }
+    }
+
+    suspend fun updateMapTilerApiKey(apiKey: String) {
+        context.radarDataStore.edit { prefs ->
+            val clean = apiKey.trim().take(128)
+            prefs[Keys.MAPTILER_API_KEY] = clean
+            if (clean.isNotEmpty()) {
+                prefs[Keys.LAYER_OSM_BASEMAP] = true
+            }
+            prefs[Keys.MIGRATED_BORDERS_ONLY_V7] = true
+        }
+    }
+
+    suspend fun updateAnimationQuality(quality: AnimationQuality) {
+        context.radarDataStore.edit { prefs ->
+            prefs[Keys.ANIMATION_QUALITY] = quality.name
+            prefs[Keys.ANIMATE_TARGET_MOTION] = quality != AnimationQuality.OFF
+        }
+    }
+
+    suspend fun updateIconSetVariant(variant: IconSetVariant) {
+        context.radarDataStore.edit { prefs ->
+            prefs[Keys.ICON_SET_VARIANT] = variant.name
+        }
+    }
+
+    suspend fun updateReactiveTriggerWords(words: List<String>) {
+        val cleaned = words.map { it.trim().lowercase() }.filter { it.isNotBlank() }.distinct().take(60)
+        context.radarDataStore.edit { prefs ->
+            prefs[Keys.REACTIVE_TRIGGER_WORDS_JSON] = json.encodeToString(
+                cleaned.ifEmpty { DEFAULT_REACTIVE_TRIGGER_WORDS }
+            )
+        }
+    }
+
+    suspend fun updateTargetSpeedsByType(speeds: Map<String, Int>) {
+        val sanitized = speeds.mapNotNull { (k, v) ->
+            if (k.isBlank() || v !in 40..12000) null else k to v
+        }.toMap()
+        context.radarDataStore.edit { prefs ->
+            prefs[Keys.TARGET_SPEEDS_JSON] = json.encodeToString(sanitized)
         }
     }
 
@@ -621,12 +696,22 @@ class RadarSettingsStore(private val context: Context) {
                 prefs[Keys.MIGRATED_GREEN_FAST_V5] = true
             }
             if (prefs[Keys.MIGRATED_CLEAN_REDESIGN_V6] != true) {
-                prefs[Keys.LAYER_OSM_BASEMAP] = true
                 prefs[Keys.LAYER_VIRAZH_FORMULAS] = false
                 prefs[Keys.LAYER_VIRAZH_MODE] = false
                 prefs[Keys.MAP_THEME_MODE] = MapThemeMode.DARK_TACTICAL.name
                 prefs[Keys.HUD_COLLAPSED] = false
                 prefs[Keys.MIGRATED_CLEAN_REDESIGN_V6] = true
+            }
+            if (prefs[Keys.MIGRATED_BORDERS_ONLY_V7] != true) {
+                prefs[Keys.LAYER_OSM_BASEMAP] = false
+                prefs[Keys.LAYER_SATELLITE_BASE] = false
+                prefs[Keys.LAYER_RIVERS_GRID] = false
+                prefs[Keys.LAYER_HIGHWAYS] = false
+                prefs[Keys.LAYER_WEEKLY_HEATMAP] = false
+                prefs[Keys.LAYER_NATIONAL] = true
+                prefs[Keys.LAYER_RAIONS] = true
+                prefs[Keys.LAYER_OBLASTS] = true
+                prefs[Keys.MIGRATED_BORDERS_ONLY_V7] = true
             }
         }
     }

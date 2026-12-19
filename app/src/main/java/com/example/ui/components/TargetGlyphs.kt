@@ -20,6 +20,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.data.model.IconSetVariant
 import com.example.data.model.ThreatType
 import com.example.ui.theme.CbAviation
 import com.example.ui.theme.CbBallistic
@@ -39,17 +40,30 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
+val TargetBlackFill = Color(0xFF0B0E14)
+
 /**
- * Resolves the canonical threat color for standard or colorblind (Okabe-Ito) mode.
+ * Only cruise missiles, ballistic missiles, and glide bombs (KAB) keep their original color
+ * in the default black icon set. All other target types render in crisp black with light casing.
+ */
+fun shouldKeepOriginalThreatColor(type: ThreatType): Boolean {
+    return type == ThreatType.BALLISTIC ||
+        type == ThreatType.CRUISE_MISSILE ||
+        type == ThreatType.CAB_GLIDE_BOMB
+}
+
+/**
+ * Resolves the canonical threat accent color for trails, reticles, rings, and legend badges.
+ * Uses original colors for BALLISTIC, CRUISE_MISSILE, and CAB_GLIDE_BOMB.
  */
 fun resolveThreatColor(type: ThreatType, colorblindMode: Boolean): Color {
     return if (colorblindMode) {
         when (type) {
             ThreatType.BALLISTIC -> CbBallistic
             ThreatType.CRUISE_MISSILE -> CbCruiseMissile
-            ThreatType.AVIATION -> CbAviation
+            ThreatType.AVIATION, ThreatType.HELICOPTER -> CbAviation
             ThreatType.CAB_GLIDE_BOMB -> CbCab
-            ThreatType.UAV -> CbUav
+            ThreatType.REACTIVE_UAV, ThreatType.UAV -> CbUav
             ThreatType.RECON_DRONE -> CbRecon
             else -> CbUnknown
         }
@@ -57,12 +71,30 @@ fun resolveThreatColor(type: ThreatType, colorblindMode: Boolean): Color {
         when (type) {
             ThreatType.BALLISTIC -> ThreatBallisticRed
             ThreatType.CRUISE_MISSILE -> ThreatMissileOrange
-            ThreatType.AVIATION -> ThreatAviationPurple
+            ThreatType.AVIATION, ThreatType.HELICOPTER -> ThreatAviationPurple
             ThreatType.CAB_GLIDE_BOMB -> ThreatCabBlue
-            ThreatType.UAV -> ThreatUavAmber
+            ThreatType.REACTIVE_UAV, ThreatType.UAV -> ThreatUavAmber
             ThreatType.RECON_DRONE -> ThreatReconTeal
             else -> TextSecondary
         }
+    }
+}
+
+/**
+ * Resolves the actual silhouette fill color according to the active [iconSetVariant].
+ * In [IconSetVariant.CLASSIC_BLACK], ONLY missiles, ballistics, and KABs keep their color;
+ * every other threat renders in deep black for instant silhouette recognition.
+ */
+fun resolveIconFillColor(
+    type: ThreatType,
+    colorblindMode: Boolean,
+    iconSetVariant: IconSetVariant
+): Color {
+    val accent = resolveThreatColor(type, colorblindMode)
+    return when (iconSetVariant) {
+        IconSetVariant.CLASSIC_BLACK -> if (shouldKeepOriginalThreatColor(type)) accent else TargetBlackFill
+        IconSetVariant.HIGH_CONTRAST_OUTLINE -> if (shouldKeepOriginalThreatColor(type)) accent else Color(0xFF141821)
+        IconSetVariant.TACTICAL_FILLED -> accent
     }
 }
 
@@ -209,21 +241,31 @@ fun DrawScope.drawCleanTargetIcon(
     isSatelliteMap: Boolean,
     isUnconfirmed: Boolean,
     colorblindMode: Boolean,
-    dashedStrokeEffect: PathEffect
+    dashedStrokeEffect: PathEffect,
+    iconSetVariant: IconSetVariant = IconSetVariant.CLASSIC_BLACK
 ) {
+    val isColoredException = shouldKeepOriginalThreatColor(threatType)
+    val isBlackIcon = iconSetVariant != IconSetVariant.TACTICAL_FILLED && !isColoredException
+    val fillBaseColor = when {
+        isBlackIcon && iconSetVariant == IconSetVariant.HIGH_CONTRAST_OUTLINE -> Color(0xFF141821)
+        isBlackIcon -> TargetBlackFill
+        else -> color
+    }
     val casingColor = when {
+        isBlackIcon && !isLightMap -> Color(0xFFF8FAFC)
+        isBlackIcon && isLightMap -> Color(0xFFFFFFFF)
         isSatelliteMap -> Color(0xEB070C14)
         isLightMap -> Color(0xF5FFFFFF)
         else -> Color(0xE8060A12)
     }
-    val shadowColor = Color(0x68000000)
-    val fillAlpha = (if (isUnconfirmed) 0.56f else 1.0f) * alpha
-    val effectiveFill = color.copy(alpha = fillAlpha)
+    val shadowColor = Color(0x78000000)
+    val fillAlpha = (if (isUnconfirmed) 0.58f else 1.0f) * alpha
+    val effectiveFill = fillBaseColor.copy(alpha = fillAlpha)
 
     // Dashed outer halo specifically for estimated/unconfirmed positions
     if (isUnconfirmed) {
         drawCircle(
-            color = color.copy(alpha = 0.68f * alpha),
+            color = (if (isBlackIcon && !isLightMap) Color(0xFFE2E8F0) else color).copy(alpha = 0.68f * alpha),
             radius = 20.5f * scale.coerceAtMost(1.35f),
             center = center,
             style = Stroke(width = 1.6f, pathEffect = dashedStrokeEffect)
@@ -237,21 +279,25 @@ fun DrawScope.drawCleanTargetIcon(
     }) {
         val bodyPath = buildThreatSilhouettePath(threatType)
 
-        // 1. Soft drop shadow offset downward for figure-ground separation over satellite/streets
+        // 1. Soft drop shadow offset downward for crisp figure-ground pop on light & dark borders
         withTransform({ translate(left = 0f, top = 2.0f) }) {
             drawPath(
                 path = bodyPath,
-                color = shadowColor.copy(alpha = 0.42f * alpha),
+                color = shadowColor.copy(alpha = 0.44f * alpha),
                 style = Stroke(width = 5.4f, cap = StrokeCap.Round, join = StrokeJoin.Round)
             )
             drawPath(path = bodyPath, color = shadowColor.copy(alpha = 0.34f * alpha))
         }
 
-        // 2. High-contrast casing outline
+        // 2. High-contrast casing outline (white halo around black targets on dark map!)
         drawPath(
             path = bodyPath,
-            color = casingColor.copy(alpha = 0.94f * alpha),
-            style = Stroke(width = 3.8f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            color = casingColor.copy(alpha = if (isBlackIcon) 0.96f * alpha else 0.94f * alpha),
+            style = Stroke(
+                width = if (iconSetVariant == IconSetVariant.HIGH_CONTRAST_OUTLINE && isBlackIcon) 4.4f else 3.6f,
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round
+            )
         )
 
         // 3. Main silhouette fill (solid for confirmed, semi-transparent for estimated)
@@ -260,27 +306,44 @@ fun DrawScope.drawCleanTargetIcon(
         // 4. Crisp inner highlight / border
         drawPath(
             path = bodyPath,
-            color = if (isLightMap && !isSatelliteMap) casingColor.copy(alpha = 0.85f * alpha) else Color.White.copy(alpha = 0.42f * alpha),
+            color = when {
+                isBlackIcon -> Color.White.copy(alpha = 0.55f * alpha)
+                isLightMap && !isSatelliteMap -> casingColor.copy(alpha = 0.85f * alpha)
+                else -> Color.White.copy(alpha = 0.42f * alpha)
+            },
             style = Stroke(width = 0.9f, cap = StrokeCap.Round, join = StrokeJoin.Round)
         )
 
         // 5. Distinct inner mark for immediate shape/colorblind recognition
-        val innerColor = if (isLightMap && !isSatelliteMap) Color(0xD80B1220) else Color(0xE0050911)
+        val innerContrast = if (isBlackIcon) Color(0xF0FFFFFF) else if (isLightMap && !isSatelliteMap) Color(0xD80B1220) else Color(0xE0050911)
         when (threatType) {
             ThreatType.UAV -> {
-                // Center fuselage spine
-                drawLine(innerColor, Offset(0f, -6.5f), Offset(0f, 5.2f), strokeWidth = 1.6f, cap = StrokeCap.Round)
+                // Center fuselage spine (delta piston Shahed)
+                drawLine(innerContrast, Offset(0f, -6.5f), Offset(0f, 5.2f), strokeWidth = 1.6f, cap = StrokeCap.Round)
                 if (colorblindMode) {
-                    drawCircle(Color.White.copy(alpha = 0.9f * alpha), radius = 1.9f, center = Offset(0f, 1.5f))
+                    drawCircle(Color.White.copy(alpha = 0.92f * alpha), radius = 1.9f, center = Offset(0f, 1.5f))
                 }
             }
+            ThreatType.REACTIVE_UAV -> {
+                // Jet intake / nozzle flare mark so reactive UAV is unmistakable from piston Shahed
+                drawLine(innerContrast, Offset(0f, -9.5f), Offset(0f, 7.2f), strokeWidth = 1.4f, cap = StrokeCap.Round)
+                drawCircle(Color.White.copy(alpha = 0.96f * alpha), radius = 1.8f, center = Offset(0f, 9.8f))
+                drawLine(Color.White.copy(alpha = 0.86f * alpha), Offset(-2.6f, 10.6f), Offset(-1.2f, 13.8f), strokeWidth = 1.3f, cap = StrokeCap.Round)
+                drawLine(Color.White.copy(alpha = 0.86f * alpha), Offset(2.6f, 10.6f), Offset(1.2f, 13.8f), strokeWidth = 1.3f, cap = StrokeCap.Round)
+            }
+            ThreatType.HELICOPTER -> {
+                // Crossed main rotor blades + tail rotor tick
+                drawLine(innerContrast, Offset(-9.5f, -3.5f), Offset(9.5f, 3.5f), strokeWidth = 1.5f, cap = StrokeCap.Round)
+                drawLine(innerContrast, Offset(-9.5f, 3.5f), Offset(9.5f, -3.5f), strokeWidth = 1.5f, cap = StrokeCap.Round)
+                drawCircle(Color.White.copy(alpha = 0.95f * alpha), radius = 1.7f, center = Offset(0f, 0f))
+            }
             ThreatType.RECON_DRONE -> {
-                drawCircle(Color.White.copy(alpha = 0.9f * alpha), radius = 2.0f, center = Offset(0f, -1.5f))
+                drawCircle(Color.White.copy(alpha = 0.92f * alpha), radius = 2.0f, center = Offset(0f, -1.5f))
             }
             ThreatType.CRUISE_MISSILE -> {
                 drawLine(Color.White.copy(alpha = 0.85f * alpha), Offset(0f, -8.5f), Offset(0f, 7.5f), strokeWidth = 1.2f, cap = StrokeCap.Round)
                 if (colorblindMode) {
-                    drawLine(innerColor, Offset(-3.5f, 1.2f), Offset(3.5f, 1.2f), strokeWidth = 1.8f, cap = StrokeCap.Round)
+                    drawLine(innerContrast, Offset(-3.5f, 1.2f), Offset(3.5f, 1.2f), strokeWidth = 1.8f, cap = StrokeCap.Round)
                 }
             }
             ThreatType.BALLISTIC -> {
@@ -292,11 +355,11 @@ fun DrawScope.drawCleanTargetIcon(
             }
             ThreatType.AVIATION -> {
                 // Cockpit canopy mark
-                drawLine(Color.White.copy(alpha = 0.88f * alpha), Offset(0f, -7.0f), Offset(0f, -2.5f), strokeWidth = 2.0f, cap = StrokeCap.Round)
+                drawLine(Color.White.copy(alpha = 0.90f * alpha), Offset(0f, -7.0f), Offset(0f, -2.5f), strokeWidth = 2.0f, cap = StrokeCap.Round)
             }
             ThreatType.CAB_GLIDE_BOMB -> {
-                // Inner diamond / cross
-                drawCircle(innerColor, radius = 2.2f, center = Offset(0f, 0f))
+                // Inner diamond / dot
+                drawCircle(innerContrast, radius = 2.2f, center = Offset(0f, 0f))
                 if (colorblindMode) {
                     drawCircle(Color.White.copy(alpha = 0.92f * alpha), radius = 1.1f, center = Offset(0f, 0f))
                 }
@@ -310,8 +373,24 @@ fun DrawScope.drawCleanTargetIcon(
 
 private fun buildThreatSilhouettePath(threatType: ThreatType): Path {
     return when (threatType) {
+        ThreatType.REACTIVE_UAV -> Path().apply {
+            // Sharp swept reactive dart with narrow fuselage & jet nozzle tail (unmistakable vs Shahed)
+            moveTo(0f, -15.8f)
+            lineTo(2.4f, -7.0f)
+            lineTo(10.8f, 5.2f)
+            lineTo(9.4f, 8.2f)
+            lineTo(3.2f, 4.4f)
+            lineTo(2.8f, 11.4f)
+            lineTo(0f, 9.2f)
+            lineTo(-2.8f, 11.4f)
+            lineTo(-3.2f, 4.4f)
+            lineTo(-9.4f, 8.2f)
+            lineTo(-10.8f, 5.2f)
+            lineTo(-2.4f, -7.0f)
+            close()
+        }
         ThreatType.UAV -> Path().apply {
-            // Iconic Shahed / delta wing silhouette
+            // Iconic piston Shahed / broad delta wing silhouette
             moveTo(0f, -13.0f)
             lineTo(12.2f, 8.8f)
             lineTo(4.2f, 6.2f)
@@ -320,6 +399,23 @@ private fun buildThreatSilhouettePath(threatType: ThreatType): Path {
             lineTo(-1.8f, 10.2f)
             lineTo(-4.2f, 6.2f)
             lineTo(-12.2f, 8.8f)
+            close()
+        }
+        ThreatType.HELICOPTER -> Path().apply {
+            // Compact helicopter fuselage + tail boom + tail stabilizer
+            moveTo(0f, -10.8f)
+            lineTo(4.2f, -6.2f)
+            lineTo(4.8f, 0.2f)
+            lineTo(2.0f, 3.8f)
+            lineTo(1.6f, 11.0f)
+            lineTo(4.6f, 12.6f)
+            lineTo(4.2f, 14.0f)
+            lineTo(-4.2f, 14.0f)
+            lineTo(-4.6f, 12.6f)
+            lineTo(-1.6f, 11.0f)
+            lineTo(-2.0f, 3.8f)
+            lineTo(-4.8f, 0.2f)
+            lineTo(-4.2f, -6.2f)
             close()
         }
         ThreatType.RECON_DRONE -> Path().apply {
@@ -511,6 +607,7 @@ fun TargetLegendGlyph(
     isUnconfirmed: Boolean = false,
     headingDeg: Float = 0f,
     glyphSize: Dp = 32.dp,
+    iconSetVariant: IconSetVariant = IconSetVariant.CLASSIC_BLACK,
     modifier: Modifier = Modifier
 ) {
     val color = resolveThreatColor(threatType, colorblindMode)
@@ -530,7 +627,8 @@ fun TargetLegendGlyph(
             isSatelliteMap = false,
             isUnconfirmed = isUnconfirmed,
             colorblindMode = colorblindMode,
-            dashedStrokeEffect = dashed
+            dashedStrokeEffect = dashed,
+            iconSetVariant = iconSetVariant
         )
     }
 }

@@ -62,8 +62,9 @@ object TrackingConfig {
         isReactiveUav: Boolean = false,
         isHighSpeed: Boolean = false
     ): Double = when {
-        threatType == ThreatType.UAV && (isReactiveUav || isHighSpeed) -> REACTIVE_UAV_MAX_SPEED_KMH
+        threatType == ThreatType.REACTIVE_UAV || (threatType == ThreatType.UAV && (isReactiveUav || isHighSpeed)) -> REACTIVE_UAV_MAX_SPEED_KMH
         threatType == ThreatType.UAV -> DEFAULT_UAV_MAX_SPEED_KMH
+        threatType == ThreatType.HELICOPTER -> 360.0
         threatType == ThreatType.RECON_DRONE -> RECON_DRONE_MAX_SPEED_KMH
         threatType == ThreatType.CRUISE_MISSILE -> CRUISE_MISSILE_MAX_SPEED_KMH
         threatType == ThreatType.CAB_GLIDE_BOMB -> CAB_MAX_SPEED_KMH
@@ -76,12 +77,13 @@ object TrackingConfig {
         threatType: ThreatType,
         isReactiveUav: Boolean = false
     ): Int = when {
-        threatType == ThreatType.UAV && isReactiveUav -> 360
+        threatType == ThreatType.REACTIVE_UAV || (threatType == ThreatType.UAV && isReactiveUav) -> 380
         threatType == ThreatType.UAV -> 165
+        threatType == ThreatType.HELICOPTER -> 240
         threatType == ThreatType.RECON_DRONE -> 115
-        threatType == ThreatType.CRUISE_MISSILE -> 840
-        threatType == ThreatType.CAB_GLIDE_BOMB -> 620
-        threatType == ThreatType.AVIATION -> 920
+        threatType == ThreatType.CRUISE_MISSILE -> 850
+        threatType == ThreatType.CAB_GLIDE_BOMB -> 640
+        threatType == ThreatType.AVIATION -> 950
         threatType == ThreatType.BALLISTIC -> 3600
         else -> 165
     }
@@ -97,6 +99,19 @@ data class FusionResult(
 )
 
 object TargetGeoParser {
+
+    @Volatile
+    private var dynamicReactiveTriggerWords: List<String> =
+        com.example.data.model.DEFAULT_REACTIVE_TRIGGER_WORDS
+
+    fun setReactiveTriggerWords(words: List<String>) {
+        val cleaned = words.map { it.trim().lowercase() }.filter { it.isNotBlank() }.distinct()
+        dynamicReactiveTriggerWords = cleaned.ifEmpty {
+            com.example.data.model.DEFAULT_REACTIVE_TRIGGER_WORDS
+        }
+    }
+
+    fun getReactiveTriggerWords(): List<String> = dynamicReactiveTriggerWords
 
     private val quantityRegex = Regex(
         """(?<![:\d.])(?:до\s+)?(\d{1,2})\s*[xх×]?\s*(?:бпла|бплa|шахед|шахід|дрон|ракет|каб|цел|ціл)""",
@@ -637,11 +652,8 @@ object TargetGeoParser {
             "вибух", "вибухи", "взрыв", "взрывы", "приліт", "прильот", "прильоти", "прилет",
             "влучання", "попадание"
         )
-        val parsedReactiveUav = containsAny(
-            lower,
-            "рбпла", "р-бпла", "реактивний бпла", "реактивні бпла", "реактивних бпла",
-            "реактивний дрон", "реактивні дрони", "реактивних дронів", "реактивний шахед"
-        )
+        val parsedReactiveUav = rawThreatType == ThreatType.REACTIVE_UAV ||
+            dynamicReactiveTriggerWords.any { token -> token.isNotBlank() && lower.contains(token) }
         val parsedHighSpeed = rawThreatType == ThreatType.BALLISTIC || containsAny(
             lower,
             "високошвидкісн", "высокоскоростн", "швидкісна ціль", "швидкісні цілі",
@@ -1022,10 +1034,14 @@ object TargetGeoParser {
 
         val hasBallistic = containsAny(lower, "балістик", "баллистик", "іскандер", "искандер", "кинжал", "кинджал", "х-47", "циркон", "с-300", "с-400", "високошвидкісн", "высокоскоростн", "швидкісна ціль", "швидкісні цілі", "быстрая цель", "скоростная цель")
         val hasMissile = containsAny(lower, "крилата ракета", "крылатая ракета", "крилаті ракети", "крылатые ракеты", "калібр", "калибр", "х-101", "х-59", "х-69", "х-22", "х-32", "х-555", "онікс", "оникс", "ракета", "ракети", "ракеты", "ракетна небезпека", "ракетная опасность", "пуск ракет")
+        val hasHelicopter = containsAny(lower, "вертоліт", "вертолёт", "вертолет", "гвинтокрил", "гелікоптер", "мі-8", "ми-8", "мі-24", "ми-24", "ка-52")
         val hasAviation = containsAny(lower, "міг-31", "миг-31", "ту-95", "ту-22", "су-34", "су-35", "тактичної авіації", "тактической авиации", "зліт", "взлет")
         val hasCab = containsAny(lower, "каб", "умпб", "пуски каб", "авіабомб", "авиабомб")
         val hasRecon = containsAny(lower, "розвід", "развед", "орлан", "zala", "суперкам", "supercam", "ланцет")
-        val hasUav = containsAny(lower, "рбпла", "р-бпла", "реактивний бпла", "реактивні бпла", "реактивних бпла", "реактивний дрон", "бпла", "бплa", "шахед", "шахід", "shahed", "мопед", "герань", "ударний дрон", "ударный дрон", "безпілот", "беспилот", "дроны", "дрони", "дрон")
+        val hasReactiveUav = dynamicReactiveTriggerWords.any { token ->
+            token.isNotBlank() && lower.contains(token)
+        }
+        val hasUav = containsAny(lower, "бпла", "бплa", "шахед", "шахід", "shahed", "мопед", "герань", "ударний дрон", "ударный дрон", "безпілот", "беспилот", "дроны", "дрони", "дрон")
         val hasExplicitAirAlert = containsAny(
             lower,
             "повітряна тривога", "повітряної тривоги", "повітряну тривогу",
@@ -1047,6 +1063,8 @@ object TargetGeoParser {
             hasMissile -> ThreatType.CRUISE_MISSILE
             hasCab -> ThreatType.CAB_GLIDE_BOMB
             hasExplicitAirAlert -> ThreatType.AIR_ALERT
+            hasHelicopter -> ThreatType.HELICOPTER
+            hasReactiveUav -> ThreatType.REACTIVE_UAV
             hasRecon -> ThreatType.RECON_DRONE
             hasUav -> ThreatType.UAV
             hasAviation -> ThreatType.AVIATION
@@ -1730,6 +1748,8 @@ object TargetGeoParser {
                 } else {
                     computed.coerceIn(95, 320)
                 }
+                ThreatType.REACTIVE_UAV -> computed.coerceIn(240, 620)
+                ThreatType.HELICOPTER -> computed.coerceIn(120, 360)
                 ThreatType.RECON_DRONE -> computed.coerceIn(65, 210)
                 ThreatType.CRUISE_MISSILE -> computed.coerceIn(550, 1150)
                 ThreatType.CAB_GLIDE_BOMB -> computed.coerceIn(400, 900)
@@ -2307,7 +2327,9 @@ object TargetGeoParser {
         ThreatType.AIR_ALERT,
         ThreatType.CAB_GLIDE_BOMB,
         ThreatType.AVIATION -> RegionAlertState.CRITICAL
-        ThreatType.UAV -> RegionAlertState.WARNING
+        ThreatType.UAV,
+        ThreatType.REACTIVE_UAV,
+        ThreatType.HELICOPTER -> RegionAlertState.WARNING
         ThreatType.RECON_DRONE -> RegionAlertState.WATCH
         else -> RegionAlertState.CLEAR
     }

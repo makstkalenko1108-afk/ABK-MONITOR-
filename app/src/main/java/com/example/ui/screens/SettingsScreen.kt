@@ -144,6 +144,9 @@ fun SettingsScreen(
     onGoogleSignOut: () -> Unit = {},
     onSetLightAppTheme: (Boolean) -> Unit = {},
     onSetColorblindMode: (Boolean) -> Unit = {},
+    onSetMapTilerApiKey: (String) -> Unit = {},
+    onSetAnimationQuality: (com.example.data.model.AnimationQuality) -> Unit = {},
+    onSetIconSetVariant: (com.example.data.model.IconSetVariant) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val settings = uiState.settings
@@ -152,6 +155,7 @@ fun SettingsScreen(
     val context = LocalContext.current
     var nicknameDraft by remember(settings.chatNickname) { mutableStateOf(settings.chatNickname) }
     var titleDraft by remember(settings.radarTitle) { mutableStateOf(settings.radarTitle) }
+    var mapTilerKeyDraft by remember(settings.mapTilerApiKey) { mutableStateOf(settings.mapTilerApiKey) }
     var showImportDialog by remember { mutableStateOf(false) }
     var showExportDialog by remember { mutableStateOf<String?>(null) }
     var showHomePicker by remember { mutableStateOf(false) }
@@ -460,7 +464,55 @@ fun SettingsScreen(
             title = "Тема мапи, економія та мова",
             icon = Icons.Default.Palette
         ) {
-            Text("Оформлення мапи", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+            Text("Вигляд мапи", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Залишено лише чисті межі районів і країни (без поділу Києва на райони). За бажанням додайте власний ключ MapTiler нижче.",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedTextField(
+                value = mapTilerKeyDraft,
+                onValueChange = { mapTilerKeyDraft = it },
+                label = { Text("API-ключ MapTiler (необов'язково)") },
+                placeholder = { Text("Вставте ключ, обмежений по домену") },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_maptiler_key_input"),
+                supportingText = {
+                    Text(
+                        "Ключ зберігається локально. Обмежуйте його по HTTP referrer у кабінеті MapTiler. Attribution: © MapTiler © OpenStreetMap contributors.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary
+                    )
+                }
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { onSetMapTilerApiKey(mapTilerKeyDraft) },
+                    modifier = Modifier.testTag("settings_maptiler_save_btn")
+                ) {
+                    Text("Зберегти ключ")
+                }
+                if (settings.mapTilerApiKey.isNotBlank()) {
+                    OutlinedButton(
+                        onClick = {
+                            mapTilerKeyDraft = ""
+                            onSetMapTilerApiKey("")
+                        },
+                        modifier = Modifier.testTag("settings_maptiler_clear_btn")
+                    ) {
+                        Text("Очистити")
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            Text("Набір значків цілей", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
             Spacer(modifier = Modifier.height(6.dp))
             Row(
                 modifier = Modifier
@@ -468,18 +520,43 @@ fun SettingsScreen(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                MapThemeMode.entries.forEach { mode ->
+                com.example.data.model.IconSetVariant.entries.forEach { variant ->
                     FilterChip(
-                        selected = settings.layers.themeMode == mode,
-                        onClick = { onSetMapThemeMode(mode) },
-                        label = { Text(mode.labelUk, style = MaterialTheme.typography.labelMedium) },
+                        selected = settings.iconSetVariant == variant,
+                        onClick = { onSetIconSetVariant(variant) },
+                        label = { Text(variant.labelUk, style = MaterialTheme.typography.labelMedium) },
                         colors = FilterChipDefaults.filterChipColors(
                             containerColor = RadarSurface,
                             selectedContainerColor = RadarCyan.copy(alpha = 0.22f),
                             labelColor = TextSecondary,
                             selectedLabelColor = TextPrimary
                         ),
-                        modifier = Modifier.testTag("settings_theme_${mode.name}")
+                        modifier = Modifier.testTag("settings_icon_set_${variant.name}")
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            Text("Якість анімації польоту", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                com.example.data.model.AnimationQuality.entries.forEach { quality ->
+                    FilterChip(
+                        selected = settings.animationQuality == quality,
+                        onClick = { onSetAnimationQuality(quality) },
+                        label = { Text(quality.labelUk, style = MaterialTheme.typography.labelMedium) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = RadarSurface,
+                            selectedContainerColor = RadarGreen.copy(alpha = 0.22f),
+                            labelColor = TextSecondary,
+                            selectedLabelColor = TextPrimary
+                        ),
+                        modifier = Modifier.testTag("settings_anim_quality_${quality.name}")
                     )
                 }
             }

@@ -604,7 +604,7 @@ class TargetGeoParserTest {
         assertEquals(ThreatType.CAB_GLIDE_BOMB, kabMsg.threatType)
         assertEquals(ThreatType.AVIATION, aviationMsg.threatType)
         assertEquals(ThreatType.UAV, uavMsg.threatType)
-        assertEquals(ThreatType.UAV, reactiveUavMsg.threatType)
+        assertEquals(ThreatType.REACTIVE_UAV, reactiveUavMsg.threatType)
 
         val fusion = TargetGeoParser.fuseTargets(
             messages = listOf(kabMsg, aviationMsg, uavMsg, reactiveUavMsg),

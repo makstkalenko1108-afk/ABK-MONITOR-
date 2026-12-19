@@ -65,6 +65,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import com.example.data.geo.GeoMath
 import com.example.data.geo.LatLon
+import com.example.data.model.IconSetVariant
 import com.example.data.model.RadarTarget
 import com.example.data.model.ThreatType
 import com.example.ui.theme.LocalIsLightTheme
@@ -82,6 +83,7 @@ import kotlin.math.roundToInt
 @Composable
 fun IconLegendDialog(
     colorblindMode: Boolean,
+    iconSetVariant: IconSetVariant = IconSetVariant.CLASSIC_BLACK,
     onDismiss: () -> Unit
 ) {
     val isLight = LocalIsLightTheme.current
@@ -130,12 +132,14 @@ fun IconLegendDialog(
                 HorizontalDivider(color = cs.outline.copy(alpha = 0.35f))
 
                 val items = listOf(
-                    ThreatType.UAV to "Шахед / ударний БпЛА",
+                    ThreatType.UAV to "Шахед / поршневий БпЛА",
+                    ThreatType.REACTIVE_UAV to "РБпЛА (реактивний БпЛА)",
                     ThreatType.RECON_DRONE to "Розвідувальний БпЛА",
-                    ThreatType.CRUISE_MISSILE to "Крилата ракета",
-                    ThreatType.BALLISTIC to "Балістична ракета",
+                    ThreatType.CRUISE_MISSILE to "Крилата ракета (кольорова)",
+                    ThreatType.BALLISTIC to "Балістична ракета (кольорова)",
+                    ThreatType.CAB_GLIDE_BOMB to "КАБ / авіабомба (кольорова)",
                     ThreatType.AVIATION to "Авіація / літак",
-                    ThreatType.CAB_GLIDE_BOMB to "КАБ (авіабомба)",
+                    ThreatType.HELICOPTER to "Вертоліт",
                     ThreatType.INFO to "Невідома ціль"
                 )
 
@@ -158,7 +162,8 @@ fun IconLegendDialog(
                                 threatType = type,
                                 colorblindMode = colorblindMode,
                                 isLightSurface = isLight,
-                                glyphSize = 30.dp
+                                glyphSize = 30.dp,
+                                iconSetVariant = iconSetVariant
                             )
                         }
                         Text(
@@ -204,6 +209,11 @@ fun IconLegendDialog(
                         modifier = Modifier.padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
+                        Text(
+                            text = "Ракети, балістика та КАБи залишаються кольоровими, інші цілі — чорні з білою обводкою для миттєвого контрасту.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant
+                        )
                         Text(
                             text = "Кільце свіжості: чим коротша й тьмяніша дуга навколо цілі — тим старші дані.",
                             style = MaterialTheme.typography.bodySmall,
@@ -470,8 +480,8 @@ fun OnboardingOverlay(
             ),
             Triple(
                 Icons.Outlined.Layers,
-                "Супутник, вулиці та укриття",
-                "Масштабуйте карту аж до рівня вулиць і будинків. У меню шарів можна перемкнути світлу, темну або супутникову карту та увімкнути укриття."
+                "Чисті межі районів і країни",
+                "За замовчуванням відображаються лише межі країни та районів (без зайвих підкладок і без поділу Києва на райони). За потреби можна підключити MapTiler із власним ключем у налаштуваннях."
             ),
             Triple(
                 Icons.Outlined.NotificationsActive,

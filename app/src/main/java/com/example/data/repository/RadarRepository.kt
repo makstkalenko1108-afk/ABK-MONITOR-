@@ -916,6 +916,15 @@ class RadarRepository(context: Context) {
     suspend fun updateLightAppTheme(isLight: Boolean) = settingsStore.updateLightAppTheme(isLight)
     suspend fun updateColorblindMode(enabled: Boolean) = settingsStore.updateColorblindMode(enabled)
     suspend fun markOnboardingCompleted() = settingsStore.markOnboardingCompleted()
+    suspend fun updateMapTilerApiKey(apiKey: String) = settingsStore.updateMapTilerApiKey(apiKey)
+    suspend fun updateAnimationQuality(quality: com.example.data.model.AnimationQuality) =
+        settingsStore.updateAnimationQuality(quality)
+    suspend fun updateIconSetVariant(variant: com.example.data.model.IconSetVariant) =
+        settingsStore.updateIconSetVariant(variant)
+    suspend fun updateReactiveTriggerWords(words: List<String>) =
+        settingsStore.updateReactiveTriggerWords(words)
+    suspend fun updateTargetSpeedsByType(speeds: Map<String, Int>) =
+        settingsStore.updateTargetSpeedsByType(speeds)
     suspend fun updateHomeLocation(home: com.example.data.model.HomeLocation, autoScope: Boolean = true) =
         settingsStore.updateHomeLocation(home, autoScope)
     suspend fun updateLayers(transform: (MapLayersConfig) -> MapLayersConfig) = settingsStore.updateLayers(transform)

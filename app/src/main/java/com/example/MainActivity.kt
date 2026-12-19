@@ -571,7 +571,10 @@ fun SkyRadarApp(
                                 onGoogleSignIn = { viewModel.signInWithGoogle(context) },
                                 onGoogleSignOut = { viewModel.signOutGoogle(context) },
                                 onSetLightAppTheme = { viewModel.setLightAppTheme(it) },
-                                onSetColorblindMode = { viewModel.setColorblindMode(it) }
+                                onSetColorblindMode = { viewModel.setColorblindMode(it) },
+                                onSetMapTilerApiKey = { viewModel.setMapTilerApiKey(it) },
+                                onSetAnimationQuality = { viewModel.setAnimationQuality(it) },
+                                onSetIconSetVariant = { viewModel.setIconSetVariant(it) }
                             )
                         }
                         composable<RouteAnalytics> {
@@ -641,6 +644,15 @@ fun SkyRadarApp(
                                 onGoogleSignOut = { viewModel.signOutGoogle(context) },
                                 onAssignUserRole = { uid, role, email, name ->
                                     viewModel.assignUserRole(uid, role, email, name)
+                                },
+                                onUpdateReactiveTriggerWords = { words ->
+                                    viewModel.updateReactiveTriggerWords(words)
+                                },
+                                onUpdateTargetSpeedsByType = { speeds ->
+                                    viewModel.updateTargetSpeedsByType(speeds)
+                                },
+                                onSetIconSetVariant = { variant ->
+                                    viewModel.setIconSetVariant(variant)
                                 }
                             )
                         }

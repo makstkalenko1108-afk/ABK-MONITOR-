@@ -227,7 +227,7 @@ class RadarSyncCoordinator private constructor(private val appContext: Context) 
             val typeAllowed = when (target.threatType) {
                 ThreatType.BALLISTIC, ThreatType.CRUISE_MISSILE, ThreatType.AVIATION ->
                     alertCfg.notifyOnBallisticAndMissiles
-                ThreatType.UAV, ThreatType.CAB_GLIDE_BOMB, ThreatType.RECON_DRONE ->
+                ThreatType.UAV, ThreatType.REACTIVE_UAV, ThreatType.HELICOPTER, ThreatType.CAB_GLIDE_BOMB, ThreatType.RECON_DRONE ->
                     alertCfg.notifyOnUavAndCab
                 else -> false
             }

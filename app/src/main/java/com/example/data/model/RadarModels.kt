@@ -25,11 +25,50 @@ enum class ThreatType(
     AVIATION("Бойова авіація", "АВЦ", 1100, ThreatAviationPurple, 4, 11000),
     AIR_ALERT("Повітряна тривога", "ТРВ", 0, ThreatBallisticRed, 3, 0),
     CAB_GLIDE_BOMB("КАБ / УМПБ", "КАБ", 650, ThreatCabBlue, 3, 8500),
+    REACTIVE_UAV("Реактивний БпЛА", "РБпЛА", 380, ThreatUavAmber, 3, 1250),
     UAV("Ударний БпЛА", "БпЛА", 185, ThreatUavAmber, 2, 280),
+    HELICOPTER("Вертоліт", "ВРТ", 240, ThreatAviationPurple, 2, 350),
     RECON_DRONE("Розвід-БпЛА", "РЗВ", 120, ThreatReconTeal, 1, 1800),
     ALL_CLEAR("Відбій / Чисто", "ЧСТ", 0, RadarGreen, 0, 0),
     INFO("Зведення", "ІНФ", 0, TextSecondary, 0, 0)
 }
+
+enum class AnimationQuality(val labelUk: String) {
+    FULL("Повна (60 fps)"),
+    LITE("Полегшена"),
+    OFF("Вимкнена")
+}
+
+enum class IconSetVariant(val labelUk: String) {
+    CLASSIC_BLACK("Чорні (ракети кольорові)"),
+    HIGH_CONTRAST_OUTLINE("Контурні"),
+    TACTICAL_FILLED("Кольорові")
+}
+
+@Serializable
+data class TargetTypeTuning(
+    val speedKmh: Int,
+    val turnRateDegPerSec: Float,
+    val turnRadiusKm: Float,
+    val trailLengthFactor: Float,
+    val trailWidthPx: Float
+)
+
+val DEFAULT_REACTIVE_TRIGGER_WORDS: List<String> = listOf(
+    "рбпла",
+    "р-бпла",
+    "реактивний бпла",
+    "реактивні бпла",
+    "реактивних бпла",
+    "реактивный бпла",
+    "реактивные бпла",
+    "реактивний дрон",
+    "реактивні дрони",
+    "реактивних дронів",
+    "реактивный дрон",
+    "реактивний шахед",
+    "реактивный шахед"
+)
 
 enum class TargetSourceKind(val labelUk: String, val badgeShort: String) {
     AUTO_ROBOT("Робот", "АВТО"),
@@ -507,14 +546,14 @@ data class RaionStatus(
 )
 
 data class MapLayersConfig(
-    val showOsmBaseMap: Boolean = true,
+    val showOsmBaseMap: Boolean = false,
     val showSatelliteBase: Boolean = false,
     val showNationalBorder: Boolean = true,
     val showOblastBorders: Boolean = true,
     val showRaionBorders: Boolean = true,
     val showCityBoundaries: Boolean = false,
     val showCityLabels: Boolean = true,
-    val showRiversAndGrid: Boolean = true,
+    val showRiversAndGrid: Boolean = false,
     val showHighways: Boolean = false,
     val showApproachCorridors: Boolean = false,
     val showTrajectoryVectors: Boolean = true,
@@ -607,6 +646,11 @@ data class RadarSettings(
     val hasCompletedOnboarding: Boolean = false,
     val lastSafeCheckInMillis: Long? = null,
     val lastSeenChangelogVersion: Int = 0,
+    val mapTilerApiKey: String = "",
+    val animationQuality: AnimationQuality = AnimationQuality.FULL,
+    val iconSetVariant: IconSetVariant = IconSetVariant.CLASSIC_BLACK,
+    val reactiveTriggerWords: List<String> = DEFAULT_REACTIVE_TRIGGER_WORDS,
+    val targetSpeedsByType: Map<String, Int> = emptyMap(),
     val layers: MapLayersConfig = MapLayersConfig(),
     val alerts: AlertSettings = AlertSettings()
 )
