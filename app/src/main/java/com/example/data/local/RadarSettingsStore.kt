@@ -103,6 +103,7 @@ class RadarSettingsStore(private val context: Context) {
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed_v1")
         val MIGRATED_CLEAN_REDESIGN_V6 = booleanPreferencesKey("migrated_clean_redesign_v6")
         val MIGRATED_BORDERS_ONLY_V7 = booleanPreferencesKey("migrated_borders_only_v7")
+        val MIGRATED_REALISTIC_WHITE_V8 = booleanPreferencesKey("migrated_realistic_white_v8")
         val MAPTILER_API_KEY = stringPreferencesKey("maptiler_api_key")
         val ANIMATION_QUALITY = stringPreferencesKey("animation_quality")
         val ICON_SET_VARIANT = stringPreferencesKey("icon_set_variant")
@@ -181,9 +182,14 @@ class RadarSettingsStore(private val context: Context) {
         val animQuality = prefs[Keys.ANIMATION_QUALITY]?.let { raw ->
             runCatching { AnimationQuality.valueOf(raw) }.getOrNull()
         } ?: AnimationQuality.FULL
-        val iconSetVariant = prefs[Keys.ICON_SET_VARIANT]?.let { raw ->
-            runCatching { IconSetVariant.valueOf(raw) }.getOrNull()
-        } ?: IconSetVariant.CLASSIC_BLACK
+        val realisticWhiteV8 = prefs[Keys.MIGRATED_REALISTIC_WHITE_V8] == true
+        val iconSetVariant = if (realisticWhiteV8) {
+            prefs[Keys.ICON_SET_VARIANT]?.let { raw ->
+                runCatching { IconSetVariant.valueOf(raw) }.getOrNull()
+            } ?: IconSetVariant.REALISTIC_WHITE
+        } else {
+            IconSetVariant.REALISTIC_WHITE
+        }
         val reactiveWords = prefs[Keys.REACTIVE_TRIGGER_WORDS_JSON].orEmpty().let { raw ->
             if (raw.isBlank()) DEFAULT_REACTIVE_TRIGGER_WORDS
             else runCatching { json.decodeFromString<List<String>>(raw) }
@@ -204,7 +210,7 @@ class RadarSettingsStore(private val context: Context) {
             } else {
                 6
             },
-            targetRetentionMinutes = prefs[Keys.RETENTION_MINUTES] ?: 35,
+            targetRetentionMinutes = if (realisticWhiteV8) (prefs[Keys.RETENTION_MINUTES] ?: 60) else 60,
             vibrateOnWatchlistThreat = prefs[Keys.VIBRATE_WATCHLIST] ?: true,
             targetScale = (prefs[Keys.TARGET_SCALE] ?: 1.25f).coerceIn(0.8f, 2.2f),
             animateTargetMotion = prefs[Keys.ANIMATE_TARGET_MOTION] ?: true,
@@ -588,6 +594,7 @@ class RadarSettingsStore(private val context: Context) {
     suspend fun updateIconSetVariant(variant: IconSetVariant) {
         context.radarDataStore.edit { prefs ->
             prefs[Keys.ICON_SET_VARIANT] = variant.name
+            prefs[Keys.MIGRATED_REALISTIC_WHITE_V8] = true
         }
     }
 
@@ -712,6 +719,11 @@ class RadarSettingsStore(private val context: Context) {
                 prefs[Keys.LAYER_RAIONS] = true
                 prefs[Keys.LAYER_OBLASTS] = true
                 prefs[Keys.MIGRATED_BORDERS_ONLY_V7] = true
+            }
+            if (prefs[Keys.MIGRATED_REALISTIC_WHITE_V8] != true) {
+                prefs[Keys.ICON_SET_VARIANT] = IconSetVariant.REALISTIC_WHITE.name
+                prefs[Keys.RETENTION_MINUTES] = (prefs[Keys.RETENTION_MINUTES] ?: 60).coerceAtLeast(60)
+                prefs[Keys.MIGRATED_REALISTIC_WHITE_V8] = true
             }
         }
     }

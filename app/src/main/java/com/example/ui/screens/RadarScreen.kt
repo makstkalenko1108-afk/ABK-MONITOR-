@@ -130,8 +130,10 @@ import com.example.R
 import com.example.data.geo.CityBoundary
 import com.example.data.geo.GeoMath
 import com.example.data.geo.LatLon
+import com.example.data.geo.MapTilerStatus
 import com.example.data.geo.OblastBoundary
 import com.example.data.geo.OsmShelterPoint
+import com.example.data.geo.OsmTileEngine
 import com.example.data.geo.RaionBoundary
 import com.example.data.model.AutoSyncHealth
 import com.example.data.model.ConnectionStatusKind
@@ -284,6 +286,7 @@ fun RadarScreen(
     var isRulerActive by remember { mutableStateOf(false) }
     var rulerPointA by remember { mutableStateOf<LatLon?>(null) }
     var rulerPointB by remember { mutableStateOf<LatLon?>(null) }
+    var mapTilerStatus by remember { mutableStateOf(MapTilerStatus.IDLE) }
     val context = LocalContext.current
     val rootView = LocalView.current
     val clipboard = LocalClipboardManager.current
@@ -403,7 +406,12 @@ fun RadarScreen(
             colorblindMode = colorblindMode,
             userGpsLocation = userGpsLocation,
             resetBearingTrigger = resetBearingTrigger,
-            onBearingChanged = { b -> mapBearing = b }
+            onBearingChanged = { b -> mapBearing = b },
+            mapTilerApiKey = uiState.settings.mapTilerApiKey,
+            animationQuality = uiState.settings.animationQuality,
+            iconSetVariant = uiState.settings.iconSetVariant,
+            targetSpeedsByType = uiState.settings.targetSpeedsByType,
+            onMapTilerStatusChanged = { st -> mapTilerStatus = st }
         )
 
         // Subtle loading indicator pill while initial sync completes (never blank screen)
@@ -1155,6 +1163,7 @@ fun RadarScreen(
         if (showLegend) {
             IconLegendDialog(
                 colorblindMode = colorblindMode,
+                iconSetVariant = uiState.settings.iconSetVariant,
                 onDismiss = { showLegend = false }
             )
         }
@@ -1171,7 +1180,7 @@ fun RadarScreen(
             )
         }
 
-        // 3. Bottom Stack: Floating Map Controls (Bottom-Left/Right) + Bottom Dock Card
+        // 3. Bottom Stack: Attribution Badge + Floating Map Controls + Bottom Dock Card
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -1179,6 +1188,25 @@ fun RadarScreen(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            if (uiState.settings.layers.showOsmBaseMap && uiState.settings.mapTilerApiKey.isNotBlank()) {
+                Surface(
+                    color = glassPanelBg,
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, glassBorder),
+                    modifier = Modifier.testTag("maptiler_attribution_badge")
+                ) {
+                    Text(
+                        text = if (mapTilerStatus == MapTilerStatus.ERROR_FALLBACK) {
+                            "${OsmTileEngine.MAPTILER_ATTRIBUTION} • резервна карта"
+                        } else {
+                            OsmTileEngine.MAPTILER_ATTRIBUTION
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = onPanelSecondary,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,

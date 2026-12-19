@@ -40,6 +40,7 @@ enum class AnimationQuality(val labelUk: String) {
 }
 
 enum class IconSetVariant(val labelUk: String) {
+    REALISTIC_WHITE("Реалістичні білі"),
     CLASSIC_BLACK("Чорні (ракети кольорові)"),
     HIGH_CONTRAST_OUTLINE("Контурні"),
     TACTICAL_FILLED("Кольорові")
@@ -631,7 +632,7 @@ data class RadarSettings(
     val radarTitle: String = "ABK_MONITOR",
     val chatNickname: String = "",
     val refreshIntervalSeconds: Int = 6,
-    val targetRetentionMinutes: Int = 35,
+    val targetRetentionMinutes: Int = 60,
     val vibrateOnWatchlistThreat: Boolean = true,
     val targetScale: Float = 1.25f,
     val animateTargetMotion: Boolean = true,
@@ -648,7 +649,7 @@ data class RadarSettings(
     val lastSeenChangelogVersion: Int = 0,
     val mapTilerApiKey: String = "",
     val animationQuality: AnimationQuality = AnimationQuality.FULL,
-    val iconSetVariant: IconSetVariant = IconSetVariant.CLASSIC_BLACK,
+    val iconSetVariant: IconSetVariant = IconSetVariant.REALISTIC_WHITE,
     val reactiveTriggerWords: List<String> = DEFAULT_REACTIVE_TRIGGER_WORDS,
     val targetSpeedsByType: Map<String, Int> = emptyMap(),
     val layers: MapLayersConfig = MapLayersConfig(),

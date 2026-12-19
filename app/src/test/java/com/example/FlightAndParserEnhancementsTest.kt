@@ -167,7 +167,27 @@ class FlightAndParserEnhancementsTest {
     }
 
     @Test
-    fun blackIconRuleKeepsOnlyMissilesBallisticsAndKabColored() {
+    fun realisticWhiteDefaultMakesAllTypesWhiteWhileClassicBlackKeepsMissilesColored() {
+        // Default REALISTIC_WHITE: ALL targets pure white, differentiated strictly by silhouette shape
+        for (type in listOf(
+            ThreatType.UAV,
+            ThreatType.REACTIVE_UAV,
+            ThreatType.RECON_DRONE,
+            ThreatType.CRUISE_MISSILE,
+            ThreatType.BALLISTIC,
+            ThreatType.CAB_GLIDE_BOMB,
+            ThreatType.AVIATION,
+            ThreatType.HELICOPTER,
+            ThreatType.INFO
+        )) {
+            assertEquals(
+                "Expected pure white fill in REALISTIC_WHITE for $type",
+                com.example.ui.components.TargetWhiteFill,
+                resolveIconFillColor(type, colorblindMode = false, iconSetVariant = IconSetVariant.REALISTIC_WHITE)
+            )
+        }
+
+        // Optional CLASSIC_BLACK variant still keeps only missiles, ballistics, and KAB colored
         assertTrue(shouldKeepOriginalThreatColor(ThreatType.BALLISTIC))
         assertTrue(shouldKeepOriginalThreatColor(ThreatType.CRUISE_MISSILE))
         assertTrue(shouldKeepOriginalThreatColor(ThreatType.CAB_GLIDE_BOMB))

@@ -83,7 +83,7 @@ import kotlin.math.roundToInt
 @Composable
 fun IconLegendDialog(
     colorblindMode: Boolean,
-    iconSetVariant: IconSetVariant = IconSetVariant.CLASSIC_BLACK,
+    iconSetVariant: IconSetVariant = IconSetVariant.REALISTIC_WHITE,
     onDismiss: () -> Unit
 ) {
     val isLight = LocalIsLightTheme.current
@@ -132,13 +132,13 @@ fun IconLegendDialog(
                 HorizontalDivider(color = cs.outline.copy(alpha = 0.35f))
 
                 val items = listOf(
-                    ThreatType.UAV to "Шахед / поршневий БпЛА",
-                    ThreatType.REACTIVE_UAV to "РБпЛА (реактивний БпЛА)",
-                    ThreatType.RECON_DRONE to "Розвідувальний БпЛА",
-                    ThreatType.CRUISE_MISSILE to "Крилата ракета (кольорова)",
-                    ThreatType.BALLISTIC to "Балістична ракета (кольорова)",
-                    ThreatType.CAB_GLIDE_BOMB to "КАБ / авіабомба (кольорова)",
-                    ThreatType.AVIATION to "Авіація / літак",
+                    ThreatType.UAV to "БпЛА (поршневий, дельта + гвинт)",
+                    ThreatType.REACTIVE_UAV to "РБпЛА (реактивний, сопло + забірник)",
+                    ThreatType.RECON_DRONE to "Розвід-БпЛА (довге крило)",
+                    ThreatType.CRUISE_MISSILE to "Крилата ракета",
+                    ThreatType.BALLISTIC to "Балістична ракета",
+                    ThreatType.CAB_GLIDE_BOMB to "КАБ / плануюча авіабомба",
+                    ThreatType.AVIATION to "Літак / бойова авіація",
                     ThreatType.HELICOPTER to "Вертоліт",
                     ThreatType.INFO to "Невідома ціль"
                 )
@@ -185,19 +185,21 @@ fun IconLegendDialog(
                         modifier = Modifier.weight(1f),
                         threatType = ThreatType.UAV,
                         title = "Підтверджена",
-                        subtitle = "Суцільний значок",
+                        subtitle = "Без кільця",
                         isUnconfirmed = false,
                         colorblindMode = colorblindMode,
-                        isLight = isLight
+                        isLight = isLight,
+                        iconSetVariant = iconSetVariant
                     )
                     LegendStateChip(
                         modifier = Modifier.weight(1f),
                         threatType = ThreatType.UAV,
                         title = "Розрахункова",
-                        subtitle = "Пунктирний ореол",
+                        subtitle = "Яскрава + тонке кільце",
                         isUnconfirmed = true,
                         colorblindMode = colorblindMode,
-                        isLight = isLight
+                        isLight = isLight,
+                        iconSetVariant = iconSetVariant
                     )
                 }
 
@@ -210,12 +212,12 @@ fun IconLegendDialog(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = "Ракети, балістика та КАБи залишаються кольоровими, інші цілі — чорні з білою обводкою для миттєвого контрасту.",
+                            text = "Значки завжди яскраві та не тьмяніють з часом — зникають лише за таймером, по «збито», «падає» або «відбій».",
                             style = MaterialTheme.typography.bodySmall,
                             color = cs.onSurfaceVariant
                         )
                         Text(
-                            text = "Кільце свіжості: чим коротша й тьмяніша дуга навколо цілі — тим старші дані.",
+                            text = "Розрізняються реалістичною формою зверху; тонкий темний контур і тінь гарантують контраст на темній, світлій та супутниковій карті.",
                             style = MaterialTheme.typography.bodySmall,
                             color = cs.onSurfaceVariant
                         )
@@ -246,6 +248,7 @@ private fun LegendStateChip(
     isUnconfirmed: Boolean,
     colorblindMode: Boolean,
     isLight: Boolean,
+    iconSetVariant: IconSetVariant = IconSetVariant.REALISTIC_WHITE,
     modifier: Modifier = Modifier
 ) {
     val cs = MaterialTheme.colorScheme
@@ -265,7 +268,8 @@ private fun LegendStateChip(
                 colorblindMode = colorblindMode,
                 isLightSurface = isLight,
                 isUnconfirmed = isUnconfirmed,
-                glyphSize = 32.dp
+                glyphSize = 32.dp,
+                iconSetVariant = iconSetVariant
             )
             Text(
                 text = title,

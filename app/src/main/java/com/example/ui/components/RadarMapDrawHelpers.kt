@@ -220,7 +220,7 @@ internal fun computeTargetMotionState(
         return TargetMotionState(
             coord = target.coordinate,
             headingDeg = heading,
-            opacity = if (target.status == TrackStatus.STALE) 0.45f else 1f
+            opacity = 1f
         )
     }
 
@@ -236,7 +236,7 @@ internal fun computeTargetMotionState(
         return TargetMotionState(
             coord = target.coordinate,
             headingDeg = heading,
-            opacity = 0.40f,
+            opacity = 1f,
             isExtrapolated = true,
             isDashedExtrapolated = true,
             uncertaintyRadiusKm = uncertaintyKm,
@@ -279,7 +279,7 @@ internal fun computeTargetMotionState(
     return TargetMotionState(
         coord = candidate,
         headingDeg = heading,
-        opacity = if (exitedBorder) 0.50f else 1f,
+        opacity = 1f,
         isExtrapolated = true,
         isDashedExtrapolated = elapsedMs >= TrackingConfig.EXTRAPOLATION_DASHED_AFTER_MS,
         uncertaintyRadiusKm = uncertaintyKm,

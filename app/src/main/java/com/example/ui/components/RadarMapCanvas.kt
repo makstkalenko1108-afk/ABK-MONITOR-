@@ -299,7 +299,7 @@ fun RadarMapCanvas(
     onBearingChanged: (Float) -> Unit = {},
     mapTilerApiKey: String = "",
     animationQuality: AnimationQuality = AnimationQuality.FULL,
-    iconSetVariant: IconSetVariant = IconSetVariant.CLASSIC_BLACK,
+    iconSetVariant: IconSetVariant = IconSetVariant.REALISTIC_WHITE,
     targetSpeedsByType: Map<String, Int> = emptyMap(),
     onMapTilerStatusChanged: (MapTilerStatus) -> Unit = {},
     modifier: Modifier = Modifier
@@ -339,6 +339,10 @@ fun RadarMapCanvas(
     val currentCoordSnapshot = remember { mutableMapOf<String, LatLon>() }
     val prevHeadingByTrack = remember { mutableStateMapOf<String, Float>() }
     val currentHeadingSnapshot = remember { mutableMapOf<String, Float>() }
+    // Pop-in animation on new target & gentle confirmation scale bump (zero brightness change!)
+    val firstSeenUiMillisByTrack = remember { mutableStateMapOf<String, Long>() }
+    val lastConfirmSigByTrack = remember { mutableMapOf<String, Long>() }
+    val confirmPulseStartByTrack = remember { mutableStateMapOf<String, Long>() }
     // Exact rendered screen position per track (in unrotated canvas coordinates) so tapping a
     // far-flying/extrapolated animated target always hits what the user actually sees.
     val renderedTargetPositions = remember { mutableMapOf<String, Offset>() }
@@ -795,8 +799,24 @@ fun RadarMapCanvas(
                 }
             }
         }
+        val uiNow = System.currentTimeMillis()
+        for (pt in preparedTargets) {
+            val key = pt.stableTrackKey
+            if (key !in firstSeenUiMillisByTrack) {
+                firstSeenUiMillisByTrack[key] = uiNow
+            }
+            val confirmSig = pt.target.lastSeenMillis * 31L + pt.target.corroboratingChannels.size.toLong()
+            val prevSig = lastConfirmSigByTrack[key]
+            if (prevSig != null && prevSig != confirmSig) {
+                confirmPulseStartByTrack[key] = uiNow
+            }
+            lastConfirmSigByTrack[key] = confirmSig
+        }
         prevCoordByTrack.keys.retainAll(nextSnapshot.keys)
         prevHeadingByTrack.keys.retainAll(nextSnapshot.keys)
+        firstSeenUiMillisByTrack.keys.retainAll(nextSnapshot.keys)
+        lastConfirmSigByTrack.keys.retainAll(nextSnapshot.keys)
+        confirmPulseStartByTrack.keys.retainAll(nextSnapshot.keys)
         currentCoordSnapshot.clear()
         currentCoordSnapshot.putAll(nextSnapshot)
         currentHeadingSnapshot.clear()
@@ -2035,26 +2055,41 @@ fun RadarMapCanvas(
                         if (isSelected) {
                             selectedScreenPos = pos
                         }
+                        val isWhiteIconMode = iconSetVariant == IconSetVariant.REALISTIC_WHITE ||
+                            iconSetVariant == IconSetVariant.HIGH_CONTRAST_OUTLINE
                         val threatColor = resolveThreatColor(target.threatType, colorblindMode)
-                        val trailColor = speedToTrailColor(target.calculatedSpeedKmh, threatColor)
+                        val trailBaseColor = if (isWhiteIconMode) {
+                            if (isLight && !isSatellite) Color(0xFF0F172A) else Color(0xFFF8FAFC)
+                        } else {
+                            speedToTrailColor(target.calculatedSpeedKmh, threatColor)
+                        }
+                        val accentRingColor = if (isWhiteIconMode) Color(0xFFF8FAFC) else threatColor
                         val highlightTarget = pt.relevance?.isRelevant == true
-                        val blinkWave = if (target.isDowned) {
-                            0.18f + 0.82f * (0.5f + 0.5f * sin(pulse * 6.28318f * 2.0f))
-                        } else {
-                            1f
-                        }
                         val ageMin = ((nowDrawMillis - target.lastSeenMillis).coerceAtLeast(0L)) / 60_000f
-                        val freshnessRatio = (1f - (ageMin / 16f)).coerceIn(0.08f, 1f)
-                        val stalenessAlpha = if (!target.isDowned && !isSelected) {
-                            (1f - ((ageMin - 4f).coerceAtLeast(0f) / 24f) * 0.50f).coerceIn(0.45f, 1f)
+                        // ZERO fading / ZERO dimming / ZERO blinking by age or selection!
+                        // Targets always stay 100% solid & bright until timer, downed, falling, or all-clear.
+                        val glyphAlpha = 1.0f
+                        val adaptiveBaseScale = computeAdaptiveTargetScale(z, scaleFactor)
+                        // Pop-in scale (new target) + gentle confirmation scale bump (no brightness change!)
+                        val popInScale = if (animationQuality == AnimationQuality.OFF) {
+                            1.0f
                         } else {
-                            1f
+                            val firstMs = firstSeenUiMillisByTrack[pt.stableTrackKey]
+                            if (firstMs != null) {
+                                val t = ((nowDrawMillis - firstMs).coerceAtLeast(0L) / 320f).coerceIn(0f, 1f)
+                                0.18f + 0.82f * easeOutCubic(t)
+                            } else 1.0f
                         }
-                        // Dim non-selected targets slightly when a target is actively inspected
-                        val selectionDim = if (selectedTargetId != null && !isSelected) 0.42f else 1.0f
-                        val motionOpacity = motionState?.opacity ?: 1f
-                        val glyphAlpha = stalenessAlpha * blinkWave * motionOpacity * selectionDim
-                        val adaptiveScale = computeAdaptiveTargetScale(z, scaleFactor)
+                        val confirmBumpScale = if (animationQuality == AnimationQuality.OFF) {
+                            1.0f
+                        } else {
+                            val confMs = confirmPulseStartByTrack[pt.stableTrackKey]
+                            if (confMs != null) {
+                                val t = ((nowDrawMillis - confMs).coerceAtLeast(0L) / 420f).coerceIn(0f, 1f)
+                                if (t < 1f) 1.0f + sin(t * PI.toFloat()) * 0.18f else 1.0f
+                            } else 1.0f
+                        }
+                        val adaptiveScale = (adaptiveBaseScale * popInScale * confirmBumpScale).coerceIn(0.18f, 2.4f)
                         val isEstimated = target.isUnconfirmed || (motionState?.isDashedExtrapolated == true)
                         val targetTuning = TargetFlightPhysics.defaultTuning(
                             threatType = target.threatType,
@@ -2062,29 +2097,39 @@ fun RadarMapCanvas(
                             speedOverrides = targetSpeedsByType
                         )
 
-                        // Expanding uncertainty circle while extrapolating without fresh report
+                        // Expanding uncertainty circle while extrapolating without fresh report (does NOT dim icon)
                         val uncertaintyKm = motionState?.uncertaintyRadiusKm ?: 0.0
                         if (uncertaintyKm > 0.5 && radarPxPerKm > 0.05f && !target.isDowned) {
                             drawUncertaintyCircle(
                                 center = pos,
                                 radiusPx = (uncertaintyKm.toFloat() * radarPxPerKm),
-                                color = threatColor,
+                                color = accentRingColor,
                                 dashEffect = dashUnconfirmed,
-                                alpha = if (isSelected) 0.90f else 0.42f * glyphAlpha
+                                alpha = if (isSelected) 0.86f else 0.42f
                             )
                         }
 
-                        // Time-gradient trail (REACTIVE_UAV gets longer & thinner trail!)
+                        // Time-gradient trail (white/light gradient in REALISTIC_WHITE; REACTIVE_UAV longer & thinner!)
                         if (pt.waypointPlanar.size >= 2) {
-                            val trailCount = min(pt.waypointPlanar.size, if (targetTuning.trailLengthFactor > 1.3f) 14 else 9)
+                            val trailCount = min(pt.waypointPlanar.size, if (targetTuning.trailLengthFactor > 1.3f) 15 else 9)
                             val startIdx = (pt.waypointPlanar.size - trailCount).coerceAtLeast(0)
-                            val trailW = targetTuning.trailWidthPx * (if (isSelected) 1.35f else 1.0f)
+                            val trailW = targetTuning.trailWidthPx * (if (isSelected) 1.55f else 1.0f)
                             for (wIdx in startIdx until pt.waypointPlanar.lastIndex) {
                                 val p1 = proj.toScreen(pt.waypointPlanar[wIdx])
                                 val p2 = proj.toScreen(pt.waypointPlanar[wIdx + 1])
                                 val frac = (wIdx - startIdx + 1).toFloat() / (pt.waypointPlanar.lastIndex - startIdx + 1).coerceAtLeast(1)
+                                if (isSelected) {
+                                    // Subtle dark halo behind highlighted selected trail for unmistakable pop
+                                    drawLine(
+                                        color = Color(0xAA060A12),
+                                        start = p1,
+                                        end = p2,
+                                        strokeWidth = trailW * (0.70f + 0.45f * frac) + 2.6f,
+                                        cap = StrokeCap.Round
+                                    )
+                                }
                                 drawLine(
-                                    color = trailColor.copy(alpha = (0.14f + 0.72f * frac) * (if (isSelected) 1.0f else 0.62f) * glyphAlpha),
+                                    color = trailBaseColor.copy(alpha = (0.14f + 0.78f * frac) * (if (isSelected) 1.0f else 0.78f)),
                                     start = p1,
                                     end = p2,
                                     strokeWidth = trailW * (0.65f + 0.45f * frac),
@@ -2095,8 +2140,8 @@ fun RadarMapCanvas(
                             drawDashedLastSegment(
                                 prevPoint = prevScreenPt,
                                 latestPoint = pos,
-                                color = trailColor,
-                                alpha = (if (isSelected) 0.94f else 0.50f) * glyphAlpha
+                                color = trailBaseColor,
+                                alpha = if (isSelected) 0.96f else 0.68f
                             )
                         }
 
@@ -2104,38 +2149,46 @@ fun RadarMapCanvas(
                         if (target.motionCue == MotionCue.NEXT_CITY_FLY_FIRST && glideT >= 0.78f) {
                             val destRevealT = ((glideT - 0.78f) / 0.22f).coerceIn(0f, 1f)
                             val destScreen = pt.waypointPlanar.lastOrNull()?.let { proj.toScreen(it) } ?: pos
-                            drawDestinationArrivalPulse(destScreen, threatColor, destRevealT)
+                            drawDestinationArrivalPulse(destScreen, accentRingColor, destRevealT)
                         }
 
                         // Group / Cluster double tactical halo for quantity > 1 or grouped stack
                         if (groupedUnits > 1) {
                             drawGroupHalo(
                                 center = pos,
-                                color = threatColor,
+                                color = accentRingColor,
                                 scale = adaptiveScale,
                                 pulse = pulse,
-                                alpha = glyphAlpha
+                                alpha = 1.0f
                             )
                         }
 
                         if (isSelected) {
                             drawSelectedTargetReticle(
                                 center = pos,
-                                color = threatColor,
+                                color = if (isWhiteIconMode) Color(0xFFFFFFFF) else threatColor,
                                 pulse = pulse,
                                 scale = adaptiveScale
                             )
                         } else if (target.isDowned) {
+                            // Short crisp flash ring on downed target (no fading/dimming)
+                            val flashR = (18f + pulse * 14f) * adaptiveScale.coerceAtMost(1.35f)
                             drawCircle(
-                                color = threatColor.copy(alpha = 0.85f * blinkWave),
+                                color = Color.White.copy(alpha = (1f - pulse).coerceIn(0.25f, 0.95f)),
+                                radius = flashR,
+                                center = pos,
+                                style = Stroke(width = 2.4f)
+                            )
+                            drawCircle(
+                                color = ThreatBallisticRed.copy(alpha = 0.90f),
                                 radius = 21f * adaptiveScale.coerceAtMost(1.35f),
                                 center = pos,
                                 style = Stroke(width = 1.8f, pathEffect = dashSelection)
                             )
                         } else if (highlightTarget) {
                             drawCircle(
-                                color = threatColor.copy(alpha = 0.78f),
-                                radius = 21.5f * adaptiveScale.coerceAtMost(1.4f),
+                                color = threatColor.copy(alpha = 0.85f),
+                                radius = 22.5f * adaptiveScale.coerceAtMost(1.4f),
                                 center = pos,
                                 style = Stroke(width = 1.7f, pathEffect = dashSelection)
                             )
@@ -2160,30 +2213,17 @@ fun RadarMapCanvas(
                             smoothHeading?.let { TargetFlightPhysics.bearingAwareRotationDeg(it, bearing) }
                         }
 
-                        // Directional uncertainty cone ahead of moving target (Idea #2)
+                        // Directional uncertainty cone ahead of moving target (grows over time without new data)
                         if (layers.showPredictionCones && smoothHeading != null && target.calculatedSpeedKmh > 0 && !target.isDowned) {
                             drawUncertaintyCone(
                                 origin = pos,
                                 headingDeg = smoothHeading,
-                                color = threatColor,
+                                color = trailBaseColor,
                                 speedKmh = target.calculatedSpeedKmh,
                                 ageMinutes = ageMin,
                                 cameraZoom = z,
-                                scale = adaptiveScale,
-                                alpha = (if (isSelected) 1.0f else 0.72f) * glyphAlpha
-                            )
-                        }
-
-                        // Freshness ring around target icon (Idea #1 — pure visual arc, zero text)
-                        if (!target.isDowned) {
-                            drawFreshnessRing(
-                                center = pos,
-                                color = threatColor,
-                                radiusPx = 17.5f * adaptiveScale.coerceIn(0.82f, 1.38f),
-                                freshnessRatio = freshnessRatio,
-                                isLightMap = isLight,
-                                isUnconfirmed = isEstimated,
-                                dashedEffect = dashUnconfirmed
+                                scale = adaptiveBaseScale,
+                                alpha = if (isSelected) 1.0f else 0.72f
                             )
                         }
 
@@ -2192,11 +2232,12 @@ fun RadarMapCanvas(
                                 center = pos,
                                 pulse = pulse,
                                 scale = adaptiveScale,
-                                alpha = glyphAlpha
+                                alpha = 1.0f
                             )
                         }
 
-                        // Clean vector silhouette — NO text labels anywhere next to target icon!
+                        // Clean realistic vector silhouette — NO text labels anywhere next to target icon!
+                        // Estimated targets get a crisp thin ring inside drawCleanTargetIcon; confirmed = no ring.
                         drawCleanTargetIcon(
                             center = pos,
                             threatType = if (target.threatType == com.example.data.model.ThreatType.UAV && target.isReactiveUav) {
@@ -2216,12 +2257,12 @@ fun RadarMapCanvas(
                             iconSetVariant = iconSetVariant
                         )
 
-                        // Pulsing takedown cross indicator while blinking
+                        // Crisp takedown cross flash indicator
                         if (target.isDowned) {
                             val cr = 10f * adaptiveScale.coerceAtMost(1.3f)
-                            val xColor = ThreatBallisticRed.copy(alpha = 0.92f * blinkWave)
-                            drawLine(xColor, Offset(pos.x - cr, pos.y - cr), Offset(pos.x + cr, pos.y + cr), strokeWidth = 2.0f, cap = StrokeCap.Round)
-                            drawLine(xColor, Offset(pos.x + cr, pos.y - cr), Offset(pos.x - cr, pos.y + cr), strokeWidth = 2.0f, cap = StrokeCap.Round)
+                            val xColor = ThreatBallisticRed.copy(alpha = 0.96f)
+                            drawLine(xColor, Offset(pos.x - cr, pos.y - cr), Offset(pos.x + cr, pos.y + cr), strokeWidth = 2.2f, cap = StrokeCap.Round)
+                            drawLine(xColor, Offset(pos.x + cr, pos.y - cr), Offset(pos.x - cr, pos.y + cr), strokeWidth = 2.2f, cap = StrokeCap.Round)
                         }
 
                         // Numeric-only group badge ("5") — zero words!
