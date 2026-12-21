@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.Waves
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -93,6 +94,7 @@ import com.example.data.model.RegionStatus
 import com.example.data.model.SavedPlace
 import com.example.data.model.TargetSourceKind
 import com.example.data.model.TargetTurnTrend
+import com.example.data.model.ThreatType
 import com.example.data.telegram.TargetGeoParser
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalIsLightTheme
@@ -122,7 +124,7 @@ fun TargetDetailCard(
     customAlertRadiusKm: Int = 35,
     savedPlaces: List<SavedPlace> = emptyList(),
     isFollowed: Boolean = false,
-    isOperatorUnlocked: Boolean = false,
+    isSuperadmin: Boolean = false,
     isAiForecasting: Boolean = false,
     onToggleFollow: (RadarTarget) -> Unit = {},
     onEditTarget: (RadarTarget) -> Unit = {},
@@ -262,13 +264,23 @@ fun TargetDetailCard(
                             .background(accent.copy(alpha = 0.14f)),
                         contentAlignment = Alignment.Center
                     ) {
+                        val cardThreatType = if (target.threatType == ThreatType.UAV && target.isReactiveUav) {
+                            ThreatType.REACTIVE_UAV
+                        } else {
+                            target.threatType
+                        }
+                        val cardSpriteHint = remember(target.latestSummary, target.matchedKeywords) {
+                            if (target.matchedKeywords.isEmpty()) target.latestSummary
+                            else "${target.latestSummary} ${target.matchedKeywords.joinToString(" ")}"
+                        }
                         TargetLegendGlyph(
-                            threatType = target.threatType,
+                            threatType = cardThreatType,
                             colorblindMode = colorblindMode,
                             isLightSurface = isLight,
                             isUnconfirmed = target.isUnconfirmed,
                             headingDeg = target.headingDegrees ?: 0f,
-                            glyphSize = 30.dp
+                            glyphSize = 30.dp,
+                            spriteHintText = cardSpriteHint
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
@@ -287,6 +299,19 @@ fun TargetDetailCard(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        val kyivTime = remember(target.lastSeenMillis) {
+                            com.example.data.geo.TargetAccuracyEngine.formatKyivHms(target.lastSeenMillis)
+                        }
+                        val confirmations = target.corroboratingChannels.size.coerceAtLeast(1)
+                        val zoneKm = target.precisionRadiusKm.roundToInt()
+                        Text(
+                            text = "${target.trackStateLabelUk} • ±${zoneKm} км • $confirmations підтв. • $kyivTime (Київ)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = secondaryText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("target_state_summary_line")
+                        )
                     }
                 }
 
@@ -294,7 +319,7 @@ fun TargetDetailCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    val sourceAccent = if (target.sourceKind == TargetSourceKind.OPERATOR_HUMAN) RadarGreen else RadarCyan
+                    val sourceAccent = if (target.sourceKind == TargetSourceKind.ADMIN_HUMAN) RadarGreen else RadarCyan
                     Surface(
                         color = sourceAccent.copy(alpha = 0.14f),
                         shape = RoundedCornerShape(8.dp),
@@ -306,7 +331,7 @@ fun TargetDetailCard(
                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
                             Icon(
-                                imageVector = if (target.sourceKind == TargetSourceKind.OPERATOR_HUMAN) Icons.Default.Person else Icons.Default.SmartToy,
+                                imageVector = if (target.sourceKind == TargetSourceKind.ADMIN_HUMAN) Icons.Default.Person else Icons.Default.SmartToy,
                                 contentDescription = target.sourceKind.labelUk,
                                 tint = sourceAccent,
                                 modifier = Modifier.size(12.dp)
@@ -350,10 +375,34 @@ fun TargetDetailCard(
                 TelemetryChip(Icons.Default.Height, altShortPeek, RadarCyan, mono = true)
                 TelemetryChip(Icons.Default.Explore, hdgShortPeek, accent, mono = true)
                 TelemetryChip(Icons.Default.Speed, spdShortPeek, primaryText, mono = true)
-                val statusColor = if (target.isUnconfirmed) ThreatUavAmber else RadarGreen
+                target.waveNumber?.let { waveNum ->
+                    TelemetryChip(
+                        icon = Icons.Default.Waves,
+                        text = "Хвиля №$waveNum",
+                        accent = RadarAmber,
+                        mono = true
+                    )
+                }
+                if (target.isDirectionOnlyArrow) {
+                    TelemetryChip(
+                        icon = Icons.Default.Explore,
+                        text = "Напрямок",
+                        accent = RadarCyan
+                    )
+                }
+                val statusColor = when {
+                    target.status == com.example.data.model.TrackStatus.STALE -> ThreatUavAmber
+                    target.isUnconfirmed -> ThreatUavAmber
+                    else -> RadarGreen
+                }
+                val statusLabel = when {
+                    target.status == com.example.data.model.TrackStatus.STALE -> "Ост. місце"
+                    target.isUnconfirmed -> "Розрах."
+                    else -> "Підтв."
+                }
                 TelemetryChip(
                     icon = Icons.Default.Verified,
-                    text = if (target.isUnconfirmed) "Розрах." else "Підтв.",
+                    text = statusLabel,
                     accent = statusColor
                 )
                 TelemetryChip(Icons.Default.Schedule, "$timeStrHms ($ageClock)", secondaryText, mono = true)
@@ -498,67 +547,67 @@ fun TargetDetailCard(
                         }
                     }
 
-                    Surface(
-                        color = RadarSurfaceHighlight.copy(alpha = 0.72f),
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, RadarBorderSubtle),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { onEditTarget(target) }
-                            .testTag("edit_target_operator_button")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                    if (isSuperadmin) {
+                        Surface(
+                            color = RadarSurfaceHighlight.copy(alpha = 0.72f),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, RadarBorderSubtle),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onEditTarget(target) }
+                                .testTag("edit_target_admin_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Edit,
-                                contentDescription = "Правити в адмінці",
-                                tint = TextPrimary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "Правити",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = TextPrimary
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Edit,
+                                    contentDescription = "Правити в адмінці",
+                                    tint = TextPrimary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Правити",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = TextPrimary
+                                )
+                            }
                         }
-                    }
 
-                    Surface(
-                        color = ThreatBallisticRed.copy(alpha = 0.12f),
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, ThreatBallisticRed.copy(alpha = 0.45f)),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { onMarkAsNotTarget(target) }
-                            .testTag("target_not_target_button")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        Surface(
+                            color = ThreatBallisticRed.copy(alpha = 0.12f),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, ThreatBallisticRed.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onMarkAsNotTarget(target) }
+                                .testTag("target_not_target_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.DoNotDisturbOn,
-                                contentDescription = "Це не ціль",
-                                tint = ThreatBallisticRed,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "Це не ціль",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = ThreatBallisticRed
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.DoNotDisturbOn,
+                                    contentDescription = "Це не ціль",
+                                    tint = ThreatBallisticRed,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Це не ціль",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = ThreatBallisticRed
+                                )
+                            }
                         }
-                    }
 
-                    if (isOperatorUnlocked) {
                         Surface(
                             color = ThreatBallisticRed.copy(alpha = 0.16f),
                             shape = RoundedCornerShape(10.dp),
@@ -591,7 +640,7 @@ fun TargetDetailCard(
                     }
                 }
 
-                // Operator edit attribution & Confirmation badge
+                // Admin edit attribution & Confirmation badge
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -611,14 +660,14 @@ fun TargetDetailCard(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
-                    if (target.editedByOperatorAtMillis != null) {
+                    if (target.editedByAdminAtMillis != null) {
                         Surface(
                             color = RadarCyan.copy(alpha = 0.14f),
                             shape = RoundedCornerShape(8.dp),
                             border = BorderStroke(1.dp, RadarCyan.copy(alpha = 0.45f))
                         ) {
                             Text(
-                                text = "змінено оператором • ${formatTimeHm(target.editedByOperatorAtMillis)}",
+                                text = "змінено адміном • ${formatTimeHm(target.editedByAdminAtMillis)}",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = RadarCyan,

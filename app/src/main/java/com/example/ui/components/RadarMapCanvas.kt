@@ -332,6 +332,7 @@ fun RadarMapCanvas(
     val bearingAnim = remember { Animatable(0f) }
 
     val textMeasurer = rememberTextMeasurer()
+    val targetSprites = rememberTargetSpriteBitmaps()
 
     // Smooth coordinate + heading glide state across target updates + zero-allocation clustering buffers
     val glideAnim = remember { Animatable(1f) }
@@ -746,8 +747,9 @@ fun RadarMapCanvas(
                 com.example.data.model.TacticalEventKind.AIR_DEFENSE_WORK -> "ППО"
                 com.example.data.model.TacticalEventKind.EXPLOSION_IMPACT -> "ПРИЛІТ"
                 com.example.data.model.TacticalEventKind.FALLING_IMPACT -> "ПАДІННЯ"
+                com.example.data.model.TacticalEventKind.LAUNCH_TAKEOFF -> "ПУСК"
             }
-            val timeStr = timeFmt.format(Date(evt.timestampMillis))
+            val timeStr = com.example.data.geo.TargetAccuracyEngine.formatKyivHm(evt.timestampMillis)
             val lbl = "$timeStr • $shortKind"
             Triple(evt, toPlanarOffset(evt.coordinate.lat, evt.coordinate.lon), textMeasurer.measure(lbl, evtStyle))
         }
@@ -1975,7 +1977,16 @@ fun RadarMapCanvas(
                         } else {
                             rawDisplay
                         }
-                        val pos = screenOfDouble(smoothCoord)
+                        val orbitState = if (target.isCircling && !target.isDowned && animationQuality != AnimationQuality.OFF) {
+                            com.example.data.geo.TargetAccuracyEngine.computeOrbitState(
+                                center = target.coordinate,
+                                radiusKm = target.precisionRadiusKm.coerceIn(2.5, 10.0),
+                                nowMillis = nowDrawMillis,
+                                periodSeconds = 30.0
+                            )
+                        } else null
+                        val finalCoord = orbitState?.coord ?: smoothCoord
+                        val pos = screenOfDouble(finalCoord)
                         // Record exact live animated screen position so tapping a far-flying target always opens its card
                         renderedTargetPositions[pt.stableTrackKey] = pos
 
@@ -2037,13 +2048,50 @@ fun RadarMapCanvas(
                         }
                     }
 
+                    // Anti-overlap de-confliction: close white silhouettes never overlap each other,
+                    // while keeping a crisp hairline tick back to the true geographic point when nudged.
+                    val origClusterX = FloatArray(clusterCount) { clusterScreenX[it] }
+                    val origClusterY = FloatArray(clusterCount) { clusterScreenY[it] }
+                    com.example.data.geo.TargetAccuracyEngine.resolveAntiOverlapPositions(
+                        xs = clusterScreenX,
+                        ys = clusterScreenY,
+                        count = clusterCount,
+                        minSeparationPx = 36f * scaleFactor.coerceIn(0.85f, 1.30f)
+                    )
+
+                    // Layer draw priority (#17): lowest priority first so closest & highest-danger draw ON TOP
+                    val drawOrder = (0 until clusterCount).sortedWith(
+                        compareBy<Int> { cIdx ->
+                            val t = preparedTargets[clusterLeadIdx[cIdx]].target
+                            t.threatType.priority
+                        }.thenByDescending { cIdx ->
+                            val t = preparedTargets[clusterLeadIdx[cIdx]].target
+                            homeCoord?.let { GeoMath.distanceKm(it, t.coordinate) } ?: 1000.0
+                        }.thenBy { cIdx ->
+                            if (preparedTargets[clusterLeadIdx[cIdx]].target.id == selectedTargetId) 1 else 0
+                        }
+                    )
+
                     var selectedScreenPos: Offset? = null
-                    for (c in 0 until clusterCount) {
+                    for (c in drawOrder) {
                         val idx = clusterLeadIdx[c]
                         val pt = preparedTargets[idx]
                         val target = pt.target
                         val motionState = motionStates[idx]
                         val rawPos = Offset(clusterScreenX[c], clusterScreenY[c])
+                        val origPos = Offset(origClusterX[c], origClusterY[c])
+                        val nudgeDist = hypot(rawPos.x - origPos.x, rawPos.y - origPos.y)
+                        if (nudgeDist > 6f) {
+                            drawLine(
+                                color = Color.White.copy(alpha = 0.42f),
+                                start = origPos,
+                                end = rawPos,
+                                strokeWidth = 1.0f
+                            )
+                            drawCircle(color = Color.White.copy(alpha = 0.65f), radius = 2.0f, center = origPos)
+                        }
+                        // Keep tap hit-testing aligned to the exact nudged/animated icon location!
+                        renderedTargetPositions[pt.stableTrackKey] = rawPos
                         val isFalling = target.isFalling || target.motionCue == MotionCue.FALLING
                         val pos = if (isFalling) {
                             rawPos + Offset(0f, sin(pulse * 6.28318f) * 3.5f + 2.5f)
@@ -2097,15 +2145,16 @@ fun RadarMapCanvas(
                             speedOverrides = targetSpeedsByType
                         )
 
-                        // Expanding uncertainty circle while extrapolating without fresh report (does NOT dim icon)
-                        val uncertaintyKm = motionState?.uncertaintyRadiusKm ?: 0.0
-                        if (uncertaintyKm > 0.5 && radarPxPerKm > 0.05f && !target.isDowned) {
+                        // Uncertainty ring driven by BOTH wording precision radius (#3: над/біля/в районі/на області)
+                        // AND extrapolation growth while awaiting fresh confirmation.
+                        val uncertaintyKm = maxOf(motionState?.uncertaintyRadiusKm ?: 0.0, target.precisionRadiusKm)
+                        if (uncertaintyKm > 1.5 && radarPxPerKm > 0.05f && !target.isDowned && (isSelected || uncertaintyKm >= 8.0)) {
                             drawUncertaintyCircle(
                                 center = pos,
-                                radiusPx = (uncertaintyKm.toFloat() * radarPxPerKm),
+                                radiusPx = (uncertaintyKm.toFloat() * radarPxPerKm).coerceAtMost(260f),
                                 color = accentRingColor,
                                 dashEffect = dashUnconfirmed,
-                                alpha = if (isSelected) 0.86f else 0.42f
+                                alpha = if (isSelected) 0.86f else 0.30f
                             )
                         }
 
@@ -2194,8 +2243,17 @@ fun RadarMapCanvas(
                             )
                         }
 
-                        // Angular-rate-limited heading rotation (REACTIVE_UAV turns wider/slower deg/s than missile)
-                        val targetHeading = target.headingDegrees
+                        // Angular-rate-limited heading rotation (or smooth tangent heading when circling/orbiting #11)
+                        val targetHeading = if (target.isCircling && !target.isDowned && animationQuality != AnimationQuality.OFF) {
+                            com.example.data.geo.TargetAccuracyEngine.computeOrbitState(
+                                center = target.coordinate,
+                                radiusKm = target.precisionRadiusKm.coerceIn(2.5, 10.0),
+                                nowMillis = nowDrawMillis,
+                                periodSeconds = 30.0
+                            ).tangentHeadingDeg
+                        } else {
+                            target.headingDegrees
+                        }
                         val prevHdg = prevHeadingByTrack[pt.stableTrackKey]
                         val smoothHeading = if (targetHeading != null && prevHdg != null && glideT < 0.999f) {
                             TargetFlightPhysics.stepHeadingToward(
@@ -2236,26 +2294,81 @@ fun RadarMapCanvas(
                             )
                         }
 
-                        // Clean realistic vector silhouette — NO text labels anywhere next to target icon!
-                        // Estimated targets get a crisp thin ring inside drawCleanTargetIcon; confirmed = no ring.
-                        drawCleanTargetIcon(
-                            center = pos,
-                            threatType = if (target.threatType == com.example.data.model.ThreatType.UAV && target.isReactiveUav) {
-                                com.example.data.model.ThreatType.REACTIVE_UAV
+                        // Exact photo-extracted target sprite (or large border direction arrow when oblast-only)
+                        // ZERO text labels on map!
+                        val effectiveThreatType = if (target.threatType == com.example.data.model.ThreatType.UAV && target.isReactiveUav) {
+                            com.example.data.model.ThreatType.REACTIVE_UAV
+                        } else {
+                            target.threatType
+                        }
+                        if (target.isDirectionOnlyArrow) {
+                            drawDirectionOnlyArrow(
+                                center = pos,
+                                headingDeg = (renderHeading ?: 0f),
+                                color = threatColor,
+                                pulse = pulse,
+                                scale = adaptiveScale
+                            )
+                        } else {
+                            // Thin delicate ring for lost/stale targets — sprite stays 100% opaque bright white!
+                            if (target.status == com.example.data.model.TrackStatus.STALE && !target.isDowned && !isFalling) {
+                                drawStaleLastKnownRing(
+                                    center = pos,
+                                    color = threatColor,
+                                    scale = adaptiveScale
+                                )
+                            }
+
+                            val spriteHint = if (target.matchedKeywords.isEmpty()) {
+                                target.latestSummary
                             } else {
-                                target.threatType
-                            },
-                            headingDeg = (renderHeading ?: 0f),
-                            color = threatColor,
-                            scale = adaptiveScale,
-                            alpha = glyphAlpha * themeAlertAlphaMul,
-                            isLightMap = isLight,
-                            isSatelliteMap = isSatellite,
-                            isUnconfirmed = isEstimated,
-                            colorblindMode = colorblindMode,
-                            dashedStrokeEffect = dashUnconfirmed,
-                            iconSetVariant = iconSetVariant
-                        )
+                                "${target.latestSummary} ${target.matchedKeywords.joinToString(" ")}"
+                            }
+                            val spriteRes = resolveTargetSpriteRes(effectiveThreatType, spriteHint)
+                            val spriteBmp = spriteRes?.let { targetSprites[it] }
+
+                            // Wingmen V-formation spread for multi-unit groups sharing one track & speed
+                            if (target.quantity > 1 && z >= 1.45f && !isFalling && !target.isDowned) {
+                                val wingOffsets = computeFormationWingmenOffsets(
+                                    headingDeg = (renderHeading ?: 0f),
+                                    unitCount = target.quantity,
+                                    spacingPx = 15.5f * adaptiveScale.coerceIn(0.8f, 1.3f)
+                                )
+                                for (wOff in wingOffsets) {
+                                    drawCleanTargetIcon(
+                                        center = pos + wOff,
+                                        threatType = effectiveThreatType,
+                                        headingDeg = (renderHeading ?: 0f),
+                                        color = threatColor,
+                                        scale = adaptiveScale * 0.72f,
+                                        alpha = 1.0f,
+                                        isLightMap = isLight,
+                                        isSatelliteMap = isSatellite,
+                                        isUnconfirmed = isEstimated,
+                                        colorblindMode = colorblindMode,
+                                        dashedStrokeEffect = dashUnconfirmed,
+                                        iconSetVariant = iconSetVariant,
+                                        spriteBitmap = spriteBmp
+                                    )
+                                }
+                            }
+
+                            drawCleanTargetIcon(
+                                center = pos,
+                                threatType = effectiveThreatType,
+                                headingDeg = (renderHeading ?: 0f),
+                                color = threatColor,
+                                scale = adaptiveScale,
+                                alpha = 1.0f,
+                                isLightMap = isLight,
+                                isSatelliteMap = isSatellite,
+                                isUnconfirmed = isEstimated,
+                                colorblindMode = colorblindMode,
+                                dashedStrokeEffect = dashUnconfirmed,
+                                iconSetVariant = iconSetVariant,
+                                spriteBitmap = spriteBmp
+                            )
+                        }
 
                         // Crisp takedown cross flash indicator
                         if (target.isDowned) {

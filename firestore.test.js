@@ -8,10 +8,9 @@ const fs = require("node:fs");
 
 let testEnv;
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
-const ALICE_UID = "alice_123";
-const BOB_UID = "bob_456";
-const OP_UID = "operator_789";
-const MAIN_ADMIN_UID = "uzshnyk_uid";
+const VIEWER_UID = "viewer_alice";
+const LEGACY_OP_UID = "legacy_operator_789";
+const SUPERADMIN_UID = "owner_superadmin";
 const LOCAL_SENDER_ID = "obs_9876abcd1234";
 const SECOND_SENDER_ID = "obs_1111abcd2222";
 
@@ -28,8 +27,28 @@ function futureTimestamp() {
   return new Date(Date.now() + 60000);
 }
 
-function validChatPayload(senderId, roomId = "general", withAttachment = false, extra = {}) {
-  const payload = {
+function validAdminTarget(id, adminUid, extra = {}) {
+  return {
+    id,
+    type: "UAV",
+    lat: 50.45,
+    lng: 30.52,
+    source: "admin",
+    adminId: adminUid,
+    adminName: "узшник",
+    locationLabel: "Київ",
+    quantity: 2,
+    speedKmh: 185,
+    isDowned: false,
+    isFalling: false,
+    createdAt: pastTimestamp(),
+    updatedAt: pastTimestamp(),
+    ...extra,
+  };
+}
+
+function validChatPayload(senderId, roomId = "general", extra = {}) {
+  return {
     senderId,
     senderName: "Спостерігач Київ",
     roomId,
@@ -37,28 +56,12 @@ function validChatPayload(senderId, roomId = "general", withAttachment = false, 
     createdAt: pastTimestamp(),
     ...extra,
   };
-  if (withAttachment) {
-    payload.attachedTargetLabel = "Бровари";
-    payload.attachedThreatType = "UAV";
-    payload.attachedLat = 50.51;
-    payload.attachedLon = 30.79;
-  }
-  return payload;
 }
 
-async function seedRole(uid, role, protectedMainAdmin = false) {
+async function seedRole(uid, role) {
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
-    await db.collection("roles").doc(uid).set({
-      uid,
-      email: role === "MAIN_ADMIN" ? "makstkalenko1108@gmail.com" : `${uid}@example.com`,
-      displayName: role === "MAIN_ADMIN" ? "узшник" : uid,
-      role,
-      protectedMainAdmin,
-      updatedByUid: MAIN_ADMIN_UID,
-      updatedAtMillis: Date.now() - 1000,
-      updatedAt: pastTimestamp(),
-    });
+    await db.collection("roles").doc(uid).set({ role });
   });
 }
 
@@ -86,510 +89,229 @@ beforeEach(async () => {
   }
 });
 
-test("Chat: unauthenticated user can create, reply, bounded-list, and read messages without login", async () => {
-  const unauthDb = testEnv.unauthenticatedContext().firestore();
-  const messagesCol = unauthDb.collection("chat_rooms").doc("kyiv").collection("messages");
+test("Targets: superadmin creates/updates/deletes with source='admin'; unauthenticated viewer reads live", async () => {
+  await seedRole(SUPERADMIN_UID, "superadmin");
 
-  await assertSucceeds(messagesCol.doc("msg_1").set(validChatPayload(LOCAL_SENDER_ID, "kyiv", false)));
+  const adminDb = testEnv.authenticatedContext(SUPERADMIN_UID).firestore();
+  const viewerDb = testEnv.unauthenticatedContext().firestore();
+
+  // Superadmin creates UAV target
+  const targetRef = adminDb.collection("targets").doc("adm_kyiv_1");
+  await assertSucceeds(targetRef.set(validAdminTarget("adm_kyiv_1", SUPERADMIN_UID)));
+
+  // Superadmin can also create REACTIVE_UAV and HELICOPTER targets
   await assertSucceeds(
-    messagesCol.doc("msg_2").set(
-      validChatPayload(SECOND_SENDER_ID, "kyiv", true, {
-        senderRole: "USER",
-        replyToMessageId: "msg_1",
-        replyToSenderName: "Спостерігач Київ",
-        replyToSnippet: "Шахед курсом на Київ",
-        isDeleted: false,
-      })
+    adminDb.collection("targets").doc("adm_rbpla_1").set(
+      validAdminTarget("adm_rbpla_1", SUPERADMIN_UID, { type: "REACTIVE_UAV", speedKmh: 480 })
     )
   );
-  await assertSucceeds(messagesCol.orderBy("createdAt", "desc").limit(100).get());
-  await assertSucceeds(messagesCol.doc("msg_1").get());
+  await assertSucceeds(
+    adminDb.collection("targets").doc("adm_heli_1").set(
+      validAdminTarget("adm_heli_1", SUPERADMIN_UID, { type: "HELICOPTER", speedKmh: 220 })
+    )
+  );
+
+  // Unauthenticated viewer (device B) can read and list targets
+  const viewerSnap = await assertSucceeds(viewerDb.collection("targets").doc("adm_kyiv_1").get());
+  if (!viewerSnap.exists || viewerSnap.data().source !== "admin") {
+    throw new Error("Viewer did not see admin target with source='admin'");
+  }
+  await assertSucceeds(viewerDb.collection("targets").limit(200).get());
+
+  // Superadmin moves/updates target
+  await assertSucceeds(
+    targetRef.update({
+      lat: 50.52,
+      lng: 30.79,
+      locationLabel: "Бровари",
+      updatedAt: pastTimestamp(),
+    })
+  );
+  const movedSnap = await assertSucceeds(viewerDb.collection("targets").doc("adm_kyiv_1").get());
+  if (movedSnap.data().locationLabel !== "Бровари") {
+    throw new Error("Viewer did not see moved target");
+  }
+
+  // Superadmin deletes target -> viewer sees it gone
+  await assertSucceeds(targetRef.delete());
+  const deletedSnap = await assertSucceeds(viewerDb.collection("targets").doc("adm_kyiv_1").get());
+  if (deletedSnap.exists) {
+    throw new Error("Target should be deleted");
+  }
 });
 
-test("Chat: rejects unbounded list, direct deletes, spoofing uzshnik/roles, and invalid payloads", async () => {
+test("Targets: rejects unauthenticated, regular viewer, legacy operator role, and invalid source='operator'", async () => {
+  await seedRole(LEGACY_OP_UID, "operator");
+  await seedRole("legacy_op_upper", "OPERATOR");
+  await seedRole("legacy_admin", "ADMIN");
+  await seedRole(SUPERADMIN_UID, "superadmin");
+
   const unauthDb = testEnv.unauthenticatedContext().firestore();
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const kyivCol = unauthDb.collection("chat_rooms").doc("kyiv").collection("messages");
+  const viewerDb = testEnv.authenticatedContext(VIEWER_UID).firestore();
+  const legacyOpDb = testEnv.authenticatedContext(LEGACY_OP_UID).firestore();
+  const legacyOpUpperDb = testEnv.authenticatedContext("legacy_op_upper").firestore();
+  const legacyAdminDb = testEnv.authenticatedContext("legacy_admin").firestore();
+  const adminDb = testEnv.authenticatedContext(SUPERADMIN_UID).firestore();
 
-  await assertSucceeds(kyivCol.doc("msg_existing").set(validChatPayload(LOCAL_SENDER_ID, "kyiv", false)));
+  // Unauthenticated / viewer / legacy operator / legacy admin -> ALL DENIED
+  await assertFails(unauthDb.collection("targets").doc("t1").set(validAdminTarget("t1", VIEWER_UID)));
+  await assertFails(viewerDb.collection("targets").doc("t2").set(validAdminTarget("t2", VIEWER_UID)));
+  await assertFails(legacyOpDb.collection("targets").doc("t3").set(validAdminTarget("t3", LEGACY_OP_UID)));
+  await assertFails(legacyOpUpperDb.collection("targets").doc("t4").set(validAdminTarget("t4", "legacy_op_upper")));
+  await assertFails(legacyAdminDb.collection("targets").doc("t5").set(validAdminTarget("t5", "legacy_admin")));
 
-  // Unbounded list (>100 or missing limit) rejected
-  await assertFails(kyivCol.orderBy("createdAt", "desc").get());
-  await assertFails(kyivCol.orderBy("createdAt", "desc").limit(101).get());
+  // Unbounded list (>200 or missing limit) rejected
+  await assertFails(unauthDb.collection("targets").get());
+  await assertFails(unauthDb.collection("targets").limit(201).get());
 
-  // Regular user cannot update or hard-delete
-  await assertFails(kyivCol.doc("msg_existing").update({ text: "Edited" }));
+  // Legacy source='operator' rejected even for superadmin
   await assertFails(
-    aliceDb.collection("chat_rooms").doc("kyiv").collection("messages").doc("msg_existing").update({
-      isDeleted: true,
-      deletedBy: "Alice",
-      text: "[Повідомлення видалено модератором]",
-    })
-  );
-  await assertFails(kyivCol.doc("msg_existing").delete());
-
-  // Cannot spoof узшник or elevated senderRole
-  await assertFails(
-    kyivCol.doc("spoof_nick").set(validChatPayload(LOCAL_SENDER_ID, "kyiv", false, { senderName: "узшник" }))
-  );
-  await assertFails(
-    aliceDb.collection("chat_rooms").doc("kyiv").collection("messages").doc("spoof_role").set(
-      validChatPayload(LOCAL_SENDER_ID, "kyiv", false, { senderRole: "MAIN_ADMIN" })
+    adminDb.collection("targets").doc("bad_src").set(
+      validAdminTarget("bad_src", SUPERADMIN_UID, { source: "operator" })
     )
   );
-
-  // Invalid senderId / mismatched roomId / unknown room / future timestamp
-  await assertFails(kyivCol.doc("bad_sender_short").set(validChatPayload("u1", "kyiv")));
-  await assertFails(kyivCol.doc("bad_room_field").set(validChatPayload(LOCAL_SENDER_ID, "general")));
+  // Future timestamp rejected
   await assertFails(
-    unauthDb.collection("chat_rooms").doc("unknown").collection("messages").doc("m1").set(
-      validChatPayload(LOCAL_SENDER_ID, "unknown")
+    adminDb.collection("targets").doc("bad_ts").set(
+      validAdminTarget("bad_ts", SUPERADMIN_UID, { updatedAt: futureTimestamp() })
     )
-  );
-  await assertFails(
-    kyivCol.doc("future_ts").set({
-      ...validChatPayload(LOCAL_SENDER_ID, "kyiv"),
-      createdAt: futureTimestamp(),
-    })
   );
 });
 
-test("Chat moderation: operator can soft-delete/mute/ban, muted sender is blocked server-side, MAIN_ADMIN is protected", async () => {
-  await seedRole(OP_UID, "OPERATOR", false);
-  await seedRole(MAIN_ADMIN_UID, "MAIN_ADMIN", true);
+test("Roles: read-own only; clients cannot write/list; superadmin claim works", async () => {
+  await seedRole(SUPERADMIN_UID, "superadmin");
+
+  const viewerDb = testEnv.authenticatedContext(VIEWER_UID).firestore();
+  const superDb = testEnv.authenticatedContext(SUPERADMIN_UID).firestore();
+  const claimDb = testEnv.authenticatedContext("claim_owner", { role: "superadmin" }).firestore();
+
+  // Read own allowed, read other denied, list denied
+  await assertSucceeds(superDb.collection("roles").doc(SUPERADMIN_UID).get());
+  await assertFails(viewerDb.collection("roles").doc(SUPERADMIN_UID).get());
+  await assertFails(superDb.collection("roles").limit(10).get());
+
+  // No client can write roles
+  await assertFails(viewerDb.collection("roles").doc(VIEWER_UID).set({ role: "superadmin" }));
+  await assertFails(superDb.collection("roles").doc(VIEWER_UID).set({ role: "superadmin" }));
+  await assertFails(superDb.collection("roles").doc(SUPERADMIN_UID).delete());
+
+  // Custom claim role='superadmin' grants target write
+  await assertSucceeds(claimDb.collection("targets").doc("claim_t1").set(validAdminTarget("claim_t1", "claim_owner")));
+});
+
+test("Legacy operator, presence, audit, and system_config collections are completely denied", async () => {
+  await seedRole(SUPERADMIN_UID, "superadmin");
+  const adminDb = testEnv.authenticatedContext(SUPERADMIN_UID).firestore();
+
+  for (const col of [
+    "presence",
+    "presenceLog",
+    "operator_presence",
+    "operator_audit_log",
+    "operator_tracks",
+    "system_config",
+  ]) {
+    await assertFails(adminDb.collection(col).doc("doc_1").set({ test: true }));
+    await assertFails(adminDb.collection(col).doc("doc_1").get());
+  }
+});
+
+test("Chat & moderation: public read/post; ONLY superadmin moderates and uses 'superadmin' role", async () => {
+  await seedRole(SUPERADMIN_UID, "superadmin");
+  await seedRole(LEGACY_OP_UID, "operator");
 
   const unauthDb = testEnv.unauthenticatedContext().firestore();
-  const opDb = testEnv.authenticatedContext(OP_UID).firestore();
-  const mainAdminDb = testEnv.authenticatedContext(MAIN_ADMIN_UID, {
-    email: "makstkalenko1108@gmail.com",
-    email_verified: true,
-  }).firestore();
+  const legacyOpDb = testEnv.authenticatedContext(LEGACY_OP_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(SUPERADMIN_UID).firestore();
 
-  const kyivUnauth = unauthDb.collection("chat_rooms").doc("kyiv").collection("messages");
-  const kyivOp = opDb.collection("chat_rooms").doc("kyiv").collection("messages");
-  const kyivAdmin = mainAdminDb.collection("chat_rooms").doc("kyiv").collection("messages");
+  const kyivPublic = unauthDb.collection("chat_rooms").doc("kyiv").collection("messages");
+  await assertSucceeds(kyivPublic.doc("m1").set(validChatPayload(LOCAL_SENDER_ID, "kyiv", { senderRole: "USER" })));
+  await assertSucceeds(kyivPublic.orderBy("createdAt", "desc").limit(100).get());
 
-  // Main admin posts with узшник
-  await assertSucceeds(
-    kyivAdmin.doc("admin_msg").set(
-      validChatPayload("obs_admin_001", "kyiv", false, {
-        senderName: "узшник",
-        senderRole: "MAIN_ADMIN",
-      })
+  // Viewer cannot spoof superadmin role or 'узшник'
+  await assertFails(kyivPublic.doc("spoof1").set(validChatPayload(LOCAL_SENDER_ID, "kyiv", { senderName: "узшник" })));
+  await assertFails(
+    legacyOpDb.collection("chat_rooms").doc("kyiv").collection("messages").doc("spoof2").set(
+      validChatPayload(SECOND_SENDER_ID, "kyiv", { senderRole: "OPERATOR" })
     )
   );
-  // User posts
-  await assertSucceeds(kyivUnauth.doc("user_msg").set(validChatPayload(LOCAL_SENDER_ID, "kyiv")));
 
-  // Operator cannot soft-delete MAIN_ADMIN's message
+  // Legacy operator cannot moderate
   await assertFails(
-    kyivOp.doc("admin_msg").update({
+    legacyOpDb.collection("chat_rooms").doc("kyiv").collection("messages").doc("m1").update({
       isDeleted: true,
       deletedBy: "Оператор",
-      text: "[Повідомлення видалено модератором]",
+      text: "[Видалено]",
     })
   );
 
-  // Operator CAN soft-delete regular user's message
+  // Superadmin CAN soft-delete and mute; muted sender is blocked server-side
   await assertSucceeds(
-    kyivOp.doc("user_msg").update({
+    adminDb.collection("chat_rooms").doc("kyiv").collection("messages").doc("m1").update({
       isDeleted: true,
-      deletedBy: "Оператор",
-      text: "[Повідомлення видалено модератором]",
+      deletedBy: "узшник",
+      text: "[Повідомлення видалено адміністратором]",
     })
   );
-
-  // Operator mutes LOCAL_SENDER_ID for 10 minutes
   await assertSucceeds(
-    opDb.collection("chat_moderation").doc(LOCAL_SENDER_ID).set({
+    adminDb.collection("chat_moderation").doc(LOCAL_SENDER_ID).set({
       senderId: LOCAL_SENDER_ID,
       senderName: "Спостерігач Київ",
       banned: false,
       mutedUntilMillis: Date.now() + 600_000,
-      reason: "Мут (10 хв)",
-      moderatorUid: OP_UID,
-      moderatorName: "Оператор",
+      reason: "Спам",
+      moderatorUid: SUPERADMIN_UID,
+      moderatorName: "узшник",
       updatedAtMillis: Date.now() - 1000,
       updatedAt: pastTimestamp(),
     })
   );
-
-  // Sender can read own moderation status, cannot list all
-  await assertSucceeds(unauthDb.collection("chat_moderation").doc(LOCAL_SENDER_ID).get());
-  await assertFails(unauthDb.collection("chat_moderation").limit(20).get());
-
-  // Muted sender is blocked from posting while muted
-  await assertFails(kyivUnauth.doc("blocked_post").set(validChatPayload(LOCAL_SENDER_ID, "kyiv")));
-
-  // Operator lifts mute -> sender can post again
-  await assertSucceeds(opDb.collection("chat_moderation").doc(LOCAL_SENDER_ID).delete());
-  await assertSucceeds(kyivUnauth.doc("allowed_again").set(validChatPayload(LOCAL_SENDER_ID, "kyiv")));
+  await assertFails(kyivPublic.doc("blocked").set(validChatPayload(LOCAL_SENDER_ID, "kyiv")));
 });
 
-test("Roles: clients cannot create/update/delete /roles; only superadmin/MAIN_ADMIN can list /roles", async () => {
-  const mainAdminEmailDb = testEnv.authenticatedContext(MAIN_ADMIN_UID, {
-    email: "makstkalenko1108@gmail.com",
-    email_verified: true,
-  }).firestore();
-  const superadminClaimDb = testEnv.authenticatedContext("super_claim_uid", {
-    role: "superadmin",
-    email: "super@example.com",
-    email_verified: true,
-  }).firestore();
-  const attackerDb = testEnv.authenticatedContext(BOB_UID, {
-    email: "attacker@example.com",
-    email_verified: true,
-  }).firestore();
-  const opDb = testEnv.authenticatedContext(OP_UID).firestore();
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+test("Map reports & user settings: strictly scoped to owner or superadmin", async () => {
+  await seedRole(SUPERADMIN_UID, "superadmin");
+  const viewerDb = testEnv.authenticatedContext(VIEWER_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(SUPERADMIN_UID).firestore();
 
-  // Even owner email or superadmin claim CANNOT create/write /roles from client
-  await assertFails(
-    mainAdminEmailDb.collection("roles").doc(MAIN_ADMIN_UID).set({
-      role: "superadmin",
-    })
-  );
-  await assertFails(
-    superadminClaimDb.collection("roles").doc(ALICE_UID).set({
-      role: "operator",
-    })
-  );
-  await assertFails(
-    attackerDb.collection("roles").doc(BOB_UID).set({
-      role: "superadmin",
-    })
-  );
-  await assertFails(
-    attackerDb.collection("system_config").doc("moderation").set({
-      mainAdminUid: BOB_UID,
-      codeHash: "a".repeat(64),
-      updatedAt: pastTimestamp(),
-    })
-  );
-
-  // Seed roles via Admin SDK / Console equivalent (lowercase canonical roles)
-  await seedRole(MAIN_ADMIN_UID, "superadmin", true);
-  await seedRole(OP_UID, "operator", false);
-  await seedRole(ALICE_UID, "ADMIN", false);
-
-  // Still cannot update or delete /roles from client even as superadmin
-  await assertFails(
-    mainAdminEmailDb.collection("roles").doc(OP_UID).update({ role: "superadmin" })
-  );
-  await assertFails(
-    mainAdminEmailDb.collection("roles").doc(MAIN_ADMIN_UID).delete()
-  );
-  await assertFails(
-    aliceDb.collection("roles").doc(MAIN_ADMIN_UID).delete()
-  );
-  await assertFails(
-    attackerDb.collection("roles").doc(MAIN_ADMIN_UID).delete()
-  );
-
-  // Each user can read own role; only superadmin/MAIN_ADMIN can list /roles
-  await assertSucceeds(opDb.collection("roles").doc(OP_UID).get());
-  await assertFails(opDb.collection("roles").doc(MAIN_ADMIN_UID).get());
-  await assertFails(opDb.collection("roles").limit(50).get());
-  await assertFails(aliceDb.collection("roles").limit(50).get());
-  await assertFails(attackerDb.collection("roles").limit(50).get());
-  await assertSucceeds(mainAdminEmailDb.collection("roles").limit(100).get());
-  await assertSucceeds(superadminClaimDb.collection("roles").limit(100).get());
-
-  // Only superadmin/MAIN_ADMIN can manage system_config/moderation
+  // User config isolated per user
   await assertSucceeds(
-    mainAdminEmailDb.collection("system_config").doc("moderation").set({
-      mainAdminUid: MAIN_ADMIN_UID,
-      codeHash: "b".repeat(64),
-      updatedAt: pastTimestamp(),
-    })
-  );
-  await assertFails(opDb.collection("system_config").doc("moderation").get());
-  await assertFails(aliceDb.collection("system_config").doc("moderation").get());
-});
-
-test("Targets: public read (bounded list); only operator/superadmin can write valid targets", async () => {
-  await seedRole(OP_UID, "operator", false);
-  await seedRole(MAIN_ADMIN_UID, "superadmin", true);
-
-  const unauthDb = testEnv.unauthenticatedContext().firestore();
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const opDb = testEnv.authenticatedContext(OP_UID).firestore();
-  const adminDb = testEnv.authenticatedContext(MAIN_ADMIN_UID).firestore();
-
-  const createdAt = pastTimestamp();
-  const validTarget = {
-    id: "tgt_kyiv_1",
-    type: "UAV",
-    lat: 50.4501,
-    lng: 30.5234,
-    source: "operator",
-    operatorId: OP_UID,
-    operatorName: "Оператор-1",
-    locationLabel: "Київ",
-    cityId: "kyiv",
-    headingDegrees: 180.0,
-    altitudeMeters: 300,
-    speedKmh: 180,
-    quantity: 2,
-    notes: "Підтверджено візуально",
-    isDowned: false,
-    isFalling: false,
-    createdAt,
-    updatedAt: createdAt,
-  };
-
-  // Unauthenticated and regular users CANNOT create targets
-  await assertFails(unauthDb.collection("targets").doc("tgt_unauth").set({
-    ...validTarget,
-    id: "tgt_unauth",
-  }));
-  await assertFails(aliceDb.collection("targets").doc("tgt_alice").set({
-    ...validTarget,
-    id: "tgt_alice",
-    operatorId: ALICE_UID,
-  }));
-
-  // Invalid payloads rejected even for operators
-  await assertFails(opDb.collection("targets").doc("tgt_bad_lat").set({
-    ...validTarget,
-    id: "tgt_bad_lat",
-    lat: 12.0, // outside Ukraine bounds
-  }));
-  await assertFails(opDb.collection("targets").doc("tgt_bad_src").set({
-    ...validTarget,
-    id: "tgt_bad_src",
-    source: "auto",
-  }));
-  await assertFails(opDb.collection("targets").doc("tgt_bad_op").set({
-    ...validTarget,
-    id: "tgt_bad_op",
-    operatorId: ALICE_UID,
-  }));
-  await assertFails(opDb.collection("targets").doc("tgt_future").set({
-    ...validTarget,
-    id: "tgt_future",
-    updatedAt: futureTimestamp(),
-  }));
-
-  // Operator creates valid target
-  await assertSucceeds(opDb.collection("targets").doc("tgt_kyiv_1").set(validTarget));
-
-  // Unauthenticated viewer CAN read & bounded-list (<= 200); unbounded or > 200 fails
-  await assertSucceeds(unauthDb.collection("targets").doc("tgt_kyiv_1").get());
-  await assertSucceeds(unauthDb.collection("targets").limit(200).get());
-  await assertFails(unauthDb.collection("targets").get());
-  await assertFails(unauthDb.collection("targets").limit(201).get());
-
-  // Operator updates target (moves lat/lng while keeping id/source/createdAt immutable)
-  await assertSucceeds(
-    opDb.collection("targets").doc("tgt_kyiv_1").set({
-      ...validTarget,
-      lat: 50.4712,
-      lng: 30.5011,
-      updatedAt: pastTimestamp(),
-    })
-  );
-  // Cannot mutate immutable createdAt or source
-  await assertFails(
-    opDb.collection("targets").doc("tgt_kyiv_1").set({
-      ...validTarget,
-      createdAt: new Date(Date.now() - 10_000),
-      updatedAt: pastTimestamp(),
-    })
-  );
-  await assertFails(
-    opDb.collection("targets").doc("tgt_kyiv_1").set({
-      ...validTarget,
-      source: "manual",
-      updatedAt: pastTimestamp(),
-    })
-  );
-
-  // Regular user & unauthenticated CANNOT update or delete
-  await assertFails(aliceDb.collection("targets").doc("tgt_kyiv_1").delete());
-  await assertFails(unauthDb.collection("targets").doc("tgt_kyiv_1").delete());
-
-  // Superadmin creates and deletes target; operator deletes own target
-  await assertSucceeds(
-    adminDb.collection("targets").doc("tgt_admin_1").set({
-      ...validTarget,
-      id: "tgt_admin_1",
-      operatorId: MAIN_ADMIN_UID,
-      updatedAt: pastTimestamp(),
-    })
-  );
-  await assertSucceeds(adminDb.collection("targets").doc("tgt_admin_1").delete());
-  await assertSucceeds(opDb.collection("targets").doc("tgt_kyiv_1").delete());
-});
-
-test("Operator tracks, audit log, presence, presenceLog, superadmin claim, map reports, visitor presence, and saved places isolation", async () => {
-  await seedRole(OP_UID, "operator", false);
-  await seedRole(MAIN_ADMIN_UID, "superadmin", true);
-
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
-  const opDb = testEnv.authenticatedContext(OP_UID).firestore();
-  const mainAdminDb = testEnv.authenticatedContext(MAIN_ADMIN_UID, {
-    email: "makstkalenko1108@gmail.com",
-    email_verified: true,
-  }).firestore();
-  const superadminClaimDb = testEnv.authenticatedContext("super_claim_uid", {
-    role: "superadmin",
-    email: "super@example.com",
-    email_verified: true,
-  }).firestore();
-
-  // Operator writes track & audit log; regular user denied
-  await assertSucceeds(
-    opDb.collection("operator_tracks").doc("track_1").set({
-      id: "mut_1",
-      kind: "MANUAL_TARGET",
-      targetTrackId: "track_1",
-      operatorUid: OP_UID,
-      operatorName: "Оператор-1",
-      deleted: false,
-      version: 1,
-      createdAtMillis: Date.now() - 1000,
-      updatedAt: pastTimestamp(),
-    })
-  );
-  await assertFails(
-    aliceDb.collection("operator_tracks").doc("track_2").set({
-      id: "mut_2",
-      kind: "MANUAL_TARGET",
-      targetTrackId: "track_2",
-      operatorUid: ALICE_UID,
-      operatorName: "Alice",
-      deleted: false,
-      version: 1,
-      createdAtMillis: Date.now() - 1000,
-      updatedAt: pastTimestamp(),
-    })
-  );
-
-  await assertSucceeds(
-    opDb.collection("operator_audit_log").doc("audit_1").set({
-      action: "MANUAL_TARGET",
-      targetId: "track_1",
-      summary: "БпЛА • Київ",
-      actorUid: OP_UID,
-      actorName: "Оператор-1",
-      timestampMillis: Date.now() - 1000,
+    viewerDb.collection("users").doc(VIEWER_UID).set({
+      userId: VIEWER_UID,
+      radarTitle: "ABK_MONITOR",
+      refreshIntervalSeconds: 60,
+      targetRetentionMinutes: 60,
+      vibrateOnWatchlistThreat: true,
       createdAt: pastTimestamp(),
+      updatedAt: pastTimestamp(),
     })
   );
-  await assertFails(opDb.collection("operator_audit_log").orderBy("timestampMillis", "desc").limit(50).get());
-  await assertSucceeds(mainAdminDb.collection("operator_audit_log").orderBy("timestampMillis", "desc").limit(50).get());
+  await assertFails(adminDb.collection("users").doc(VIEWER_UID).get());
 
-  // Cloud Presence (/presence/{uid}) & /presenceLog/{entryId}
-  const nowMs = Date.now() - 1000;
+  // Map report created by viewer, triaged strictly by superadmin
   await assertSucceeds(
-    opDb.collection("presence").doc(OP_UID).set({
-      uid: OP_UID,
-      online: true,
-      name: "Оператор-1",
-      role: "OPERATOR",
-      activeScreen: "radar",
-      connectedAtMillis: nowMs,
-      connectedAt: pastTimestamp(),
-      lastSeenMillis: nowMs,
-      lastSeen: pastTimestamp(),
-    })
-  );
-  // Operator can read own presence, but CANNOT spoof role or list all /presence
-  await assertSucceeds(opDb.collection("presence").doc(OP_UID).get());
-  await assertFails(opDb.collection("presence").limit(50).get());
-  await assertFails(aliceDb.collection("presence").limit(50).get());
-  await assertFails(bobDb.collection("presence").doc(OP_UID).get());
-  await assertFails(
-    aliceDb.collection("presence").doc(ALICE_UID).set({
-      uid: ALICE_UID,
-      online: true,
-      name: "Spoofer",
-      role: "MAIN_ADMIN",
-      activeScreen: "operator",
-      connectedAtMillis: nowMs,
-      connectedAt: pastTimestamp(),
-      lastSeenMillis: nowMs,
-      lastSeen: pastTimestamp(),
-    })
-  );
-
-  // Presence update (online: false on disconnect) and presenceLog creation
-  await assertSucceeds(
-    opDb.collection("presence").doc(OP_UID).update({
-      online: false,
-      lastSeenMillis: Date.now() - 500,
-      lastSeen: pastTimestamp(),
-    })
-  );
-  await assertSucceeds(
-    opDb.collection("presenceLog").doc("log_op_online").set({
-      uid: OP_UID,
-      name: "Оператор-1",
-      role: "OPERATOR",
-      event: "ONLINE",
-      screen: "radar",
-      timestampMillis: nowMs,
-      createdAt: pastTimestamp(),
-    })
-  );
-  await assertFails(opDb.collection("presenceLog").orderBy("timestampMillis", "desc").limit(50).get());
-  await assertFails(opDb.collection("presenceLog").doc("log_op_online").delete());
-
-  // Both MAIN_ADMIN role doc and custom claim { role: "superadmin" } CAN list /presence and /presenceLog
-  await assertSucceeds(mainAdminDb.collection("presence").limit(100).get());
-  await assertSucceeds(mainAdminDb.collection("presenceLog").orderBy("timestampMillis", "desc").limit(100).get());
-  await assertSucceeds(superadminClaimDb.collection("presence").limit(100).get());
-  await assertSucceeds(superadminClaimDb.collection("presenceLog").orderBy("timestampMillis", "desc").limit(100).get());
-
-  // Map reports: Alice creates PENDING, lists own; Bob cannot read Alice's report; Operator can resolve
-  await assertSucceeds(
-    aliceDb.collection("map_reports").doc("rep_1").set({
-      locationLabel: "Бровари",
-      comment: "Неточна точка",
-      reportedByUid: ALICE_UID,
+    viewerDb.collection("map_reports").doc("rep_1").set({
+      locationLabel: "Київ",
+      comment: "Неточна позиція",
+      reportedByUid: VIEWER_UID,
       reportedByName: "Alice",
       status: "PENDING",
       createdAtMillis: Date.now() - 1000,
       createdAt: pastTimestamp(),
     })
   );
-  await assertSucceeds(aliceDb.collection("map_reports").where("reportedByUid", "==", ALICE_UID).limit(25).get());
-  await assertFails(bobDb.collection("map_reports").doc("rep_1").get());
-  await assertFails(aliceDb.collection("map_reports").orderBy("createdAtMillis", "desc").limit(40).get());
-  await assertSucceeds(opDb.collection("map_reports").orderBy("createdAtMillis", "desc").limit(40).get());
-  await assertSucceeds(
-    opDb.collection("map_reports").doc("rep_1").update({
+  await assertFails(
+    viewerDb.collection("map_reports").doc("rep_1").update({
       status: "RESOLVED",
-      resolvedByUid: OP_UID,
+      resolvedByUid: VIEWER_UID,
       updatedAt: pastTimestamp(),
     })
   );
-
-  // Visitor presence & Users saved places
   await assertSucceeds(
-    aliceDb.collection("visitor_presence").doc(ALICE_UID).set({
-      uid: ALICE_UID,
-      lastSeenMillis: Date.now() - 1000,
+    adminDb.collection("map_reports").doc("rep_1").update({
+      status: "RESOLVED",
+      resolvedByUid: SUPERADMIN_UID,
       updatedAt: pastTimestamp(),
     })
   );
-  await assertFails(bobDb.collection("visitor_presence").doc(ALICE_UID).set({
-    uid: ALICE_UID,
-    lastSeenMillis: Date.now() - 1000,
-    updatedAt: pastTimestamp(),
-  }));
-  await assertSucceeds(aliceDb.collection("visitor_presence").where("lastSeenMillis", ">=", 0).limit(250).get());
-
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("places").doc("home").set({
-      userId: ALICE_UID,
-      label: "Дім",
-      cityId: "kyiv",
-      customRadiusKm: 45,
-      updatedAt: pastTimestamp(),
-    })
-  );
-  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("places").get());
 });

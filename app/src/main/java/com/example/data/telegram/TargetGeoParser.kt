@@ -13,7 +13,7 @@ import com.example.data.model.HomeLocation
 import com.example.data.model.LiveRegionAlert
 import com.example.data.model.MotionCue
 import com.example.data.model.NeedsReviewMessageItem
-import com.example.data.model.OperatorTrackMutation
+import com.example.data.model.AdminTrackMutation
 import com.example.data.model.ParsedTelegramMessage
 import com.example.data.model.RadarTarget
 import com.example.data.model.RaionStatus
@@ -109,12 +109,13 @@ object TargetGeoParser {
         dynamicReactiveTriggerWords = cleaned.ifEmpty {
             com.example.data.model.DEFAULT_REACTIVE_TRIGGER_WORDS
         }
+        TargetRulesEngine.updateReactiveTriggerWordsInternal(dynamicReactiveTriggerWords)
     }
 
     fun getReactiveTriggerWords(): List<String> = dynamicReactiveTriggerWords
 
     private val quantityRegex = Regex(
-        """(?<![:\d.])(?:до\s+)?(\d{1,2})\s*[xх×]?\s*(?:бпла|бплa|шахед|шахід|дрон|ракет|каб|цел|ціл)""",
+        """(?<![:\d.])(?:до\s+)?(\d{1,2})\s*[xх×]?\s*(?:бпла|бплa|рбпла|шахед|шахід|дрон|мопед|мотоцикл|ракет|каб|цел|ціл)""",
         RegexOption.IGNORE_CASE
     )
     private val prefixQtyRegex = Regex(
@@ -875,6 +876,48 @@ object TargetGeoParser {
             else -> MotionCue.STATIC
         }
 
+        val hasCityMatch = primaryCity != null
+        val hasOblastOnly = primaryCity == null && explicitlyMatchedRaions.isEmpty() && matchedOblast != null
+        val precisionLevel = com.example.data.geo.TargetAccuracyEngine.parseLocationPrecision(
+            lowerText = lower,
+            hasCityMatch = hasCityMatch,
+            hasOblastOnly = hasOblastOnly
+        )
+        val relativeOffset = com.example.data.geo.TargetAccuracyEngine.parseRelativeOffset(
+            lowerText = lower,
+            isOblastLevel = hasOblastOnly
+        )
+        val adjustedCoord = coordinate?.let { base ->
+            if (relativeOffset != null && targetCity == null) {
+                com.example.data.geo.TargetAccuracyEngine.applyRelativeOffset(base, relativeOffset)
+            } else base
+        }
+        val isCircling = com.example.data.geo.TargetAccuracyEngine.isCirclingOrManeuveringPhrase(lower) ||
+            lower.contains("нарізає кола") || lower.contains("нарезает круги")
+        val isSameTargetRef = com.example.data.geo.TargetAccuracyEngine.isSameTargetContinuationPhrase(lower)
+        val isLaunchOrTakeoffNotice = com.example.data.geo.TargetAccuracyEngine.isLaunchOrTakeoffPhrase(lower)
+        val waveNumber = TargetRulesEngine.detectWaveNumber(lower)
+        val additiveQty = TargetRulesEngine.detectAdditiveQuantity(lower)
+        val isSplitNotice = TargetRulesEngine.isSplitCue(lower)
+        val isMergeNotice = TargetRulesEngine.isMergeCue(lower)
+        val mentionsOblastDirectionPhrase = lower.contains("напрямку ") ||
+            lower.contains("від області") ||
+            lower.contains("от области")
+        val isDirOnly = TargetRulesEngine.isGeneralDirectionOnly(
+            lower = lower,
+            hasExplicitCity = (hasCityMatch || explicitlyMatchedRaions.isNotEmpty()) && !mentionsOblastDirectionPhrase
+        ) || (mentionsOblastDirectionPhrase && !hasCityMatch && explicitlyMatchedRaions.isEmpty())
+        val resolvedArrowOblastId = matchedOblast?.id ?: if (mentionsOblastDirectionPhrase) "kyiv_oblast" else null
+        val resolvedArrowOblast = resolvedArrowOblastId?.let { OblastPolygonsData.findOblastById(it) }
+        val dirArrowPair = if (isDirOnly && resolvedArrowOblastId != null) {
+            TargetRulesEngine.resolveDirectionArrowForOblast(lower, resolvedArrowOblastId)
+        } else null
+        val finalCoord = dirArrowPair?.first ?: adjustedCoord
+        val finalHeadingDeg = dirArrowPair?.second ?: headingDeg
+        val finalHeadingLabel = if (dirArrowPair != null && resolvedArrowOblast != null) {
+            "→ ${resolvedArrowOblast.nameUk}"
+        } else headingLabel
+
         return ParsedTelegramMessage(
             id = id,
             channelUsername = channelUsername,
@@ -882,8 +925,8 @@ object TargetGeoParser {
             rawText = rawText,
             timestampMillis = timestampMillis,
             threatType = threatType,
-            quantity = quantity,
-            oblastId = matchedOblast?.id,
+            quantity = additiveQty ?: quantity,
+            oblastId = matchedOblast?.id ?: if (dirArrowPair != null) resolvedArrowOblastId else null,
             raionId = resolvedRaionId,
             mentionedRaionIds = specificRaionIds,
             mentionedOblastIds = mentionedOblastIds,
@@ -891,11 +934,11 @@ object TargetGeoParser {
             cityNameRu = resolvedCityName,
             targetCityId = targetCity?.id,
             targetCityNameRu = targetCity?.nameUk,
-            coordinate = coordinate,
-            headingDegrees = headingDeg,
-            headingLabel = headingLabel,
-            routePoints = routePoints,
-            routeLabels = routeLabels,
+            coordinate = finalCoord,
+            headingDegrees = finalHeadingDeg,
+            headingLabel = finalHeadingLabel,
+            routePoints = if (dirArrowPair != null) listOf(dirArrowPair.first) else routePoints,
+            routeLabels = if (dirArrowPair != null && resolvedArrowOblast != null) listOf(resolvedArrowOblast.nameUk) else routeLabels,
             matchedKeywords = matchedKeywords,
             launchOriginLabel = launchOrigin?.labelUk,
             launchOriginCoord = launchOrigin?.coord,
@@ -910,7 +953,17 @@ object TargetGeoParser {
             isExplosionOrImpact = isExplosionOrImpact,
             parsedAltitudeMeters = parsedAltitudeMeters,
             sourceKind = TargetSourceKind.AUTO_ROBOT,
-            motionCue = motionCue
+            motionCue = motionCue,
+            precisionLevel = precisionLevel,
+            precisionRadiusKm = precisionLevel.defaultRadiusKm,
+            isCircling = isCircling,
+            isSameTargetRef = isSameTargetRef,
+            isLaunchOrTakeoffNotice = isLaunchOrTakeoffNotice,
+            waveNumber = waveNumber,
+            isDirectionOnlyArrow = dirArrowPair != null,
+            isSplitNotice = isSplitNotice,
+            isMergeNotice = isMergeNotice,
+            isAdditiveQuantity = additiveQty != null
         )
     }
 
@@ -1032,16 +1085,7 @@ object TargetGeoParser {
             return ThreatType.ALL_CLEAR
         }
 
-        val hasBallistic = containsAny(lower, "балістик", "баллистик", "іскандер", "искандер", "кинжал", "кинджал", "х-47", "циркон", "с-300", "с-400", "високошвидкісн", "высокоскоростн", "швидкісна ціль", "швидкісні цілі", "быстрая цель", "скоростная цель")
-        val hasMissile = containsAny(lower, "крилата ракета", "крылатая ракета", "крилаті ракети", "крылатые ракеты", "калібр", "калибр", "х-101", "х-59", "х-69", "х-22", "х-32", "х-555", "онікс", "оникс", "ракета", "ракети", "ракеты", "ракетна небезпека", "ракетная опасность", "пуск ракет")
-        val hasHelicopter = containsAny(lower, "вертоліт", "вертолёт", "вертолет", "гвинтокрил", "гелікоптер", "мі-8", "ми-8", "мі-24", "ми-24", "ка-52")
-        val hasAviation = containsAny(lower, "міг-31", "миг-31", "ту-95", "ту-22", "су-34", "су-35", "тактичної авіації", "тактической авиации", "зліт", "взлет")
-        val hasCab = containsAny(lower, "каб", "умпб", "пуски каб", "авіабомб", "авиабомб")
-        val hasRecon = containsAny(lower, "розвід", "развед", "орлан", "zala", "суперкам", "supercam", "ланцет")
-        val hasReactiveUav = dynamicReactiveTriggerWords.any { token ->
-            token.isNotBlank() && lower.contains(token)
-        }
-        val hasUav = containsAny(lower, "бпла", "бплa", "шахед", "шахід", "shahed", "мопед", "герань", "ударний дрон", "ударный дрон", "безпілот", "беспилот", "дроны", "дрони", "дрон")
+        val dictMatch = TargetRulesEngine.classifyWithDictionary(lower)
         val hasExplicitAirAlert = containsAny(
             lower,
             "повітряна тривога", "повітряної тривоги", "повітряну тривогу",
@@ -1059,15 +1103,9 @@ object TargetGeoParser {
         )
 
         return when {
-            hasBallistic -> ThreatType.BALLISTIC
-            hasMissile -> ThreatType.CRUISE_MISSILE
-            hasCab -> ThreatType.CAB_GLIDE_BOMB
+            dictMatch in listOf(ThreatType.BALLISTIC, ThreatType.CRUISE_MISSILE, ThreatType.CAB_GLIDE_BOMB) -> dictMatch!!
             hasExplicitAirAlert -> ThreatType.AIR_ALERT
-            hasHelicopter -> ThreatType.HELICOPTER
-            hasReactiveUav -> ThreatType.REACTIVE_UAV
-            hasRecon -> ThreatType.RECON_DRONE
-            hasUav -> ThreatType.UAV
-            hasAviation -> ThreatType.AVIATION
+            dictMatch != null -> dictMatch
             hasClear -> ThreatType.ALL_CLEAR
             hasAirAlert -> ThreatType.AIR_ALERT
             else -> ThreatType.INFO
@@ -1171,7 +1209,7 @@ object TargetGeoParser {
         homeLocation: HomeLocation? = null,
         needsReviewCandidates: List<ParsedTelegramMessage> = emptyList(),
         reviewDecisions: Map<String, ReviewDecisionRecord> = emptyMap(),
-        operatorTrackMutations: List<OperatorTrackMutation> = emptyList(),
+        adminTrackMutations: List<AdminTrackMutation> = emptyList(),
         softDeletedTrackIds: Set<String> = emptySet()
     ): FusionResult {
         val targetCutoff = nowMillis - retentionMinutes * 60_000L
@@ -1194,7 +1232,7 @@ object TargetGeoParser {
                 coordinate = city.center,
                 routePoints = listOf(city.center),
                 routeLabels = listOf(city.nameUk),
-                sourceKind = TargetSourceKind.OPERATOR_HUMAN
+                sourceKind = TargetSourceKind.ADMIN_HUMAN
             )
         }
 
@@ -1357,10 +1395,12 @@ object TargetGeoParser {
                 }
             }
 
-            if (msg.isExplosionOrImpact) addEventIfFresh(TacticalEventKind.EXPLOSION_IMPACT, 6 * 60_000L)
-            if (msg.isAirDefenseActive) addEventIfFresh(TacticalEventKind.AIR_DEFENSE_WORK, 4 * 60_000L)
-            if (msg.isFallingNotice) addEventIfFresh(TacticalEventKind.FALLING_IMPACT, 6 * 60_000L)
-            if (msg.isTakedownNotice) addEventIfFresh(TacticalEventKind.DOWNED, 4 * 60_000L)
+            val evtTtlMs = TargetRulesEngine.getConfig().eventMarkerTtlMinutes.coerceIn(2, 60) * 60_000L
+            if (msg.isExplosionOrImpact) addEventIfFresh(TacticalEventKind.EXPLOSION_IMPACT, evtTtlMs)
+            if (msg.isAirDefenseActive) addEventIfFresh(TacticalEventKind.AIR_DEFENSE_WORK, (evtTtlMs / 2).coerceAtLeast(4 * 60_000L))
+            if (msg.isFallingNotice) addEventIfFresh(TacticalEventKind.FALLING_IMPACT, evtTtlMs)
+            if (msg.isTakedownNotice) addEventIfFresh(TacticalEventKind.DOWNED, (evtTtlMs / 2).coerceAtLeast(4 * 60_000L))
+            if (msg.isLaunchOrTakeoffNotice) addEventIfFresh(TacticalEventKind.LAUNCH_TAKEOFF, maxOf(evtTtlMs, 8 * 60_000L))
         }
 
         // 4. Moving / discrete airborne target tracking with reply-to, 30-min course+speed binding & 3-min/6-km dedup
@@ -1506,6 +1546,41 @@ object TargetGeoParser {
             val strictNewCue = hasStrictNewTrackCue(msgLower)
             val groupCue = hasGroupCue(msgLower)
 
+            // Replace oblast border direction arrows once a real city-level fix arrives
+            if (!msg.isDirectionOnlyArrow && msg.cityId != null && msg.oblastId != null) {
+                val kyivGroup = setOf("kyiv_city", "kyiv_oblast")
+                tracks.removeAll { tr ->
+                    val arrowOblast = tr.observations.lastOrNull()?.oblastId
+                    val sameRegion = arrowOblast == msg.oblastId ||
+                        (arrowOblast in kyivGroup && msg.oblastId in kyivGroup)
+                    tr.observations.all { it.isDirectionOnlyArrow } &&
+                        sameRegion &&
+                        (tr.primaryThreatType() == msg.threatType || msg.threatType == ThreatType.INFO)
+                }
+            }
+
+            // Merge compatible nearby tracks cleanly when "об'єдналися" arrives
+            if (msg.isMergeNotice) {
+                val mergeCandidates = tracks.filter { tr ->
+                    !tr.isDowned &&
+                        tr.observations.lastOrNull()?.coordinate?.let { GeoMath.distanceKm(it, coord) <= 55.0 } == true &&
+                        (msg.threatType == ThreatType.INFO || tr.primaryThreatType() == msg.threatType)
+                }
+                if (mergeCandidates.size >= 2) {
+                    val primary = mergeCandidates.first()
+                    val absorbed = mergeCandidates.drop(1)
+                    val extraQty = absorbed.sumOf { tr -> tr.observations.maxOfOrNull { it.quantity } ?: 1 }
+                    val primaryQty = primary.observations.maxOfOrNull { it.quantity } ?: 1
+                    primary.observations.add(msg.copy(quantity = primaryQty + extraQty))
+                    registerMessageIds(primary.messageIds, msg.id)
+                    absorbed.forEach { ab ->
+                        primary.messageIds.addAll(ab.messageIds)
+                        tracks.remove(ab)
+                    }
+                    continue
+                }
+            }
+
             // Cross-channel exact duplicate folding (<= 3 min & <= 6 km): corroborate without spawning new marker
             if (!strictNewCue) {
                 val crossChannelEcho = tracks
@@ -1574,7 +1649,9 @@ object TargetGeoParser {
                             TrackingConfig.LOCALIZATION_TOLERANCE_KM
                         }
                         val realisticMaxDistKm = if (msg.isFallingNotice) {
-                            maxOf(42.0, hours * maxSpeedKmh + toleranceKm)
+                            // Strict falling attribution: only nearest target within 18 km and 6 min
+                            if (dt > 6 * 60_000L) return@mapNotNull null
+                            18.0
                         } else {
                             hours * maxSpeedKmh + toleranceKm
                         }
@@ -1931,11 +2008,19 @@ object TargetGeoParser {
                     speedKmh = dynSpeedKmh,
                     explicitDest = destLabel,
                     currentCityId = newest.cityId
-                )
+                ),
+                precisionLevel = newest.precisionLevel,
+                precisionRadiusKm = newest.precisionRadiusKm,
+                isCircling = chronological.any { it.isCircling },
+                hasExitedUkraine = !com.example.data.geo.UkrainianHighwaysData.isInsideUkraineBounds(resolvedCoord),
+                waveNumber = chronological.lastOrNull { it.waveNumber != null }?.waveNumber,
+                isDirectionOnlyArrow = newest.isDirectionOnlyArrow && chronological.none { !it.isDirectionOnlyArrow && it.cityId != null },
+                isMergedGroup = chronological.any { it.isMergeNotice },
+                formationCount = maxQty.coerceAtLeast(1)
             )
         }
 
-        // Merge operator targets (never auto-cleaned or auto-merged until removed or expiresAtMillis passes)
+        // Merge admin targets (never auto-cleaned or auto-merged until removed or expiresAtMillis passes)
         val activeManualTargets = manualTargets
             .filter { mt ->
                 val exp = mt.expiresAtMillis
@@ -1943,12 +2028,53 @@ object TargetGeoParser {
             }
             .map { mt ->
                 mt.copy(
-                    sourceKind = TargetSourceKind.OPERATOR_HUMAN,
+                    sourceKind = TargetSourceKind.ADMIN_HUMAN,
                     turnTrend = computeTurnTrend(mt.waypoints, mt.headingDegrees, mt.coordinate)
                 )
             }
 
-        val combinedTargets = (fusedAutoTargets + activeManualTargets).toMutableList()
+        val lostTtlMs = (TargetRulesEngine.getConfig().lostTargetTtlMinutes.coerceAtLeast(10)) * 60_000L
+        val filteredAutoTargets = fusedAutoTargets.filter { tr ->
+            tr.isDowned || tr.isFalling || (nowMillis - tr.lastSeenMillis) <= lostTtlMs
+        }
+
+        // Handle "розділились" split cues by spawning diverging sibling tracks while preserving exact total unit count
+        val adjustedParents = mutableListOf<RadarTarget>()
+        val splitSiblings = mutableListOf<RadarTarget>()
+        for (target in filteredAutoTargets) {
+            val hasSplit = target.latestSummary.lowercase().let { TargetRulesEngine.isSplitCue(it) }
+            if (hasSplit && target.quantity >= 2 && target.headingDegrees != null) {
+                val baseHdg = target.headingDegrees
+                val splitQtyA = (target.quantity / 2).coerceAtLeast(1)
+                val splitQtyB = (target.quantity - splitQtyA).coerceAtLeast(1)
+                val siblingCoord = com.example.data.geo.TargetFlightPhysics.destinationPoint(
+                    from = target.coordinate,
+                    bearingDeg = (baseHdg + 32f) % 360f,
+                    distanceKm = 5.5
+                )
+                adjustedParents.add(
+                    target.copy(
+                        quantity = splitQtyA,
+                        formationCount = splitQtyA,
+                        headingDegrees = (baseHdg - 18f + 360f) % 360f
+                    )
+                )
+                splitSiblings.add(
+                    target.copy(
+                        id = "${target.id}_split_b",
+                        quantity = splitQtyB,
+                        formationCount = splitQtyB,
+                        coordinate = siblingCoord,
+                        headingDegrees = (baseHdg + 28f) % 360f,
+                        splitFromTrackId = target.id
+                    )
+                )
+            } else {
+                adjustedParents.add(target)
+            }
+        }
+
+        val combinedTargets = (adjustedParents + splitSiblings + activeManualTargets).toMutableList()
 
         // Apply confirmed NeedsReview attachments onto existing tracks
         reviewDecisions.values
@@ -1966,7 +2092,7 @@ object TargetGeoParser {
                         destinationCity = null,
                         altitudeMeters = existing.altitudeMeters,
                         timestampMillis = newTs,
-                        summary = "Підтверджено оператором: ${city.nameUk}"
+                        summary = "Підтверджено адміном: ${city.nameUk}"
                     )
                     combinedTargets[idx] = updated.copy(
                         turnTrend = computeTurnTrend(updated.waypoints, updated.headingDegrees, updated.coordinate)
@@ -1974,8 +2100,8 @@ object TargetGeoParser {
                 }
             }
 
-        // Apply operator track mutations (APPEND_WAYPOINT, MERGE_TRACKS, SPLIT_TRACK)
-        operatorTrackMutations
+        // Apply admin track mutations (APPEND_WAYPOINT, MERGE_TRACKS, SPLIT_TRACK)
+        adminTrackMutations
             .sortedBy { it.createdAtMillis }
             .forEach { mut ->
                 when (mut.kind) {
@@ -1996,8 +2122,8 @@ object TargetGeoParser {
                             )
                             combinedTargets[idx] = updated.copy(
                                 turnTrend = computeTurnTrend(updated.waypoints, updated.headingDegrees, updated.coordinate),
-                                editedByOperatorAtMillis = mut.createdAtMillis,
-                                editedByOperatorName = mut.operatorName.ifBlank { "Оператор" }
+                                editedByAdminAtMillis = mut.createdAtMillis,
+                                editedByAdminName = mut.adminName.ifBlank { "Адмін" }
                             )
                         }
                     }
@@ -2010,8 +2136,8 @@ object TargetGeoParser {
                             val merged = mergeTwoTargets(a, b)
                             combinedTargets[idxA] = merged.copy(
                                 turnTrend = computeTurnTrend(merged.waypoints, merged.headingDegrees, merged.coordinate),
-                                editedByOperatorAtMillis = mut.createdAtMillis,
-                                editedByOperatorName = mut.operatorName.ifBlank { "Оператор" }
+                                editedByAdminAtMillis = mut.createdAtMillis,
+                                editedByAdminName = mut.adminName.ifBlank { "Адмін" }
                             )
                             combinedTargets.removeAt(idxB)
                         }
@@ -2025,14 +2151,14 @@ object TargetGeoParser {
                                 val (firstHalf, secondHalf) = splitTargetAtWaypoint(t, splitAt, mut.createdAtMillis)
                                 combinedTargets[idx] = firstHalf.copy(
                                     turnTrend = computeTurnTrend(firstHalf.waypoints, firstHalf.headingDegrees, firstHalf.coordinate),
-                                    editedByOperatorAtMillis = mut.createdAtMillis,
-                                    editedByOperatorName = mut.operatorName.ifBlank { "Оператор" }
+                                    editedByAdminAtMillis = mut.createdAtMillis,
+                                    editedByAdminName = mut.adminName.ifBlank { "Адмін" }
                                 )
                                 combinedTargets.add(
                                     secondHalf.copy(
                                         turnTrend = computeTurnTrend(secondHalf.waypoints, secondHalf.headingDegrees, secondHalf.coordinate),
-                                        editedByOperatorAtMillis = mut.createdAtMillis,
-                                        editedByOperatorName = mut.operatorName.ifBlank { "Оператор" }
+                                        editedByAdminAtMillis = mut.createdAtMillis,
+                                        editedByAdminName = mut.adminName.ifBlank { "Адмін" }
                                     )
                                 )
                             }
@@ -2217,7 +2343,7 @@ object TargetGeoParser {
             lastSeenMillis = timestampMillis,
             calculatedSpeedKmh = newSpeed,
             altitudeMeters = altitudeMeters ?: target.altitudeMeters,
-            sourceKind = TargetSourceKind.OPERATOR_HUMAN,
+            sourceKind = TargetSourceKind.ADMIN_HUMAN,
             latestSummary = summary,
             motionCue = if (destinationCity != null) MotionCue.TOWARD_ARROW_FIRST else MotionCue.NEXT_CITY_FLY_FIRST,
             isDowned = false,
@@ -2265,7 +2391,7 @@ object TargetGeoParser {
             headingDegrees = headingDeg,
             corroboratingChannels = (a.corroboratingChannels + b.corroboratingChannels).distinct(),
             messageIds = (a.messageIds + b.messageIds).distinct(),
-            sourceKind = TargetSourceKind.OPERATOR_HUMAN,
+            sourceKind = TargetSourceKind.ADMIN_HUMAN,
             motionCue = MotionCue.NEXT_CITY_FLY_FIRST
         )
     }
@@ -2301,7 +2427,7 @@ object TargetGeoParser {
             waypointTimestampsMillis = firstTimes,
             lastSeenMillis = firstTimes.lastOrNull() ?: t.firstSeenMillis,
             headingDegrees = firstHeading,
-            sourceKind = TargetSourceKind.OPERATOR_HUMAN
+            sourceKind = TargetSourceKind.ADMIN_HUMAN
         )
         val secondTrack = t.copy(
             id = "${t.id}_split_$createdAtMillis",
@@ -2316,7 +2442,7 @@ object TargetGeoParser {
             firstSeenMillis = secondTimes.firstOrNull() ?: t.lastSeenMillis,
             lastSeenMillis = secondTimes.lastOrNull() ?: t.lastSeenMillis,
             headingDegrees = secondHeading,
-            sourceKind = TargetSourceKind.OPERATOR_HUMAN
+            sourceKind = TargetSourceKind.ADMIN_HUMAN
         )
         return firstTrack to secondTrack
     }

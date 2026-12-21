@@ -345,7 +345,7 @@ fun ActiveThreatsDrawerSheet(
                                                     )
                                                 }
                                             }
-                                            val srcColor = if (target.sourceKind == com.example.data.model.TargetSourceKind.OPERATOR_HUMAN) RadarGreen else RadarCyan
+                                            val srcColor = if (target.sourceKind == com.example.data.model.TargetSourceKind.ADMIN_HUMAN) RadarGreen else RadarCyan
                                             Surface(
                                                 color = srcColor.copy(alpha = 0.14f),
                                                 shape = RoundedCornerShape(6.dp),

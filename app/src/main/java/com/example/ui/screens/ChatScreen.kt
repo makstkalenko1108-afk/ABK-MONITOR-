@@ -139,8 +139,8 @@ fun ChatScreen(
     onClearSharedTarget: () -> Unit,
     onJumpToTargetOnRadar: (LatLon) -> Unit,
     currentUserRole: UserRoleKind = UserRoleKind.USER,
-    isOperatorUnlocked: Boolean = false,
-    onOpenOperatorConsole: () -> Unit = {},
+    currentAdminUid: String? = null,
+    onOpenAdminConsole: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -169,8 +169,8 @@ fun ChatScreen(
             onClearSharedTarget = onClearSharedTarget,
             onJumpToTargetOnRadar = onJumpToTargetOnRadar,
             currentUserRole = currentUserRole,
-            isOperatorUnlocked = isOperatorUnlocked,
-            onOpenOperatorConsole = onOpenOperatorConsole
+            currentAdminUid = currentAdminUid,
+            onOpenAdminConsole = onOpenAdminConsole
         )
     }
 }
@@ -189,12 +189,12 @@ private fun PublicChatContent(
     onClearSharedTarget: () -> Unit,
     onJumpToTargetOnRadar: (LatLon) -> Unit,
     currentUserRole: UserRoleKind,
-    isOperatorUnlocked: Boolean,
-    onOpenOperatorConsole: () -> Unit
+    currentAdminUid: String?,
+    onOpenAdminConsole: () -> Unit
 ) {
     val context = LocalContext.current
     val senderId = remember(context) { getOrCreateChatSenderId(context) }
-    val isMainAdmin = currentUserRole == UserRoleKind.MAIN_ADMIN
+    val isMainAdmin = currentUserRole == UserRoleKind.SUPERADMIN
     val effectiveNickname = remember(chatNickname, senderId, isMainAdmin) {
         if (isMainAdmin) AdminIdentityGuard.MAIN_ADMIN_NICKNAME
         else resolveChatDisplayName(chatNickname, senderId, isMainAdmin = false)
@@ -219,9 +219,12 @@ private fun PublicChatContent(
     LaunchedEffect(currentUserRole) {
         chatViewModel.updateUserRole(currentUserRole)
     }
+    LaunchedEffect(currentAdminUid) {
+        chatViewModel.updateModeratorUid(currentAdminUid)
+    }
 
     val uiState by chatViewModel.uiState.collectAsStateWithLifecycle()
-    val canModerate = isOperatorUnlocked || currentUserRole.level >= UserRoleKind.OPERATOR.level
+    val canModerate = currentUserRole == UserRoleKind.SUPERADMIN
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
@@ -244,7 +247,7 @@ private fun PublicChatContent(
     }
 
     val isRestricted = uiState.myModeration?.isRestricted(uiState.moderationNowMillis) == true &&
-        currentUserRole != UserRoleKind.MAIN_ADMIN
+        currentUserRole != UserRoleKind.SUPERADMIN
 
     Column(
         modifier = Modifier
@@ -941,7 +944,7 @@ private fun PublicChatContent(
     // Message Context Actions Sheet (Reply, Map Jump, Soft-Delete, Mute, Ban)
     val selectedForAction = actionTargetMessage
     if (selectedForAction != null) {
-        val targetIsMainAdmin = selectedForAction.senderRole == UserRoleKind.MAIN_ADMIN.name ||
+        val targetIsMainAdmin = selectedForAction.senderRole.equals("superadmin", ignoreCase = true) ||
             selectedForAction.senderName == "Адмін • ${AdminIdentityGuard.MAIN_ADMIN_NICKNAME}" ||
             AdminIdentityGuard.isReservedMainAdminNickname(selectedForAction.senderName)
         val moderatorCanTouchTarget = canModerate && !(targetIsMainAdmin && !isMainAdmin)
@@ -1120,11 +1123,11 @@ private fun PublicChatContent(
                     )
                     TextButton(onClick = {
                         showModerationPanel = false
-                        onOpenOperatorConsole()
+                        onOpenAdminConsole()
                     }) {
                         Icon(Icons.Default.AdminPanelSettings, contentDescription = null, tint = RadarAmber)
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Пульт", color = RadarAmber)
+                        Text("Адмін", color = RadarAmber)
                     }
                 }
 
@@ -1377,7 +1380,7 @@ private fun ChatMessageBubble(
         },
         label = "chatBubbleHighlight"
     )
-    val isMainAdminMsg = message.senderRole == UserRoleKind.MAIN_ADMIN.name ||
+    val isMainAdminMsg = message.senderRole.equals("superadmin", ignoreCase = true) ||
         message.senderName == "Адмін • ${AdminIdentityGuard.MAIN_ADMIN_NICKNAME}" ||
         AdminIdentityGuard.isReservedMainAdminNickname(message.senderName)
     val bubbleBorder = when {
@@ -1389,8 +1392,6 @@ private fun ChatMessageBubble(
 
     val roleBadge: Pair<String, Color>? = when {
         isMainAdminMsg -> "ГОЛ. АДМІН" to RadarAmber
-        message.senderRole == UserRoleKind.ADMIN.name -> "АДМІН" to ThreatUavAmber
-        message.senderRole == UserRoleKind.OPERATOR.name -> "ОПЕР" to RadarGreen
         else -> null
     }
 

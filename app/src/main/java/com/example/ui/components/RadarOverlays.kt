@@ -14,6 +14,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -63,6 +64,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
+import com.example.R
 import com.example.data.geo.GeoMath
 import com.example.data.geo.LatLon
 import com.example.data.model.IconSetVariant
@@ -131,19 +133,73 @@ fun IconLegendDialog(
 
                 HorizontalDivider(color = cs.outline.copy(alpha = 0.35f))
 
+                // Owner visual preview strip: ALL 9 exact photo icons ONLY (zero text labels over icons)
+                // on Dark tactical, Light vector, and Satellite aerial backgrounds.
+                val previewSprites = listOf<Pair<ThreatType, Int?>>(
+                    ThreatType.UAV to R.drawable.ic_target_uav,
+                    ThreatType.REACTIVE_UAV to R.drawable.ic_target_reactive_uav,
+                    ThreatType.REACTIVE_UAV to R.drawable.ic_target_geran5,
+                    ThreatType.BALLISTIC to R.drawable.ic_target_ballistic,
+                    ThreatType.CRUISE_MISSILE to R.drawable.ic_target_cruise_missile,
+                    ThreatType.BALLISTIC to R.drawable.ic_target_tochka,
+                    ThreatType.BALLISTIC to R.drawable.ic_target_kn23,
+                    ThreatType.BALLISTIC to R.drawable.ic_target_s400,
+                    ThreatType.CRUISE_MISSILE to R.drawable.ic_target_zircon
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .border(1.dp, cs.outline.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                        .testTag("icon_preview_3bg_sheet")
+                ) {
+                    listOf(
+                        Color(0xFF0E141E) to false,
+                        Color(0xFFE8EDF2) to true,
+                        Color(0xFF2B3A2C) to false
+                    ).forEach { (stripBg, stripIsLight) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(stripBg)
+                                .padding(horizontal = 4.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            previewSprites.forEach { (t, resId) ->
+                                TargetLegendGlyph(
+                                    threatType = t,
+                                    colorblindMode = colorblindMode,
+                                    isLightSurface = stripIsLight,
+                                    glyphSize = 28.dp,
+                                    iconSetVariant = iconSetVariant,
+                                    overrideSpriteRes = resId
+                                )
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = cs.outline.copy(alpha = 0.35f))
+
                 val items = listOf(
-                    ThreatType.UAV to "БпЛА (поршневий, дельта + гвинт)",
-                    ThreatType.REACTIVE_UAV to "РБпЛА (реактивний, сопло + забірник)",
-                    ThreatType.RECON_DRONE to "Розвід-БпЛА (довге крило)",
-                    ThreatType.CRUISE_MISSILE to "Крилата ракета",
-                    ThreatType.BALLISTIC to "Балістична ракета",
-                    ThreatType.CAB_GLIDE_BOMB to "КАБ / плануюча авіабомба",
-                    ThreatType.AVIATION to "Літак / бойова авіація",
-                    ThreatType.HELICOPTER to "Вертоліт",
-                    ThreatType.INFO to "Невідома ціль"
+                    Triple(ThreatType.UAV, R.drawable.ic_target_uav, "Герань-2 / Шахед"),
+                    Triple(ThreatType.REACTIVE_UAV, R.drawable.ic_target_reactive_uav, "Герань-4 (РБпЛА)"),
+                    Triple(ThreatType.REACTIVE_UAV, R.drawable.ic_target_geran5, "Герань-5"),
+                    Triple(ThreatType.BALLISTIC, R.drawable.ic_target_ballistic, "Іскандер-М (балістична)"),
+                    Triple(ThreatType.CRUISE_MISSILE, R.drawable.ic_target_cruise_missile, "Іскандер-К (крилата)"),
+                    Triple(ThreatType.BALLISTIC, R.drawable.ic_target_tochka, "Точка-У (балістична)"),
+                    Triple(ThreatType.BALLISTIC, R.drawable.ic_target_kn23, "KN-23"),
+                    Triple(ThreatType.BALLISTIC, R.drawable.ic_target_s400, "С-400"),
+                    Triple(ThreatType.CRUISE_MISSILE, R.drawable.ic_target_zircon, "Циркон"),
+                    Triple(ThreatType.RECON_DRONE, null, "Розвід-БпЛА (вектор)"),
+                    Triple(ThreatType.CAB_GLIDE_BOMB, null, "КАБ / плануюча авіабомба (вектор)"),
+                    Triple(ThreatType.AVIATION, null, "Літак / бойова авіація (вектор)"),
+                    Triple(ThreatType.HELICOPTER, null, "Вертоліт (вектор)"),
+                    Triple(ThreatType.INFO, null, "Невідома ціль (вектор)")
                 )
 
-                items.forEach { (type, label) ->
+                items.forEach { (type, resId, label) ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -163,7 +219,8 @@ fun IconLegendDialog(
                                 colorblindMode = colorblindMode,
                                 isLightSurface = isLight,
                                 glyphSize = 30.dp,
-                                iconSetVariant = iconSetVariant
+                                iconSetVariant = iconSetVariant,
+                                overrideSpriteRes = resId
                             )
                         }
                         Text(

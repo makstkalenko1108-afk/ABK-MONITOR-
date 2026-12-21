@@ -1527,6 +1527,22 @@ internal fun DrawScope.drawTacticalEventMarkerOnMap(
                 drawCachedPillTag(labelLayout, center + Offset(0f, 20f), amber, scale = 0.82f)
             }
         }
+        com.example.data.model.TacticalEventKind.LAUNCH_TAKEOFF -> {
+            val flare = Color(0xFFFB923C)
+            val r = 9f + pulse * 14f
+            drawCircle(
+                color = flare.copy(alpha = (1f - pulse) * 0.72f * fade),
+                radius = r,
+                center = center,
+                style = Stroke(width = 1.8f)
+            )
+            drawLine(flare.copy(alpha = fade), Offset(center.x - 6f, center.y + 3f), Offset(center.x, center.y - 7f), strokeWidth = 2.4f, cap = StrokeCap.Round)
+            drawLine(flare.copy(alpha = fade), Offset(center.x + 6f, center.y + 3f), Offset(center.x, center.y - 7f), strokeWidth = 2.4f, cap = StrokeCap.Round)
+            drawCircle(color = Color.White.copy(alpha = fade), radius = 2.6f, center = center + Offset(0f, 3f))
+            if (labelLayout != null) {
+                drawCachedPillTag(labelLayout, center + Offset(0f, -20f), flare, scale = 0.80f)
+            }
+        }
     }
 }
 
@@ -1694,6 +1710,130 @@ internal fun DrawScope.drawShelterMarker(
     )
 }
 
+/**
+ * Large crisp directional arrow drawn from an oblast edge inward for general-direction
+ * reports (e.g. "У напрямку Київщини з півночі") instead of placing a fake city dot.
+ */
+internal fun DrawScope.drawDirectionOnlyArrow(
+    center: Offset,
+    headingDeg: Float,
+    color: Color,
+    pulse: Float,
+    scale: Float
+) {
+    val s = scale.coerceIn(0.85f, 1.55f)
+    val len = 34f * s
+    val head = 13f * s
+    val shift = (pulse * 6f - 3f) * s
 
+    rotate(degrees = headingDeg, pivot = center) {
+        val tailY = center.y + len * 0.55f - shift
+        val tipY = center.y - len * 0.55f - shift
 
+        // Soft outer contrast glow for night/light map readability
+        drawLine(
+            color = Color.Black.copy(alpha = 0.45f),
+            start = Offset(center.x, tailY),
+            end = Offset(center.x, tipY),
+            strokeWidth = 7.5f * s,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = color.copy(alpha = 0.94f),
+            start = Offset(center.x, tailY),
+            end = Offset(center.x, tipY),
+            strokeWidth = 4.2f * s,
+            cap = StrokeCap.Round
+        )
+        // Bold arrowhead chevron
+        val arrowPath = Path().apply {
+            moveTo(center.x - head, tipY + head * 1.15f)
+            lineTo(center.x, tipY)
+            lineTo(center.x + head, tipY + head * 1.15f)
+        }
+        drawPath(
+            path = arrowPath,
+            color = Color.Black.copy(alpha = 0.45f),
+            style = Stroke(width = 7.5f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        drawPath(
+            path = arrowPath,
+            color = Color.White.copy(alpha = 0.98f),
+            style = Stroke(width = 3.8f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        // Secondary tail chevron for instant direction reading
+        val tailChev = Path().apply {
+            moveTo(center.x - head * 0.65f, tailY - head * 0.1f)
+            lineTo(center.x, tailY - head * 0.95f)
+            lineTo(center.x + head * 0.65f, tailY - head * 0.1f)
+        }
+        drawPath(
+            path = tailChev,
+            color = color.copy(alpha = 0.72f),
+            style = Stroke(width = 2.6f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+    }
+}
 
+/**
+ * Thin delicate ring indicating "last known position" for stale/lost targets while
+ * keeping the target icon itself crisp bright white (never dimmed or faded).
+ */
+internal fun DrawScope.drawStaleLastKnownRing(
+    center: Offset,
+    color: Color,
+    scale: Float
+) {
+    val r = 21.5f * scale.coerceIn(0.85f, 1.4f)
+    drawCircle(
+        color = Color.Black.copy(alpha = 0.40f),
+        radius = r + 0.8f,
+        center = center,
+        style = Stroke(width = 2.2f)
+    )
+    drawCircle(
+        color = Color.White.copy(alpha = 0.88f),
+        radius = r,
+        center = center,
+        style = Stroke(
+            width = 1.4f,
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 5f), 0f)
+        )
+    )
+    drawCircle(
+        color = color.copy(alpha = 0.55f),
+        radius = r + 3.2f,
+        center = center,
+        style = Stroke(width = 0.9f)
+    )
+}
+
+/**
+ * Computes subtle V-formation screen offsets for wingmen trailing behind a multi-unit group lead.
+ */
+internal fun computeFormationWingmenOffsets(
+    headingDeg: Float,
+    unitCount: Int,
+    spacingPx: Float
+): List<Offset> {
+    val extra = (unitCount - 1).coerceIn(0, 3)
+    if (extra == 0) return emptyList()
+    val rad = Math.toRadians(headingDeg.toDouble())
+    // Trailing vector (opposite heading) and perpendicular wing vector
+    val backX = -kotlin.math.sin(rad).toFloat()
+    val backY = kotlin.math.cos(rad).toFloat()
+    val rightX = kotlin.math.cos(rad).toFloat()
+    val rightY = kotlin.math.sin(rad).toFloat()
+
+    val specs = listOf(
+        Pair(-1f, 1f),   // left wing
+        Pair(1f, 1f),    // right wing
+        Pair(0f, 1.85f)  // trail center
+    )
+    return specs.take(extra).map { (side, backMul) ->
+        Offset(
+            x = (rightX * side * spacingPx * 0.85f) + (backX * backMul * spacingPx),
+            y = (rightY * side * spacingPx * 0.85f) + (backY * backMul * spacingPx)
+        )
+    }
+}

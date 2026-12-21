@@ -110,7 +110,7 @@ class RadarSyncCoordinator private constructor(private val appContext: Context) 
             val manualTargets = repository.getManualTargetsOnce()
             val resolvedDisputes = repository.getResolvedDisputesOnce()
             val reviewDecisions = repository.reviewDecisionsFlow.first()
-            val operatorMutations = repository.operatorTrackMutationsFlow.first()
+            val adminMutations = repository.adminTrackMutationsFlow.first()
             val softDeletedIds = repository.softDeletedTrackIdsFlow.first()
 
             val now = System.currentTimeMillis()
@@ -129,7 +129,7 @@ class RadarSyncCoordinator private constructor(private val appContext: Context) 
                 homeLocation = settings.homeLocation,
                 needsReviewCandidates = filterResult.needsReviewCandidates,
                 reviewDecisions = reviewDecisions,
-                operatorTrackMutations = operatorMutations,
+                adminTrackMutations = adminMutations,
                 softDeletedTrackIds = softDeletedIds
             )
 

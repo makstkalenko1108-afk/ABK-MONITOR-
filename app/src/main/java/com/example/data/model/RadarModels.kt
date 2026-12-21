@@ -73,7 +73,7 @@ val DEFAULT_REACTIVE_TRIGGER_WORDS: List<String> = listOf(
 
 enum class TargetSourceKind(val labelUk: String, val badgeShort: String) {
     AUTO_ROBOT("Робот", "АВТО"),
-    OPERATOR_HUMAN("Оператор", "ОПЕР")
+    ADMIN_HUMAN("Адмін", "АДМІН")
 }
 
 enum class MotionCue {
@@ -93,7 +93,16 @@ enum class TacticalEventKind(val labelUk: String) {
     FALLING_IMPACT("Падіння / Уламки"),
     DOWNED("Ціль збито"),
     AIR_DEFENSE_WORK("Працює ППО"),
-    EXPLOSION_IMPACT("Вибух / Приліт")
+    EXPLOSION_IMPACT("Вибух / Приліт"),
+    LAUNCH_TAKEOFF("Пуск / Зліт носіїв")
+}
+
+enum class LocationPrecisionLevel(val labelUk: String, val defaultRadiusKm: Double) {
+    EXACT_POINT("Точка", 2.0),
+    DIRECT_OVER("Над пунктом", 3.5),
+    NEARBY("Біля / поблизу", 9.0),
+    IN_RAION("В районі", 20.0),
+    IN_OBLAST("В межах області", 48.0)
 }
 
 enum class DisputeResolutionStatus {
@@ -153,29 +162,6 @@ data class MapErrorReport(
     val status: String = "PENDING"
 )
 
-@Serializable
-data class OperatorPresenceInfo(
-    val uid: String,
-    val displayName: String,
-    val role: String = "USER",
-    val online: Boolean = true,
-    val connectedAtMillis: Long = 0L,
-    val lastSeenMillis: Long = 0L,
-    val activeScreen: String = "",
-    val email: String = ""
-)
-
-@Serializable
-data class PresenceLogEntry(
-    val id: String,
-    val uid: String,
-    val name: String,
-    val role: String = "USER",
-    val event: String = "ONLINE",
-    val screen: String = "",
-    val timestampMillis: Long = 0L
-)
-
 enum class ConnectionStatusKind(val labelUk: String) {
     ONLINE("Онлайн"),
     RECONNECTING("Оновлення"),
@@ -187,27 +173,6 @@ data class ConnectionStatusInfo(
     val isNetworkAvailable: Boolean = true,
     val isCloudConnected: Boolean = false,
     val lastDataMillis: Long = 0L
-)
-
-@Serializable
-data class OperatorAuditEntry(
-    val id: String,
-    val action: String,
-    val targetId: String? = null,
-    val summary: String,
-    val actorUid: String = "",
-    val actorName: String = "",
-    val timestampMillis: Long = 0L
-)
-
-@Serializable
-data class ManagedUserRole(
-    val uid: String,
-    val email: String = "",
-    val displayName: String = "",
-    val role: String = "OPERATOR",
-    val updatedAtMillis: Long = 0L,
-    val updatedByUid: String = ""
 )
 
 data class NeedsReviewMessageItem(
@@ -245,7 +210,7 @@ data class ReviewDecisionRecord(
 )
 
 @Serializable
-data class OperatorTrackMutation(
+data class AdminTrackMutation(
     val id: String,
     val kind: String,
     val targetTrackId: String,
@@ -257,8 +222,8 @@ data class OperatorTrackMutation(
     val splitIndex: Int? = null,
     val notes: String = "",
     val createdAtMillis: Long = 0L,
-    val operatorUid: String = "",
-    val operatorName: String = "",
+    val adminUid: String = "",
+    val adminName: String = "",
     val expectedVersion: Long = 0L
 )
 
@@ -335,7 +300,17 @@ data class ParsedTelegramMessage(
     val isExplosionOrImpact: Boolean = false,
     val parsedAltitudeMeters: Int? = null,
     val sourceKind: TargetSourceKind = TargetSourceKind.AUTO_ROBOT,
-    val motionCue: MotionCue = MotionCue.STATIC
+    val motionCue: MotionCue = MotionCue.STATIC,
+    val precisionLevel: LocationPrecisionLevel = LocationPrecisionLevel.NEARBY,
+    val precisionRadiusKm: Double = 9.0,
+    val isCircling: Boolean = false,
+    val isSameTargetRef: Boolean = false,
+    val isLaunchOrTakeoffNotice: Boolean = false,
+    val waveNumber: Int? = null,
+    val isDirectionOnlyArrow: Boolean = false,
+    val isSplitNotice: Boolean = false,
+    val isMergeNotice: Boolean = false,
+    val isAdditiveQuantity: Boolean = false
 )
 
 data class LiveRegionAlert(
@@ -388,12 +363,22 @@ data class RadarTarget(
     val turnTrend: TargetTurnTrend? = null,
     val previousHeadingDegrees: Float? = null,
     val status: TrackStatus = TrackStatus.ACTIVE,
-    val editedByOperatorAtMillis: Long? = null,
-    val editedByOperatorName: String? = null,
+    val editedByAdminAtMillis: Long? = null,
+    val editedByAdminName: String? = null,
     val passedLocationLabels: List<String> = emptyList(),
     val predictedDestinations: List<String> = emptyList(),
     val cloudVersion: Long = 0L,
-    val expiresAtMillis: Long? = null
+    val expiresAtMillis: Long? = null,
+    val precisionLevel: LocationPrecisionLevel = LocationPrecisionLevel.NEARBY,
+    val precisionRadiusKm: Double = 9.0,
+    val isCircling: Boolean = false,
+    val hasExitedUkraine: Boolean = false,
+    val waveNumber: Int? = null,
+    val isDirectionOnlyArrow: Boolean = false,
+    val splitFromTrackId: String? = null,
+    val isMergedGroup: Boolean = false,
+    val formationCount: Int = 1,
+    val formationIndex: Int = 0
 ) {
     val effectiveAltitudeMeters: Int
         get() = altitudeMeters ?: when {
@@ -403,9 +388,23 @@ data class RadarTarget(
         }
 
     val isUnconfirmed: Boolean
-        get() = sourceKind != TargetSourceKind.OPERATOR_HUMAN &&
+        get() = sourceKind != TargetSourceKind.ADMIN_HUMAN &&
             corroboratingChannels.size < 2 &&
             !isSimulated
+
+    val trackStateLabelUk: String
+        get() = when {
+            isDowned -> "Збита"
+            isFalling -> "Падає"
+            isDirectionOnlyArrow -> "Загальний напрямок"
+            status == TrackStatus.STALE -> "Останнє відоме місце"
+            hasExitedUkraine -> "Поза межами України"
+            isCircling -> "Кружляє"
+            isMergedGroup -> "Об'єднана група ($quantity)"
+            quantity > 1 -> "Група ($quantity)"
+            isUnconfirmed -> "Розрахункова"
+            else -> "Летить • підтверджена"
+        }
 }
 
 data class TacticalEventMarker(
@@ -652,6 +651,8 @@ data class RadarSettings(
     val iconSetVariant: IconSetVariant = IconSetVariant.REALISTIC_WHITE,
     val reactiveTriggerWords: List<String> = DEFAULT_REACTIVE_TRIGGER_WORDS,
     val targetSpeedsByType: Map<String, Int> = emptyMap(),
+    val adminTargetConfig: AdminTargetConfig = AdminTargetConfig(),
+    val onlyMyRegionsFilter: Boolean = false,
     val layers: MapLayersConfig = MapLayersConfig(),
     val alerts: AlertSettings = AlertSettings()
 )

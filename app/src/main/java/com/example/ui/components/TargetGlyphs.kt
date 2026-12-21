@@ -10,6 +10,8 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
@@ -20,7 +22,10 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import com.example.data.model.IconSetVariant
 import com.example.data.model.ThreatType
 import com.example.ui.theme.CbAviation
@@ -232,8 +237,38 @@ fun DrawScope.drawCleanTargetIcon(
     isUnconfirmed: Boolean,
     colorblindMode: Boolean,
     dashedStrokeEffect: PathEffect,
-    iconSetVariant: IconSetVariant = IconSetVariant.REALISTIC_WHITE
+    iconSetVariant: IconSetVariant = IconSetVariant.REALISTIC_WHITE,
+    spriteBitmap: ImageBitmap? = null
 ) {
+    // Estimated/predicted position indicator: crisp thin ring around the bright icon (no dimming, no text)
+    if (isUnconfirmed) {
+        drawEstimatedPositionRing(
+            center = center,
+            radiusPx = 22.0f * scale.coerceIn(0.82f, 1.38f),
+            isLightMap = isLightMap && !isSatelliteMap,
+            ringColor = TargetWhiteFill
+        )
+    }
+
+    // Exact photo sprite rendering (zero labels, zero dimming, smooth heading rotation!)
+    if (spriteBitmap != null && iconSetVariant == IconSetVariant.REALISTIC_WHITE) {
+        val targetPx = (38f * scale).roundToInt().coerceIn(22, 128)
+        val half = targetPx / 2
+        withTransform({
+            translate(left = center.x, top = center.y)
+            rotate(degrees = headingDeg, pivot = Offset.Zero)
+        }) {
+            drawImage(
+                image = spriteBitmap,
+                dstOffset = IntOffset(-half, -half),
+                dstSize = IntSize(targetPx, targetPx),
+                alpha = alpha.coerceIn(0f, 1f),
+                filterQuality = FilterQuality.High
+            )
+        }
+        return
+    }
+
     val isWhiteSet = iconSetVariant == IconSetVariant.REALISTIC_WHITE ||
         iconSetVariant == IconSetVariant.HIGH_CONTRAST_OUTLINE
     val isBlackSet = iconSetVariant == IconSetVariant.CLASSIC_BLACK
@@ -256,16 +291,6 @@ fun DrawScope.drawCleanTargetIcon(
     // Solid full brightness ALWAYS for active/estimated targets (zero fading or semi-transparency)
     val solidAlpha = alpha.coerceIn(0f, 1f)
     val effectiveFill = fillColor.copy(alpha = solidAlpha)
-
-    // Estimated/predicted position indicator: crisp thin ring around the bright icon (no dimming, no text)
-    if (isUnconfirmed) {
-        drawEstimatedPositionRing(
-            center = center,
-            radiusPx = 20.5f * scale.coerceIn(0.82f, 1.38f),
-            isLightMap = isLightMap && !isSatelliteMap && !isWhiteSet,
-            ringColor = if (isWhiteSet) TargetWhiteFill else color
-        )
-    }
 
     withTransform({
         translate(left = center.x, top = center.y)
@@ -312,35 +337,35 @@ fun DrawScope.drawCleanTargetIcon(
         }
         when (threatType) {
             ThreatType.UAV -> {
-                // Piston Shahed-136 / Geran-2: wingtip endplate winglets + rear pusher propeller!
-                drawLine(casingColor.copy(alpha = solidAlpha), Offset(-12.6f, 5.2f), Offset(-12.6f, 10.6f), strokeWidth = 2.6f, cap = StrokeCap.Round)
-                drawLine(casingColor.copy(alpha = solidAlpha), Offset(12.6f, 5.2f), Offset(12.6f, 10.6f), strokeWidth = 2.6f, cap = StrokeCap.Round)
-                drawLine(effectiveFill, Offset(-12.6f, 5.6f), Offset(-12.6f, 10.2f), strokeWidth = 1.4f, cap = StrokeCap.Round)
-                drawLine(effectiveFill, Offset(12.6f, 5.6f), Offset(12.6f, 10.2f), strokeWidth = 1.4f, cap = StrokeCap.Round)
-                // Distinct rear two-blade pusher propeller bar
-                drawLine(casingColor.copy(alpha = solidAlpha), Offset(-4.4f, 11.4f), Offset(4.4f, 11.4f), strokeWidth = 2.8f, cap = StrokeCap.Round)
-                drawLine(effectiveFill, Offset(-3.9f, 11.4f), Offset(3.9f, 11.4f), strokeWidth = 1.4f, cap = StrokeCap.Round)
-                // Subtle wing root crease
-                drawLine(detailDark.copy(alpha = 0.50f * solidAlpha), Offset(0f, -8.5f), Offset(0f, 7.2f), strokeWidth = 0.9f, cap = StrokeCap.Round)
+                // Reference photo: Герань-2 / Шахед — upturned wingtip endplates + rear engine block + pusher propeller!
+                drawLine(casingColor.copy(alpha = solidAlpha), Offset(-13.4f, 6.0f), Offset(-12.2f, 10.6f), strokeWidth = 2.6f, cap = StrokeCap.Round)
+                drawLine(casingColor.copy(alpha = solidAlpha), Offset(13.4f, 6.0f), Offset(12.2f, 10.6f), strokeWidth = 2.6f, cap = StrokeCap.Round)
+                drawLine(effectiveFill, Offset(-13.1f, 6.4f), Offset(-12.1f, 10.2f), strokeWidth = 1.4f, cap = StrokeCap.Round)
+                drawLine(effectiveFill, Offset(13.1f, 6.4f), Offset(12.1f, 10.2f), strokeWidth = 1.4f, cap = StrokeCap.Round)
+                // Recessed cylindrical fuselage spine + engine collar
+                drawLine(detailDark.copy(alpha = 0.48f * solidAlpha), Offset(0f, -10.0f), Offset(0f, 8.2f), strokeWidth = 0.9f, cap = StrokeCap.Round)
+                drawLine(detailDark.copy(alpha = 0.72f * solidAlpha), Offset(-1.9f, 8.8f), Offset(1.9f, 8.8f), strokeWidth = 1.4f, cap = StrokeCap.Butt)
+                // Crisp straight two-blade pusher propeller sticking straight out the back
+                drawLine(casingColor.copy(alpha = solidAlpha), Offset(-4.6f, 12.0f), Offset(4.6f, 12.0f), strokeWidth = 2.6f, cap = StrokeCap.Round)
+                drawLine(effectiveFill, Offset(-4.1f, 12.0f), Offset(4.1f, 12.0f), strokeWidth = 1.25f, cap = StrokeCap.Round)
                 if (colorblindMode) {
-                    drawCircle(detailDark, radius = 1.6f, center = Offset(0f, 2.0f))
+                    drawCircle(detailDark, radius = 1.5f, center = Offset(0f, 2.2f))
                 }
             }
             ThreatType.REACTIVE_UAV -> {
-                // Jet-powered UAV (Shahed-238 / reactive): dorsal jet intake + flared exhaust nozzle (NO propeller!)
+                // Reference photo: Герань-4 — clipped wingtips + dorsal jet intake oval + prominent conical rear nozzle (NO propeller!)
+                drawLine(casingColor.copy(alpha = solidAlpha), Offset(-12.8f, 6.8f), Offset(-11.8f, 9.8f), strokeWidth = 2.3f, cap = StrokeCap.Round)
+                drawLine(casingColor.copy(alpha = solidAlpha), Offset(12.8f, 6.8f), Offset(11.8f, 9.8f), strokeWidth = 2.3f, cap = StrokeCap.Round)
+                drawLine(effectiveFill, Offset(-12.6f, 7.1f), Offset(-11.8f, 9.5f), strokeWidth = 1.2f, cap = StrokeCap.Round)
+                drawLine(effectiveFill, Offset(12.6f, 7.1f), Offset(11.8f, 9.5f), strokeWidth = 1.2f, cap = StrokeCap.Round)
+                // Dorsal circular/oval jet air intake hump on centerline
                 drawOval(
                     color = detailDark.copy(alpha = 0.85f * solidAlpha),
-                    topLeft = Offset(-1.6f, -3.5f),
-                    size = Size(3.2f, 6.2f)
+                    topLeft = Offset(-1.55f, 1.2f),
+                    size = Size(3.1f, 4.6f)
                 )
-                // Flared exhaust nozzle & bright jet exhaust core
-                drawLine(casingColor.copy(alpha = solidAlpha), Offset(-2.6f, 12.2f), Offset(2.6f, 12.2f), strokeWidth = 3.0f, cap = StrokeCap.Butt)
-                drawLine(detailDark.copy(alpha = 0.90f * solidAlpha), Offset(-2.0f, 12.0f), Offset(2.0f, 12.0f), strokeWidth = 1.6f, cap = StrokeCap.Butt)
-                // Narrow sleek plume chevrons (still solid white silhouette style)
-                drawLine(casingColor.copy(alpha = solidAlpha), Offset(-1.5f, 14.0f), Offset(0f, 16.4f), strokeWidth = 2.2f, cap = StrokeCap.Round)
-                drawLine(casingColor.copy(alpha = solidAlpha), Offset(1.5f, 14.0f), Offset(0f, 16.4f), strokeWidth = 2.2f, cap = StrokeCap.Round)
-                drawLine(effectiveFill, Offset(-1.2f, 14.0f), Offset(0f, 16.0f), strokeWidth = 1.0f, cap = StrokeCap.Round)
-                drawLine(effectiveFill, Offset(1.2f, 14.0f), Offset(0f, 16.0f), strokeWidth = 1.0f, cap = StrokeCap.Round)
+                // Distinct dark nozzle rim separating fuselage from conical jet exhaust
+                drawLine(detailDark.copy(alpha = 0.85f * solidAlpha), Offset(-2.3f, 8.2f), Offset(2.3f, 8.2f), strokeWidth = 1.3f, cap = StrokeCap.Butt)
             }
             ThreatType.HELICOPTER -> {
                 // Wide 4-blade main rotor X + offset tail rotor bar
@@ -349,27 +374,25 @@ fun DrawScope.drawCleanTargetIcon(
                 drawLine(rotorDark, Offset(11.4f, -8.2f), Offset(-11.4f, 6.8f), strokeWidth = 2.8f, cap = StrokeCap.Round)
                 drawLine(effectiveFill, Offset(-10.8f, -7.8f), Offset(10.8f, 6.4f), strokeWidth = 1.45f, cap = StrokeCap.Round)
                 drawLine(effectiveFill, Offset(10.8f, -7.8f), Offset(-10.8f, 6.4f), strokeWidth = 1.45f, cap = StrokeCap.Round)
-                // Rotor hub
                 drawCircle(rotorDark, radius = 2.2f, center = Offset(0f, -0.7f))
                 drawCircle(effectiveFill, radius = 1.2f, center = Offset(0f, -0.7f))
-                // Small tail rotor tick
                 drawLine(rotorDark, Offset(1.5f, 11.4f), Offset(4.8f, 11.4f), strokeWidth = 2.0f, cap = StrokeCap.Round)
                 drawLine(effectiveFill, Offset(1.8f, 11.4f), Offset(4.5f, 11.4f), strokeWidth = 0.9f, cap = StrokeCap.Round)
             }
             ThreatType.RECON_DRONE -> {
-                // Optical belly sensor pod + wing root crease
                 drawCircle(detailDark.copy(alpha = 0.78f * solidAlpha), radius = 1.5f, center = Offset(0f, -2.5f))
             }
             ThreatType.CRUISE_MISSILE -> {
-                // Cylindrical spine & wing root seam
-                drawLine(detailDark.copy(alpha = 0.55f * solidAlpha), Offset(0f, -10.2f), Offset(0f, 10.0f), strokeWidth = 0.9f, cap = StrokeCap.Round)
+                // Reference photo: Іскандер-К / Герань-5 — subtle nose seam + cylindrical body spine
+                drawLine(detailDark.copy(alpha = 0.65f * solidAlpha), Offset(-1.8f, -9.8f), Offset(1.8f, -9.8f), strokeWidth = 1.0f, cap = StrokeCap.Round)
+                drawLine(detailDark.copy(alpha = 0.45f * solidAlpha), Offset(0f, -9.2f), Offset(0f, 10.6f), strokeWidth = 0.85f, cap = StrokeCap.Round)
             }
             ThreatType.BALLISTIC -> {
-                // Separation stage band near nose cone
-                drawLine(detailDark.copy(alpha = 0.75f * solidAlpha), Offset(-2.1f, -6.2f), Offset(2.1f, -6.2f), strokeWidth = 1.2f, cap = StrokeCap.Round)
+                // Reference photo: Іскандер-М / KN-23 — tapered warhead separation band + fin root creases
+                drawLine(detailDark.copy(alpha = 0.72f * solidAlpha), Offset(-2.3f, -7.8f), Offset(2.3f, -7.8f), strokeWidth = 1.15f, cap = StrokeCap.Round)
+                drawLine(detailDark.copy(alpha = 0.45f * solidAlpha), Offset(-2.6f, 6.2f), Offset(2.6f, 6.2f), strokeWidth = 0.9f, cap = StrokeCap.Round)
             }
             ThreatType.AVIATION -> {
-                // Cockpit canopy mark
                 drawOval(
                     color = detailDark.copy(alpha = 0.72f * solidAlpha),
                     topLeft = Offset(-1.2f, -8.8f),
@@ -377,11 +400,9 @@ fun DrawScope.drawCleanTargetIcon(
                 )
             }
             ThreatType.CAB_GLIDE_BOMB -> {
-                // Wing kit hinge band
                 drawLine(detailDark.copy(alpha = 0.65f * solidAlpha), Offset(-2.6f, -1.6f), Offset(2.6f, -1.6f), strokeWidth = 1.1f, cap = StrokeCap.Round)
             }
             else -> {
-                // Clean neutral inner dot for unknown target
                 drawCircle(detailDark.copy(alpha = 0.65f * solidAlpha), radius = 2.1f, center = Offset.Zero)
             }
         }
@@ -391,77 +412,81 @@ fun DrawScope.drawCleanTargetIcon(
 private fun buildThreatSilhouettePath(threatType: ThreatType): Path {
     return when (threatType) {
         ThreatType.UAV -> Path().apply {
-            // Shahed-136 / Geran-2: broad equilateral tailless delta wing, blunt nose, compact pusher tail
-            moveTo(0f, -12.6f)
-            lineTo(2.4f, -8.4f)
-            lineTo(12.2f, 6.2f)
-            lineTo(12.2f, 8.6f)
-            lineTo(3.6f, 6.4f)
-            lineTo(2.4f, 9.6f)
-            lineTo(0f, 9.2f)
-            lineTo(-2.4f, 9.6f)
-            lineTo(-3.6f, 6.4f)
-            lineTo(-12.2f, 8.6f)
-            lineTo(-12.2f, 6.2f)
-            lineTo(-2.4f, -8.4f)
+            // Photo-matched Герань-2 / Шахед: long cylindrical nose extending ahead of broad equilateral delta wing + rear pusher block
+            moveTo(0f, -14.8f)
+            lineTo(1.8f, -12.6f)
+            lineTo(2.2f, -7.2f)
+            lineTo(12.8f, 6.2f)
+            lineTo(12.0f, 8.8f)
+            lineTo(3.2f, 7.6f)
+            lineTo(2.6f, 10.6f)
+            lineTo(-2.6f, 10.6f)
+            lineTo(-3.2f, 7.6f)
+            lineTo(-12.0f, 8.8f)
+            lineTo(-12.8f, 6.2f)
+            lineTo(-2.2f, -7.2f)
+            lineTo(-1.8f, -12.6f)
             close()
         }
         ThreatType.REACTIVE_UAV -> Path().apply {
-            // Reactive jet UAV: elongated sharp nose, slender fuselage, swept cranked delta, jet nozzle tail
-            moveTo(0f, -16.8f)
-            lineTo(2.1f, -8.6f)
-            lineTo(3.0f, -3.4f)
-            lineTo(10.6f, 5.4f)
-            lineTo(10.6f, 7.6f)
-            lineTo(3.2f, 4.8f)
-            lineTo(2.8f, 11.8f)
-            lineTo(-2.8f, 11.8f)
-            lineTo(-3.2f, 4.8f)
-            lineTo(-10.6f, 7.6f)
-            lineTo(-10.6f, 5.4f)
-            lineTo(-3.0f, -3.4f)
-            lineTo(-2.1f, -8.6f)
+            // Photo-matched Герань-4: blunt shorter nose, wider straight-back delta wing, large conical protruding jet exhaust nozzle
+            moveTo(0f, -12.4f)
+            lineTo(2.2f, -9.8f)
+            lineTo(2.8f, -5.8f)
+            lineTo(12.6f, 7.0f)
+            lineTo(11.8f, 9.2f)
+            lineTo(2.9f, 7.8f)
+            lineTo(2.0f, 14.0f)
+            lineTo(-2.0f, 14.0f)
+            lineTo(-2.9f, 7.8f)
+            lineTo(-11.8f, 9.2f)
+            lineTo(-12.6f, 7.0f)
+            lineTo(-2.8f, -5.8f)
+            lineTo(-2.2f, -9.8f)
             close()
         }
         ThreatType.CRUISE_MISSILE -> Path().apply {
-            // Kh-101 / Kalibr: long slender tube, pointed ogive nose, narrow straight mid-wings, cruciform tail
-            moveTo(0f, -16.4f)
-            lineTo(1.9f, -11.4f)
-            lineTo(2.0f, -2.6f)
-            lineTo(12.6f, -1.6f)
-            lineTo(12.2f, 0.8f)
-            lineTo(2.0f, 1.0f)
-            lineTo(2.0f, 9.8f)
-            lineTo(6.0f, 12.2f)
-            lineTo(5.2f, 13.8f)
-            lineTo(1.6f, 12.6f)
-            lineTo(0f, 13.8f)
-            lineTo(-1.6f, 12.6f)
-            lineTo(-5.2f, 13.8f)
-            lineTo(-6.0f, 12.2f)
-            lineTo(-2.0f, 9.8f)
-            lineTo(-2.0f, 1.0f)
-            lineTo(-12.2f, 0.8f)
-            lineTo(-12.6f, -1.6f)
-            lineTo(-2.0f, -2.6f)
-            lineTo(-1.9f, -11.4f)
+            // Photo-matched Іскандер-К / Герань-5: super-slender straight tube, blunt ogive nose, wide perpendicular straight wings & rectangular tail
+            moveTo(0f, -16.6f)
+            lineTo(1.8f, -13.6f)
+            lineTo(1.9f, -4.4f)
+            lineTo(12.4f, -4.4f)
+            lineTo(12.4f, -1.6f)
+            lineTo(1.9f, -1.6f)
+            lineTo(1.9f, 9.4f)
+            lineTo(5.6f, 9.4f)
+            lineTo(5.6f, 11.8f)
+            lineTo(1.8f, 11.8f)
+            lineTo(1.4f, 13.8f)
+            lineTo(-1.4f, 13.8f)
+            lineTo(-1.8f, 11.8f)
+            lineTo(-5.6f, 11.8f)
+            lineTo(-5.6f, 9.4f)
+            lineTo(-1.9f, 9.4f)
+            lineTo(-1.9f, -1.6f)
+            lineTo(-12.4f, -1.6f)
+            lineTo(-12.4f, -4.4f)
+            lineTo(-1.9f, -4.4f)
+            lineTo(-1.8f, -13.6f)
             close()
         }
         ThreatType.BALLISTIC -> Path().apply {
-            // Iskander / ballistic missile: tall narrow cylindrical body, conical nose, 4 flared stabilizer fins
+            // Photo-matched Іскандер-М / KN-23: smooth long slightly-tapered cylinder, elongated sharp conical nose, tight rear triangular fins
             moveTo(0f, -17.6f)
-            lineTo(2.8f, -9.2f)
-            lineTo(2.8f, 5.6f)
-            lineTo(7.4f, 11.8f)
-            lineTo(6.2f, 13.8f)
-            lineTo(2.5f, 12.4f)
-            lineTo(1.8f, 14.4f)
-            lineTo(-1.8f, 14.4f)
-            lineTo(-2.5f, 12.4f)
-            lineTo(-6.2f, 13.8f)
-            lineTo(-7.4f, 11.8f)
-            lineTo(-2.8f, 5.6f)
-            lineTo(-2.8f, -9.2f)
+            lineTo(2.0f, -11.8f)
+            lineTo(2.8f, -5.8f)
+            lineTo(3.0f, 8.2f)
+            lineTo(5.6f, 12.8f)
+            lineTo(4.6f, 14.2f)
+            lineTo(2.4f, 13.4f)
+            lineTo(1.8f, 14.6f)
+            lineTo(-1.8f, 14.6f)
+            lineTo(-2.4f, 13.4f)
+            lineTo(-4.6f, 14.2f)
+            lineTo(-5.6f, 12.8f)
+            lineTo(-3.0f, 8.2f)
+            lineTo(-2.8f, -5.8f)
+            lineTo(-2.0f, -11.8f)
             close()
         }
         ThreatType.AVIATION -> Path().apply {
@@ -641,7 +666,7 @@ fun DrawScope.drawMyLocationDot(
 }
 
 /**
- * Reusable vector glyph Composable shared by the Icon Legend sheet and Operator Panel picker.
+ * Reusable vector glyph Composable shared by the Icon Legend sheet and Admin Panel picker.
  */
 @Composable
 fun TargetLegendGlyph(
@@ -652,10 +677,15 @@ fun TargetLegendGlyph(
     headingDeg: Float = 0f,
     glyphSize: Dp = 32.dp,
     iconSetVariant: IconSetVariant = IconSetVariant.REALISTIC_WHITE,
+    spriteHintText: String? = null,
+    overrideSpriteRes: Int? = null,
     modifier: Modifier = Modifier
 ) {
     val color = resolveThreatColor(threatType, colorblindMode)
     val dashed = PathEffect.dashPathEffect(floatArrayOf(5f, 4f))
+    val sprites = rememberTargetSpriteBitmaps()
+    val spriteRes = overrideSpriteRes ?: resolveTargetSpriteRes(threatType, spriteHintText)
+    val spriteBmp = spriteRes?.let { sprites[it] }
     Canvas(modifier = modifier.size(glyphSize)) {
         val cx = size.width / 2f
         val cy = size.height / 2f
@@ -672,7 +702,8 @@ fun TargetLegendGlyph(
             isUnconfirmed = isUnconfirmed,
             colorblindMode = colorblindMode,
             dashedStrokeEffect = dashed,
-            iconSetVariant = iconSetVariant
+            iconSetVariant = iconSetVariant,
+            spriteBitmap = spriteBmp
         )
     }
 }

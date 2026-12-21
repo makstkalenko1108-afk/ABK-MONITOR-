@@ -58,6 +58,7 @@ class ChatViewModel(
     private val selectedRoomState = MutableStateFlow(ChatRoom.GENERAL)
     private val senderNameState = MutableStateFlow(initialUserName)
     private val currentRoleState = MutableStateFlow(UserRoleKind.USER)
+    private val moderatorUidState = MutableStateFlow<String?>(null)
     private val retryTriggerState = MutableStateFlow(0)
     private val sendingState = MutableStateFlow(false)
     private val errorBannerState = MutableStateFlow<String?>(null)
@@ -108,7 +109,7 @@ class ChatViewModel(
     }
 
     private val allModerationsFlow = currentRoleState.flatMapLatest { role ->
-        repository.observeAllModerations(role.level >= UserRoleKind.OPERATOR.level)
+        repository.observeAllModerations(role == UserRoleKind.SUPERADMIN)
     }
 
     private data class CoreChatSnapshot(
@@ -206,6 +207,13 @@ class ChatViewModel(
         }
     }
 
+    fun updateModeratorUid(uid: String?) {
+        val clean = uid?.trim()?.takeIf { it.isNotEmpty() }
+        if (moderatorUidState.value != clean) {
+            moderatorUidState.value = clean
+        }
+    }
+
     fun selectRoom(room: ChatRoom) {
         selectedRoomState.value = room
         replyTargetState.value = null
@@ -230,7 +238,7 @@ class ChatViewModel(
 
         val myMod = uiState.value.myModeration
         val now = System.currentTimeMillis()
-        if (myMod != null && myMod.isRestricted(now) && currentRoleState.value != UserRoleKind.MAIN_ADMIN) {
+        if (myMod != null && myMod.isRestricted(now) && currentRoleState.value != UserRoleKind.SUPERADMIN) {
             errorBannerState.value = if (myMod.banned) {
                 "Ваш пристрій заблоковано в чаті."
             } else {
@@ -285,6 +293,7 @@ class ChatViewModel(
     }
 
     fun softDeleteMessage(message: ChatMessage) {
+        if (currentRoleState.value != UserRoleKind.SUPERADMIN) return
         if (message.isDeleted) return
         if (isProtectedTargetMessage(message)) {
             errorBannerState.value = "Повідомлення головного адміна («узшник») захищене від видалення"
@@ -297,7 +306,7 @@ class ChatViewModel(
                 messageId = message.id,
                 actorName = actor
             ).onSuccess {
-                infoBannerState.value = "Повідомлення приховано модератором"
+                infoBannerState.value = "Повідомлення приховано головним адміном"
             }.onFailure { err ->
                 errorBannerState.value = err.message ?: "Не вдалося видалити повідомлення"
             }
@@ -311,6 +320,12 @@ class ChatViewModel(
         durationMillis: Long,
         durationLabel: String
     ) {
+        if (currentRoleState.value != UserRoleKind.SUPERADMIN) return
+        val modUid = moderatorUidState.value
+        if (modUid.isNullOrBlank()) {
+            errorBannerState.value = "Увійдіть через Google як Головний адмін"
+            return
+        }
         if (isProtectedTargetSender(targetRole, targetSenderName)) {
             errorBannerState.value = "Головний адмін («узшник») захищений від модерації"
             return
@@ -326,6 +341,7 @@ class ChatViewModel(
                 muteDurationMillis = durationMillis,
                 ban = false,
                 reason = "Мут ($durationLabel)",
+                moderatorUid = modUid,
                 moderatorName = resolveModeratorLabel()
             ).onSuccess {
                 infoBannerState.value = "Мут на $durationLabel для $targetSenderName"
@@ -340,6 +356,12 @@ class ChatViewModel(
         targetSenderName: String,
         targetRole: String
     ) {
+        if (currentRoleState.value != UserRoleKind.SUPERADMIN) return
+        val modUid = moderatorUidState.value
+        if (modUid.isNullOrBlank()) {
+            errorBannerState.value = "Увійдіть через Google як Головний адмін"
+            return
+        }
         if (isProtectedTargetSender(targetRole, targetSenderName)) {
             errorBannerState.value = "Головний адмін («узшник») захищений від блокування"
             return
@@ -355,6 +377,7 @@ class ChatViewModel(
                 muteDurationMillis = null,
                 ban = true,
                 reason = "Постійний бан у чаті",
+                moderatorUid = modUid,
                 moderatorName = resolveModeratorLabel()
             ).onSuccess {
                 infoBannerState.value = "Користувача $targetSenderName заблоковано"
@@ -365,6 +388,7 @@ class ChatViewModel(
     }
 
     fun clearModeration(targetSenderId: String, targetSenderName: String) {
+        if (currentRoleState.value != UserRoleKind.SUPERADMIN) return
         viewModelScope.launch {
             repository.clearModeration(targetSenderId).onSuccess {
                 infoBannerState.value = "Обмеження для $targetSenderName знято"
@@ -398,21 +422,21 @@ class ChatViewModel(
     }
 
     private fun resolveModeratorLabel(): String {
-        return if (currentRoleState.value == UserRoleKind.MAIN_ADMIN) {
+        return if (currentRoleState.value == UserRoleKind.SUPERADMIN) {
             AdminIdentityGuard.MAIN_ADMIN_NICKNAME
         } else {
-            senderNameState.value.ifBlank { "Оператор" }
+            senderNameState.value.ifBlank { "Адмін" }
         }
     }
 
     private fun isProtectedTargetMessage(msg: ChatMessage): Boolean {
-        if (currentRoleState.value == UserRoleKind.MAIN_ADMIN) return false
+        if (currentRoleState.value == UserRoleKind.SUPERADMIN) return false
         return isProtectedTargetSender(msg.senderRole, msg.senderName)
     }
 
     private fun isProtectedTargetSender(senderRole: String, senderName: String): Boolean {
-        if (currentRoleState.value == UserRoleKind.MAIN_ADMIN) return false
-        return senderRole == UserRoleKind.MAIN_ADMIN.name ||
+        if (currentRoleState.value == UserRoleKind.SUPERADMIN) return false
+        return senderRole.equals("superadmin", ignoreCase = true) ||
             senderName == "Адмін • ${AdminIdentityGuard.MAIN_ADMIN_NICKNAME}" ||
             AdminIdentityGuard.isReservedMainAdminNickname(senderName)
     }

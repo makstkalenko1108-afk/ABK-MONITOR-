@@ -5,7 +5,7 @@
     <string name="nav_chat">Чат</string>
     <string name="nav_channels">Канали</string>
     <string name="nav_regions">Регіони</string>
-    <string name="nav_operator">Оператор</string>
+    <string name="nav_admin">Адмін</string>
     <string name="nav_settings">Опції</string>
     <string name="action_refresh">Оновити дані радара</string>
     <string name="action_center_map">Центрувати карту</string>

@@ -95,7 +95,8 @@ import com.example.ui.screens.AnalyticsScreen
 import com.example.ui.screens.ChannelsScreen
 import com.example.ui.screens.ChatScreen
 import com.example.ui.screens.FeedScreen
-import com.example.ui.screens.OperatorConsoleScreen
+import com.example.data.firebase.UserRoleKind
+import com.example.ui.screens.AdminConsoleScreen
 import com.example.ui.screens.RadarScreen
 import com.example.ui.screens.RegionsScreen
 import com.example.ui.screens.SettingsScreen
@@ -121,7 +122,7 @@ import kotlinx.serialization.Serializable
 @Serializable data object RouteRegions
 @Serializable data object RouteSettings
 @Serializable data object RouteAnalytics
-@Serializable data object RouteOperator
+@Serializable data object RouteAdmin
 
 private data class NavTabItem(
     val route: Any,
@@ -190,7 +191,7 @@ fun SkyRadarApp(
             currentDestination?.hasRoute(RouteChat::class) == true -> "chat"
             currentDestination?.hasRoute(RouteRegions::class) == true -> "regions"
             currentDestination?.hasRoute(RouteChannels::class) == true -> "channels"
-            currentDestination?.hasRoute(RouteOperator::class) == true -> "operator"
+            currentDestination?.hasRoute(RouteAdmin::class) == true -> "admin"
             currentDestination?.hasRoute(RouteSettings::class) == true -> "settings"
             currentDestination?.hasRoute(RouteAnalytics::class) == true -> "analytics"
             else -> "radar"
@@ -210,16 +211,19 @@ fun SkyRadarApp(
         }
     }
 
-    val tabs = remember {
-        listOf(
-            NavTabItem(RouteRadar, R.string.nav_radar, Icons.Filled.Radar, Icons.Outlined.Radar, "nav_radar"),
-            NavTabItem(RouteFeed, R.string.nav_feed, Icons.Filled.DynamicFeed, Icons.Outlined.DynamicFeed, "nav_feed"),
-            NavTabItem(RouteChat, R.string.nav_chat, Icons.Filled.Forum, Icons.Outlined.Forum, "nav_chat"),
-            NavTabItem(RouteRegions, R.string.nav_regions, Icons.Filled.Map, Icons.Outlined.Map, "nav_regions"),
-            NavTabItem(RouteChannels, R.string.nav_channels, Icons.Filled.RssFeed, Icons.Outlined.RssFeed, "nav_channels"),
-            NavTabItem(RouteOperator, R.string.nav_operator, Icons.Filled.AdminPanelSettings, Icons.Outlined.AdminPanelSettings, "nav_operator"),
-            NavTabItem(RouteSettings, R.string.nav_settings, Icons.Filled.Settings, Icons.Outlined.Settings, "nav_settings")
-        )
+    val isSuperadmin = uiState.currentUserRole == UserRoleKind.SUPERADMIN
+    val tabs = remember(isSuperadmin) {
+        buildList {
+            add(NavTabItem(RouteRadar, R.string.nav_radar, Icons.Filled.Radar, Icons.Outlined.Radar, "nav_radar"))
+            add(NavTabItem(RouteFeed, R.string.nav_feed, Icons.Filled.DynamicFeed, Icons.Outlined.DynamicFeed, "nav_feed"))
+            add(NavTabItem(RouteChat, R.string.nav_chat, Icons.Filled.Forum, Icons.Outlined.Forum, "nav_chat"))
+            add(NavTabItem(RouteRegions, R.string.nav_regions, Icons.Filled.Map, Icons.Outlined.Map, "nav_regions"))
+            add(NavTabItem(RouteChannels, R.string.nav_channels, Icons.Filled.RssFeed, Icons.Outlined.RssFeed, "nav_channels"))
+            if (isSuperadmin) {
+                add(NavTabItem(RouteAdmin, R.string.nav_admin, Icons.Filled.AdminPanelSettings, Icons.Outlined.AdminPanelSettings, "nav_admin"))
+            }
+            add(NavTabItem(RouteSettings, R.string.nav_settings, Icons.Filled.Settings, Icons.Outlined.Settings, "nav_settings"))
+        }
     }
 
     fun navigateToTab(route: Any) {
@@ -284,32 +288,38 @@ fun SkyRadarApp(
             },
             bottomBar = {
                 if (!isWideScreen) {
-                    Surface(
-                        color = cs.surface.copy(alpha = 0.96f),
-                        tonalElevation = 8.dp,
-                        modifier = Modifier.fillMaxWidth()
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .windowInsetsPadding(WindowInsets.navigationBars)
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
                     ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(1.dp)
-                                    .background(cs.outline.copy(alpha = 0.45f))
-                            )
+                        Surface(
+                            color = cs.surface.copy(alpha = 0.90f),
+                            shape = RoundedCornerShape(26.dp),
+                            tonalElevation = 10.dp,
+                            shadowElevation = 12.dp,
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                cs.outline.copy(alpha = 0.65f)
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
                             NavigationBar(
-                                containerColor = cs.surface.copy(alpha = 0.96f),
+                                containerColor = androidx.compose.ui.graphics.Color.Transparent,
                                 contentColor = cs.onSurface,
                                 tonalElevation = 0.dp,
-                                modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)
+                                windowInsets = WindowInsets(0, 0, 0, 0),
+                                modifier = Modifier.height(64.dp)
                             ) {
                                 tabs.forEach { tab ->
                                     val selected = currentDestination?.hasRoute(tab.route::class) == true
-                                    val operatorBadgeCount = uiState.pendingDisputesCount +
+                                    val adminBadgeCount = uiState.pendingDisputesCount +
                                         uiState.pendingNeedsReviewCount +
                                         uiState.pendingMapReportsCount
                                     val badgeCount = when (tab.route) {
                                         RouteRadar -> radarBadgeCount
-                                        RouteOperator -> operatorBadgeCount
+                                        RouteAdmin -> adminBadgeCount
                                         else -> 0
                                     }
                                     NavigationBarItem(
@@ -337,7 +347,7 @@ fun SkyRadarApp(
                                         colors = NavigationBarItemDefaults.colors(
                                             selectedIconColor = cs.primary,
                                             selectedTextColor = cs.primary,
-                                            indicatorColor = cs.primaryContainer,
+                                            indicatorColor = cs.primary.copy(alpha = 0.16f),
                                             unselectedIconColor = cs.onSurfaceVariant,
                                             unselectedTextColor = cs.onSurfaceVariant
                                         ),
@@ -362,12 +372,12 @@ fun SkyRadarApp(
                     ) {
                         tabs.forEach { tab ->
                             val selected = currentDestination?.hasRoute(tab.route::class) == true
-                            val operatorBadgeCount = uiState.pendingDisputesCount +
+                            val adminBadgeCount = uiState.pendingDisputesCount +
                                 uiState.pendingNeedsReviewCount +
                                 uiState.pendingMapReportsCount
                             val badgeCount = when (tab.route) {
                                 RouteRadar -> radarBadgeCount
-                                RouteOperator -> operatorBadgeCount
+                                RouteAdmin -> adminBadgeCount
                                 else -> 0
                             }
                             NavigationRailItem(
@@ -443,13 +453,17 @@ fun SkyRadarApp(
                                 },
                                 onToggleFollowTarget = { viewModel.toggleFollowTarget(it) },
                                 onBreakFollowMode = { viewModel.breakFollowMode() },
-                                onEditTargetInOperator = { target ->
-                                    pendingEditTarget = target
-                                    navigateToTab(RouteOperator)
+                                onEditTargetInAdmin = { target ->
+                                    if (isSuperadmin) {
+                                        pendingEditTarget = target
+                                        navigateToTab(RouteAdmin)
+                                    }
                                 },
-                                onOpenOperatorConsole = {
-                                    pendingEditTarget = null
-                                    navigateToTab(RouteOperator)
+                                onOpenAdminConsole = {
+                                    if (isSuperadmin) {
+                                        pendingEditTarget = null
+                                        navigateToTab(RouteAdmin)
+                                    }
                                 },
                                 onOpenAnalytics = {
                                     navController.navigate(RouteAnalytics) { launchSingleTop = true }
@@ -478,6 +492,7 @@ fun SkyRadarApp(
                                 onUndoSoftDelete = { viewModel.undoSoftDeleteTrack() },
                                 onClearLastDeletedUndo = { viewModel.clearLastDeletedUndoPrompt() },
                                 onForecastTargetWithAi = { target -> viewModel.forecastTargetDestinationsWithAi(target) },
+                                onToggleOnlyMyRegionsFilter = { viewModel.toggleOnlyMyRegionsFilter() },
                                 onBuildShareViewUri = { viewModel.buildShareViewUri() },
                                 onToggleLightAppTheme = { viewModel.setLightAppTheme(it) },
                                 onToggleColorblindMode = { viewModel.setColorblindMode(it) },
@@ -510,10 +525,12 @@ fun SkyRadarApp(
                                     navigateToTab(RouteRadar)
                                 },
                                 currentUserRole = uiState.currentUserRole,
-                                isOperatorUnlocked = uiState.isOperatorUnlocked,
-                                onOpenOperatorConsole = {
-                                    pendingEditTarget = null
-                                    navigateToTab(RouteOperator)
+                                currentAdminUid = uiState.authSession?.uid,
+                                onOpenAdminConsole = {
+                                    if (isSuperadmin) {
+                                        pendingEditTarget = null
+                                        navigateToTab(RouteAdmin)
+                                    }
                                 }
                             )
                         }
@@ -598,63 +615,71 @@ fun SkyRadarApp(
                                 onExportCsv = { viewModel.exportAnalyticsCsv() }
                             )
                         }
-                        composable<RouteOperator> {
-                            OperatorConsoleScreen(
-                                uiState = uiState,
-                                initialEditTarget = pendingEditTarget,
-                                onClearInitialEdit = { pendingEditTarget = null },
-                                onSaveTarget = { target, notes, isExplosion, isAirDefense ->
-                                    viewModel.saveManualTarget(target, notes, isExplosion, isAirDefense)
-                                },
-                                onDeleteManualTarget = { viewModel.deleteManualTarget(it) },
-                                onResolveDispute = { id, status -> viewModel.resolveDispute(id, status) },
-                                onLocateOnMap = { target ->
-                                    viewModel.selectTarget(target)
-                                    viewModel.focusOnCoordinate(target.coordinate, zoom = 2.8f)
-                                    exitToRadar()
-                                },
-                                onBackToRadar = { exitToRadar() },
-                                isUnlocked = uiState.isOperatorUnlocked,
-                                onUnlock = { viewModel.verifyAndUnlockOperator(it) },
-                                onLock = { viewModel.lockOperator() },
-                                onAppendWaypoint = { trackId, city, destCity, alt, notes ->
-                                    viewModel.appendWaypointToTrack(trackId, city, destCity, alt, notes)
-                                },
-                                onMergeTracks = { primaryId, secondaryId ->
-                                    viewModel.mergeTracks(primaryId, secondaryId)
-                                },
-                                onSplitTrack = { trackId -> viewModel.splitTrack(trackId) },
-                                onSoftDeleteTrack = { trackId -> viewModel.softDeleteTrack(trackId) },
-                                onUndoSoftDelete = { viewModel.undoSoftDeleteTrack() },
-                                onClearLastDeletedUndo = { viewModel.clearLastDeletedUndoPrompt() },
-                                onConfirmNeedsReview = { msgId, city, attachId, threatType ->
-                                    viewModel.confirmNeedsReview(msgId, city, attachId, threatType)
-                                },
-                                onDismissNeedsReview = { msgId -> viewModel.dismissNeedsReview(msgId) },
-                                onParseNeedsReviewWithAi = { item -> viewModel.parseNeedsReviewWithAi(item) },
-                                onCheckAiMergeSuggestion = { viewModel.checkAiMergeSuggestion() },
-                                onDismissAiMergeSuggestion = { viewModel.dismissAiMergeSuggestion() },
-                                onResolveMapErrorReport = { reportId, status ->
-                                    viewModel.resolveMapErrorReport(reportId, status)
-                                },
-                                onForcePromoteRejected = { item -> viewModel.forcePromoteRejectedMessage(item) },
-                                onClaimMainAdmin = { code -> viewModel.claimMainAdmin(code) },
-                                onUpdateAdminCode = { newCode -> viewModel.updateAdminCode(newCode) },
-                                onGoogleSignIn = { viewModel.signInWithGoogle(context) },
-                                onGoogleSignOut = { viewModel.signOutGoogle(context) },
-                                onAssignUserRole = { uid, role, email, name ->
-                                    viewModel.assignUserRole(uid, role, email, name)
-                                },
-                                onUpdateReactiveTriggerWords = { words ->
-                                    viewModel.updateReactiveTriggerWords(words)
-                                },
-                                onUpdateTargetSpeedsByType = { speeds ->
-                                    viewModel.updateTargetSpeedsByType(speeds)
-                                },
-                                onSetIconSetVariant = { variant ->
-                                    viewModel.setIconSetVariant(variant)
-                                }
-                            )
+                        composable<RouteAdmin> {
+                            if (!isSuperadmin) {
+                                LaunchedEffect(Unit) { exitToRadar() }
+                            } else {
+                                val adminHistory by viewModel.adminConfigHistoryState.collectAsStateWithLifecycle()
+                                val unknownWords by viewModel.unrecognizedWordsState.collectAsStateWithLifecycle()
+                                AdminConsoleScreen(
+                                    uiState = uiState,
+                                    initialEditTarget = pendingEditTarget,
+                                    onClearInitialEdit = { pendingEditTarget = null },
+                                    onSaveTarget = { target, notes, isExplosion, isAirDefense ->
+                                        viewModel.saveManualTarget(target, notes, isExplosion, isAirDefense)
+                                    },
+                                    onDeleteManualTarget = { viewModel.deleteManualTarget(it) },
+                                    onResolveDispute = { id, status -> viewModel.resolveDispute(id, status) },
+                                    onLocateOnMap = { target ->
+                                        viewModel.selectTarget(target)
+                                        viewModel.focusOnCoordinate(target.coordinate, zoom = 2.8f)
+                                        exitToRadar()
+                                    },
+                                    onBackToRadar = { exitToRadar() },
+                                    onAppendWaypoint = { trackId, city, destCity, alt, notes ->
+                                        viewModel.appendWaypointToTrack(trackId, city, destCity, alt, notes)
+                                    },
+                                    onMergeTracks = { primaryId, secondaryId ->
+                                        viewModel.mergeTracks(primaryId, secondaryId)
+                                    },
+                                    onSplitTrack = { trackId -> viewModel.splitTrack(trackId) },
+                                    onSoftDeleteTrack = { trackId -> viewModel.softDeleteTrack(trackId) },
+                                    onUndoSoftDelete = { viewModel.undoSoftDeleteTrack() },
+                                    onClearLastDeletedUndo = { viewModel.clearLastDeletedUndoPrompt() },
+                                    onConfirmNeedsReview = { msgId, city, attachId, threatType ->
+                                        viewModel.confirmNeedsReview(msgId, city, attachId, threatType)
+                                    },
+                                    onDismissNeedsReview = { msgId -> viewModel.dismissNeedsReview(msgId) },
+                                    onParseNeedsReviewWithAi = { item -> viewModel.parseNeedsReviewWithAi(item) },
+                                    onCheckAiMergeSuggestion = { viewModel.checkAiMergeSuggestion() },
+                                    onDismissAiMergeSuggestion = { viewModel.dismissAiMergeSuggestion() },
+                                    onResolveMapErrorReport = { reportId, status ->
+                                        viewModel.resolveMapErrorReport(reportId, status)
+                                    },
+                                    onForcePromoteRejected = { item -> viewModel.forcePromoteRejectedMessage(item) },
+                                    onGoogleSignIn = { viewModel.signInWithGoogle(context) },
+                                    onGoogleSignOut = { viewModel.signOutGoogle(context) },
+                                    onUpdateReactiveTriggerWords = { words ->
+                                        viewModel.updateReactiveTriggerWords(words)
+                                    },
+                                    onUpdateTargetSpeedsByType = { speeds ->
+                                        viewModel.updateTargetSpeedsByType(speeds)
+                                    },
+                                    onSetIconSetVariant = { variant ->
+                                        viewModel.setIconSetVariant(variant)
+                                    },
+                                    adminConfigHistory = adminHistory,
+                                    unrecognizedWords = unknownWords,
+                                    onAddDictionaryWord = { t, w -> viewModel.addTriggerWord(t, w) },
+                                    onRemoveDictionaryWord = { t, w -> viewModel.removeTriggerWord(t, w) },
+                                    onAssignUnrecognizedWord = { item, t -> viewModel.assignUnrecognizedWord(item, t) },
+                                    onDismissUnrecognizedWord = { w -> viewModel.dismissUnrecognizedWord(w) },
+                                    onUpdateTypePhysics = { t, s, r, ttl -> viewModel.updateTypePhysics(t, s, r, ttl) },
+                                    onUpdateVisualSettings = { sc, lt, et, aq -> viewModel.updateAdminVisualSettings(sc, lt, et, aq) },
+                                    onRollbackAdminConfig = { id -> viewModel.rollbackAdminConfig(id) },
+                                    onRunBenchmark = { viewModel.runRealWorldBenchmark() }
+                                )
+                            }
                         }
                     }
                 }

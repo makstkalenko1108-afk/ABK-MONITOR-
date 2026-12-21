@@ -19,15 +19,13 @@ import com.example.data.model.AppLanguage
 import com.example.data.model.DEFAULT_REACTIVE_TRIGGER_WORDS
 import com.example.data.model.HomeLocation
 import com.example.data.model.IconSetVariant
+import com.example.data.model.AdminTrackMutation
 import com.example.data.model.MapErrorReport
 import com.example.data.model.MapLayersConfig
 import com.example.data.model.MapThemeMode
-import com.example.data.model.OperatorAuditEntry
-import com.example.data.model.OperatorTrackMutation
 import com.example.data.model.RadarSettings
 import com.example.data.model.ReviewDecisionRecord
 import com.example.data.model.SavedPlace
-import com.example.ui.auth.AdminIdentityGuard
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
@@ -126,14 +124,15 @@ class RadarSettingsStore(private val context: Context) {
         val ALERT_QUIET_START_HOUR = intPreferencesKey("alert_quiet_start_hour")
         val ALERT_QUIET_END_HOUR = intPreferencesKey("alert_quiet_end_hour")
         val ALERT_QUIET_ALLOW_CRITICAL = booleanPreferencesKey("alert_quiet_allow_critical")
-        val OPERATOR_TRACK_MUTATIONS_JSON = stringPreferencesKey("operator_track_mutations_json")
+        val ADMIN_TRACK_MUTATIONS_JSON = stringPreferencesKey("admin_track_mutations_json")
         val REVIEW_DECISIONS_JSON = stringPreferencesKey("review_decisions_json")
-        val MAIN_ADMIN_CLAIMED = booleanPreferencesKey("main_admin_claimed")
-        val ADMIN_CODE_HASH = stringPreferencesKey("admin_code_hash")
         val MAP_ERROR_REPORTS_JSON = stringPreferencesKey("map_error_reports_json")
-        val OPERATOR_AUDIT_LOG_JSON = stringPreferencesKey("operator_audit_log_json")
         val CHAT_HIDDEN_MESSAGES_JSON = stringPreferencesKey("chat_hidden_messages_json")
         val CHAT_LOCAL_MODERATIONS_JSON = stringPreferencesKey("chat_local_moderations_json")
+        val ADMIN_TARGET_CONFIG_JSON = stringPreferencesKey("admin_target_config_json")
+        val ADMIN_CONFIG_HISTORY_JSON = stringPreferencesKey("admin_config_history_json")
+        val UNRECOGNIZED_WORDS_JSON = stringPreferencesKey("unrecognized_words_json")
+        val ONLY_MY_REGIONS_FILTER = booleanPreferencesKey("only_my_regions_filter")
     }
 
     val settingsFlow: Flow<RadarSettings> = context.radarDataStore.data.map { prefs ->
@@ -230,6 +229,10 @@ class RadarSettingsStore(private val context: Context) {
             iconSetVariant = iconSetVariant,
             reactiveTriggerWords = reactiveWords,
             targetSpeedsByType = targetSpeeds,
+            adminTargetConfig = prefs[Keys.ADMIN_TARGET_CONFIG_JSON]?.let { raw ->
+                runCatching { json.decodeFromString<com.example.data.model.AdminTargetConfig>(raw) }.getOrNull()
+            } ?: com.example.data.model.AdminTargetConfig(),
+            onlyMyRegionsFilter = prefs[Keys.ONLY_MY_REGIONS_FILTER] ?: false,
             layers = MapLayersConfig(
                 showOsmBaseMap = if (bordersOnlyV7) (prefs[Keys.LAYER_OSM_BASEMAP] ?: false) else false,
                 showSatelliteBase = false,
@@ -279,10 +282,10 @@ class RadarSettingsStore(private val context: Context) {
         else runCatching { json.decodeFromString<List<String>>(raw).toSet() }.getOrDefault(emptySet())
     }
 
-    val operatorTrackMutationsFlow: Flow<List<OperatorTrackMutation>> = context.radarDataStore.data.map { prefs ->
-        val raw = prefs[Keys.OPERATOR_TRACK_MUTATIONS_JSON].orEmpty()
+    val adminTrackMutationsFlow: Flow<List<AdminTrackMutation>> = context.radarDataStore.data.map { prefs ->
+        val raw = prefs[Keys.ADMIN_TRACK_MUTATIONS_JSON].orEmpty()
         if (raw.isBlank()) emptyList()
-        else runCatching { json.decodeFromString<List<OperatorTrackMutation>>(raw) }.getOrDefault(emptyList())
+        else runCatching { json.decodeFromString<List<AdminTrackMutation>>(raw) }.getOrDefault(emptyList())
     }
 
     val reviewDecisionsFlow: Flow<Map<String, ReviewDecisionRecord>> = context.radarDataStore.data.map { prefs ->
@@ -315,15 +318,15 @@ class RadarSettingsStore(private val context: Context) {
         }
     }
 
-    suspend fun addOperatorTrackMutation(mutation: OperatorTrackMutation) {
+    suspend fun addAdminTrackMutation(mutation: AdminTrackMutation) {
         context.radarDataStore.edit { prefs ->
-            val current = prefs[Keys.OPERATOR_TRACK_MUTATIONS_JSON].orEmpty().let { raw ->
+            val current = prefs[Keys.ADMIN_TRACK_MUTATIONS_JSON].orEmpty().let { raw ->
                 if (raw.isBlank()) emptyList()
-                else runCatching { json.decodeFromString<List<OperatorTrackMutation>>(raw) }.getOrDefault(emptyList())
+                else runCatching { json.decodeFromString<List<AdminTrackMutation>>(raw) }.getOrDefault(emptyList())
             }
             val cutoff = System.currentTimeMillis() - 12 * 60 * 60_000L
             val next = (current.filter { it.createdAtMillis >= cutoff } + mutation).takeLast(120)
-            prefs[Keys.OPERATOR_TRACK_MUTATIONS_JSON] = json.encodeToString(next)
+            prefs[Keys.ADMIN_TRACK_MUTATIONS_JSON] = json.encodeToString(next)
         }
     }
 
@@ -339,27 +342,11 @@ class RadarSettingsStore(private val context: Context) {
         }
     }
 
-    val mainAdminClaimedFlow: Flow<Boolean> = context.radarDataStore.data.map { prefs ->
-        prefs[Keys.MAIN_ADMIN_CLAIMED] ?: false
-    }
-
-    val adminCodeHashFlow: Flow<String?> = context.radarDataStore.data.map { prefs ->
-        prefs[Keys.ADMIN_CODE_HASH]?.takeIf { it.isNotBlank() }
-    }
-
     val mapErrorReportsFlow: Flow<List<MapErrorReport>> = context.radarDataStore.data.map { prefs ->
         val raw = prefs[Keys.MAP_ERROR_REPORTS_JSON].orEmpty()
         if (raw.isBlank()) emptyList()
         else runCatching {
             json.decodeFromString<List<MapErrorReport>>(raw).sortedByDescending { it.createdAtMillis }
-        }.getOrDefault(emptyList())
-    }
-
-    val operatorAuditLogFlow: Flow<List<OperatorAuditEntry>> = context.radarDataStore.data.map { prefs ->
-        val raw = prefs[Keys.OPERATOR_AUDIT_LOG_JSON].orEmpty()
-        if (raw.isBlank()) emptyList()
-        else runCatching {
-            json.decodeFromString<List<OperatorAuditEntry>>(raw).sortedByDescending { it.timestampMillis }
         }.getOrDefault(emptyList())
     }
 
@@ -373,32 +360,6 @@ class RadarSettingsStore(private val context: Context) {
         val raw = prefs[Keys.CHAT_LOCAL_MODERATIONS_JSON].orEmpty()
         if (raw.isBlank()) emptyList()
         else runCatching { json.decodeFromString<List<LocalChatModerationRecord>>(raw) }.getOrDefault(emptyList())
-    }
-
-    suspend fun claimMainAdmin(accessCode: String, defaultOperatorCode: String): Boolean {
-        val clean = accessCode.trim()
-        if (clean.isEmpty()) return false
-        val inputHash = AdminIdentityGuard.sha256Hex(clean)
-        var verified = false
-        context.radarDataStore.edit { prefs ->
-            val storedHash = prefs[Keys.ADMIN_CODE_HASH]?.takeIf { it.isNotBlank() }
-                ?: AdminIdentityGuard.sha256Hex(defaultOperatorCode)
-            if (inputHash == storedHash) {
-                prefs[Keys.ADMIN_CODE_HASH] = storedHash
-                prefs[Keys.MAIN_ADMIN_CLAIMED] = true
-                verified = true
-            }
-        }
-        return verified
-    }
-
-    suspend fun updateAdminCode(newCode: String) {
-        val clean = newCode.trim()
-        if (clean.length < 6) return
-        context.radarDataStore.edit { prefs ->
-            prefs[Keys.ADMIN_CODE_HASH] = AdminIdentityGuard.sha256Hex(clean)
-            prefs[Keys.MAIN_ADMIN_CLAIMED] = true
-        }
     }
 
     suspend fun addMapErrorReport(report: MapErrorReport) {
@@ -420,17 +381,6 @@ class RadarSettingsStore(private val context: Context) {
             }
             val next = current.map { if (it.id == reportId) it.copy(status = status) else it }
             prefs[Keys.MAP_ERROR_REPORTS_JSON] = json.encodeToString(next)
-        }
-    }
-
-    suspend fun appendOperatorAudit(entry: OperatorAuditEntry) {
-        context.radarDataStore.edit { prefs ->
-            val current = prefs[Keys.OPERATOR_AUDIT_LOG_JSON].orEmpty().let { raw ->
-                if (raw.isBlank()) emptyList()
-                else runCatching { json.decodeFromString<List<OperatorAuditEntry>>(raw) }.getOrDefault(emptyList())
-            }
-            val next = (listOf(entry) + current.filter { it.id != entry.id }).take(150)
-            prefs[Keys.OPERATOR_AUDIT_LOG_JSON] = json.encodeToString(next)
         }
     }
 
@@ -782,4 +732,61 @@ class RadarSettingsStore(private val context: Context) {
             prefs[Keys.ALERT_QUIET_ALLOW_CRITICAL] = next.quietHoursAllowCritical
         }
     }
+
+    val adminConfigHistoryFlow: Flow<List<com.example.data.model.AdminConfigHistoryEntry>> =
+        context.radarDataStore.data.map { prefs ->
+            prefs[Keys.ADMIN_CONFIG_HISTORY_JSON]?.let { raw ->
+                runCatching {
+                    json.decodeFromString<List<com.example.data.model.AdminConfigHistoryEntry>>(raw)
+                }.getOrNull()
+            } ?: emptyList()
+        }
+
+    val unrecognizedWordsFlow: Flow<List<com.example.data.model.UnrecognizedWordItem>> =
+        context.radarDataStore.data.map { prefs ->
+            prefs[Keys.UNRECOGNIZED_WORDS_JSON]?.let { raw ->
+                runCatching {
+                    json.decodeFromString<List<com.example.data.model.UnrecognizedWordItem>>(raw)
+                }.getOrNull()
+            } ?: emptyList()
+        }
+
+    suspend fun saveAdminTargetConfig(
+        config: com.example.data.model.AdminTargetConfig,
+        historyEntry: com.example.data.model.AdminConfigHistoryEntry? = null
+    ) {
+        context.radarDataStore.edit { prefs ->
+            prefs[Keys.ADMIN_TARGET_CONFIG_JSON] = json.encodeToString(config)
+            prefs[Keys.TARGET_SCALE] = config.iconScale.coerceIn(0.8f, 2.2f)
+            prefs[Keys.ANIMATION_QUALITY] = config.animationQualityName
+            val reactive = config.triggerDictionary[com.example.data.model.ThreatType.REACTIVE_UAV.name]
+            if (!reactive.isNullOrEmpty()) {
+                prefs[Keys.REACTIVE_TRIGGER_WORDS_JSON] = json.encodeToString(reactive)
+            }
+            val speedMap = config.typePhysics.mapValues { it.value.speedKmh }
+            prefs[Keys.TARGET_SPEEDS_JSON] = json.encodeToString(speedMap)
+            if (historyEntry != null) {
+                val existing = prefs[Keys.ADMIN_CONFIG_HISTORY_JSON]?.let { raw ->
+                    runCatching {
+                        json.decodeFromString<List<com.example.data.model.AdminConfigHistoryEntry>>(raw)
+                    }.getOrNull()
+                } ?: emptyList()
+                val updated = (listOf(historyEntry) + existing).take(30)
+                prefs[Keys.ADMIN_CONFIG_HISTORY_JSON] = json.encodeToString(updated)
+            }
+        }
+    }
+
+    suspend fun setUnrecognizedWords(items: List<com.example.data.model.UnrecognizedWordItem>) {
+        context.radarDataStore.edit { prefs ->
+            prefs[Keys.UNRECOGNIZED_WORDS_JSON] = json.encodeToString(items.take(80))
+        }
+    }
+
+    suspend fun setOnlyMyRegionsFilter(enabled: Boolean) {
+        context.radarDataStore.edit { prefs ->
+            prefs[Keys.ONLY_MY_REGIONS_FILTER] = enabled
+        }
+    }
 }
+

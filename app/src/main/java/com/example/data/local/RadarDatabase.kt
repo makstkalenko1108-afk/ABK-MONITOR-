@@ -101,7 +101,7 @@ data class ManualTargetEntity(
     val isAirDefense: Boolean,
     val motionCue: String,
     val waypointsEncoded: String, // "lat,lon,label,ts|..."
-    val operatorName: String,
+    val adminName: String,
     val createdAtMillis: Long,
     val updatedAtMillis: Long,
     val isActive: Boolean = true
@@ -326,7 +326,7 @@ interface HistoricalEventDao {
         DisputedMessageEntity::class,
         HistoricalEventEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class RadarDatabase : RoomDatabase() {
@@ -451,6 +451,62 @@ abstract class RadarDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_4_5 = object : androidx.room.migration.Migration(4, 5) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `manual_targets_new` (
+                        `id` TEXT NOT NULL PRIMARY KEY,
+                        `threatType` TEXT NOT NULL,
+                        `quantity` INTEGER NOT NULL,
+                        `cityId` TEXT,
+                        `raionId` TEXT,
+                        `oblastId` TEXT,
+                        `locationLabel` TEXT NOT NULL,
+                        `lat` REAL NOT NULL,
+                        `lon` REAL NOT NULL,
+                        `destinationCityId` TEXT,
+                        `destinationLabel` TEXT,
+                        `headingDegrees` REAL,
+                        `altitudeMeters` INTEGER,
+                        `speedKmh` INTEGER NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `isDowned` INTEGER NOT NULL,
+                        `isFalling` INTEGER NOT NULL,
+                        `isExplosion` INTEGER NOT NULL,
+                        `isAirDefense` INTEGER NOT NULL,
+                        `motionCue` TEXT NOT NULL,
+                        `waypointsEncoded` TEXT NOT NULL,
+                        `adminName` TEXT NOT NULL,
+                        `createdAtMillis` INTEGER NOT NULL,
+                        `updatedAtMillis` INTEGER NOT NULL,
+                        `isActive` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `manual_targets_new` (
+                        `id`, `threatType`, `quantity`, `cityId`, `raionId`, `oblastId`,
+                        `locationLabel`, `lat`, `lon`, `destinationCityId`, `destinationLabel`,
+                        `headingDegrees`, `altitudeMeters`, `speedKmh`, `notes`, `isDowned`,
+                        `isFalling`, `isExplosion`, `isAirDefense`, `motionCue`, `waypointsEncoded`,
+                        `adminName`, `createdAtMillis`, `updatedAtMillis`, `isActive`
+                    )
+                    SELECT
+                        `id`, `threatType`, `quantity`, `cityId`, `raionId`, `oblastId`,
+                        `locationLabel`, `lat`, `lon`, `destinationCityId`, `destinationLabel`,
+                        `headingDegrees`, `altitudeMeters`, `speedKmh`, `notes`, `isDowned`,
+                        `isFalling`, `isExplosion`, `isAirDefense`, `motionCue`, `waypointsEncoded`,
+                        `operatorName`, `createdAtMillis`, `updatedAtMillis`, `isActive`
+                    FROM `manual_targets`
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE `manual_targets`")
+                db.execSQL("ALTER TABLE `manual_targets_new` RENAME TO `manual_targets`")
+            }
+        }
+
         fun getInstance(context: Context): RadarDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -458,7 +514,7 @@ abstract class RadarDatabase : RoomDatabase() {
                     RadarDatabase::class.java,
                     "skyradar_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { INSTANCE = it }
             }

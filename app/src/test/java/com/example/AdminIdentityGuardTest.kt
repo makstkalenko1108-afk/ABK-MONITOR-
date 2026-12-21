@@ -37,14 +37,4 @@ class AdminIdentityGuardTest {
         val resolvedNormal = resolveChatDisplayName("Спостерігач Київ", "obs_1234abcd", isMainAdmin = false)
         assertEquals("Спостерігач Київ", resolvedNormal)
     }
-
-    @Test
-    fun sha256HexProducesDeterministic64CharDigest() {
-        val h1 = AdminIdentityGuard.sha256Hex("secret_code_1")
-        val h2 = AdminIdentityGuard.sha256Hex("secret_code_1")
-        val h3 = AdminIdentityGuard.sha256Hex("secret_code_2")
-        assertEquals(64, h1.length)
-        assertEquals(h1, h2)
-        assertNotEquals(h1, h3)
-    }
 }

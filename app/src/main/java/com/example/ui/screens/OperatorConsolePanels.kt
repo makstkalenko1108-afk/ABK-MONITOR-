@@ -60,7 +60,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ai.AiParsedMessageSuggestion
-import com.example.data.firebase.CloudOperatorRepository
 import com.example.data.firebase.UserRoleKind
 import com.example.data.geo.CityBoundary
 import com.example.data.geo.CityGazetteerData
@@ -89,7 +88,7 @@ import com.example.ui.theme.ThreatUavAmber
 import com.example.ui.util.formatTimeHm
 
 @Composable
-internal fun OperatorNeedsReviewTab(
+internal fun AdminNeedsReviewTab(
     uiState: RadarUiState,
     onConfirmNeedsReview: (String, CityBoundary, String?, ThreatType?) -> Unit,
     onDismissNeedsReview: (String) -> Unit,
@@ -533,30 +532,16 @@ private fun MapErrorReportCard(
 }
 
 @Composable
-internal fun OperatorAdminTab(
+internal fun AdminAccountTab(
     uiState: RadarUiState,
-    onClaimMainAdmin: (String) -> Unit,
-    onUpdateAdminCode: (String) -> Unit,
     onGoogleSignIn: () -> Unit = {},
-    onGoogleSignOut: () -> Unit = {},
-    onAssignUserRole: (String, UserRoleKind, String, String) -> Unit = { _, _, _, _ -> }
+    onGoogleSignOut: () -> Unit = {}
 ) {
-    var claimCode by remember { mutableStateOf("") }
-    var newAdminCode by remember { mutableStateOf("") }
-    val isMainAdmin = uiState.currentUserRole == UserRoleKind.MAIN_ADMIN
-    val evalNowMs = uiState.presenceEvalNowMillis
-    val activeOnlineCount = remember(uiState.onlineOperators, evalNowMs) {
-        uiState.onlineOperators.count { op ->
-            CloudOperatorRepository.isPresenceActive(op, evalNowMs)
-        }
-    }
-
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 0. Cloud Google Account & Role Card
         item {
             GoogleSignInAccountCard(
                 authSession = uiState.authSession,
@@ -568,360 +553,33 @@ internal fun OperatorAdminTab(
             )
         }
 
-        // 1. Main Admin ("узшник") Claim & Code Management Card
         item {
             Surface(
                 color = RadarSurfaceElevated,
                 shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, if (isMainAdmin) RadarAmber.copy(alpha = 0.75f) else RadarBorderBright)
+                border = BorderStroke(1.dp, RadarAmber.copy(alpha = 0.65f))
             ) {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Default.AdminPanelSettings, contentDescription = null, tint = RadarAmber)
-                        Text("Головний адмін («узшник»)", style = MaterialTheme.typography.titleMedium, color = RadarAmber, fontWeight = FontWeight.Bold)
-                    }
-
-                    if (!isMainAdmin) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Default.Shield, contentDescription = null, tint = RadarAmber, modifier = Modifier.size(18.dp))
                         Text(
-                            text = "Поточний статус: ${uiState.currentUserRole.labelUk}. Введіть секретний ключ для підтвердження Головного адміна.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
+                            text = "Керування правами доступу",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = RadarAmber,
+                            fontWeight = FontWeight.Bold
                         )
-                        OutlinedTextField(
-                            value = claimCode,
-                            onValueChange = { claimCode = it },
-                            label = { Text("Ключ Головного адміна") },
-                            visualTransformation = PasswordVisualTransformation(),
-                            singleLine = true,
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = TextPrimary,
-                                unfocusedTextColor = TextPrimary,
-                                focusedBorderColor = RadarAmber,
-                                unfocusedBorderColor = RadarBorderSubtle
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("claim_main_admin_input")
-                        )
-                        Button(
-                            onClick = {
-                                onClaimMainAdmin(claimCode)
-                                claimCode = ""
-                            },
-                            enabled = claimCode.isNotBlank(),
-                            colors = ButtonDefaults.buttonColors(containerColor = RadarAmber, contentColor = RadarDeepBg),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .minimumInteractiveComponentSize()
-                                .testTag("claim_main_admin_button")
-                        ) {
-                            Text("Підтвердити Головного адміна", fontWeight = FontWeight.Bold)
-                        }
-                    } else {
-                        Surface(
-                            color = RadarAmber.copy(alpha = 0.16f),
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, RadarAmber.copy(alpha = 0.6f))
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(Icons.Default.Shield, contentDescription = null, tint = RadarAmber, modifier = Modifier.size(18.dp))
-                                Text(
-                                    text = "Статус: Головний адмін «узшник» (неприкосновенний захист акаунта)",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = RadarAmber,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-
-                        HorizontalDivider(color = RadarBorderSubtle.copy(alpha = 0.5f))
-                        Text("Зміна секретного коду доступу", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                        OutlinedTextField(
-                            value = newAdminCode,
-                            onValueChange = { newAdminCode = it },
-                            label = { Text("Новий код доступу (мін. 6 символів)") },
-                            visualTransformation = PasswordVisualTransformation(),
-                            singleLine = true,
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = TextPrimary,
-                                unfocusedTextColor = TextPrimary,
-                                focusedBorderColor = RadarCyan,
-                                unfocusedBorderColor = RadarBorderSubtle
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("update_admin_code_input")
-                        )
-                        Button(
-                            onClick = {
-                                onUpdateAdminCode(newAdminCode)
-                                newAdminCode = ""
-                            },
-                            enabled = newAdminCode.trim().length >= 6,
-                            colors = ButtonDefaults.buttonColors(containerColor = RadarCyan, contentColor = RadarDeepBg),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("update_admin_code_button")
-                        ) {
-                            Text("Оновити код доступу", fontWeight = FontWeight.Bold)
-                        }
                     }
-                }
-            }
-        }
-
-        // 2. Online Operators Presence (visible strictly for MAIN_ADMIN)
-        if (isMainAdmin) {
-            item {
-                Text(
-                    text = "Оператори онлайн ($activeOnlineCount / ${uiState.onlineOperators.size})",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = RadarGreen,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            if (uiState.authSession == null) {
-                item {
                     Text(
-                        text = "Увійдіть через Google, щоб бачити живий список операторів у хмарі.",
+                        text = "Єдиною привілейованою роллю є Головний адмін (superadmin). Усі інші користувачі мають доступ лише для перегляду. Призначення ролі виконується виключно у Firebase Console: документ /roles/<UID> з полем role = \"superadmin\".",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
-                }
-            } else if (uiState.onlineOperators.isEmpty()) {
-                item {
-                    Text(
-                        text = "Активних сесій у базі ще немає.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
-                    )
-                }
-            } else {
-                items(uiState.onlineOperators, key = { it.uid }) { op ->
-                    val isActiveNow = CloudOperatorRepository.isPresenceActive(op, evalNowMs)
-                    val statusColor = if (isActiveNow) RadarGreen else TextSecondary
-                    val statusLabel = if (isActiveNow) "Онлайн" else "Неактивний"
-                    val roleLabel = runCatching { UserRoleKind.valueOf(op.role).labelUk }.getOrElse { op.role }
-                    val loginTimeText = if (op.connectedAtMillis > 0L) formatTimeHm(op.connectedAtMillis) else "—"
-                    val lastSeenText = if (op.lastSeenMillis > 0L) formatTimeHm(op.lastSeenMillis) else "—"
-
-                    Surface(
-                        color = RadarSurfaceElevated,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(
-                            1.dp,
-                            if (isActiveNow) RadarGreen.copy(alpha = 0.5f) else RadarBorderSubtle
-                        )
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(10.dp)
-                                .testTag("operator_presence_${op.uid}"),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(statusColor)
-                                    )
-                                    Text(
-                                        text = op.displayName,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = TextPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Surface(
-                                    color = statusColor.copy(alpha = 0.14f),
-                                    shape = RoundedCornerShape(6.dp),
-                                    border = BorderStroke(1.dp, statusColor.copy(alpha = 0.45f))
-                                ) {
-                                    Text(
-                                        text = statusLabel,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = statusColor,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
-                            Text(
-                                text = "$roleLabel • екран: ${op.activeScreen.ifBlank { "radar" }}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TextSecondary
-                            )
-                            Text(
-                                text = "Вхід: $loginTimeText • Активність: $lastSeenText",
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                color = RadarCyan
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 2b. Cloud Presence Entry/Exit Log
-            item {
-                Text(
-                    text = "Журнал входів / виходів (${uiState.presenceLog.size})",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = RadarCyan,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            if (uiState.presenceLog.isEmpty()) {
-                item {
-                    Text(
-                        text = "Подій підключення / відключення ще немає.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
-                    )
-                }
-            } else {
-                items(uiState.presenceLog.take(25), key = { it.id }) { pLog ->
-                    val isOnlineEvt = pLog.event == "ONLINE"
-                    val evtColor = if (isOnlineEvt) RadarGreen else ThreatUavAmber
-                    Surface(
-                        color = RadarSurfaceElevated,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, RadarBorderSubtle)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "${pLog.name} • ${if (isOnlineEvt) "УВІЙШОВ" else "ВИЙШОВ"}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = evtColor,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = "${pLog.role} • екран: ${pLog.screen.ifBlank { "radar" }}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = TextSecondary
-                                )
-                            }
-                            Text(
-                                text = formatTimeHm(pLog.timestampMillis),
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                color = TextPrimary
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 2c. Server-Managed Roles List (read-only; edits strictly via Firebase Console / Admin SDK)
-            item {
-                Text(
-                    text = "Ролі команди (керуються лише у Firebase Console / Admin SDK)",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = RadarAmber,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            if (uiState.managedRoles.isEmpty()) {
-                item {
-                    Text(
-                        text = "Щоб видати роль superadmin або operator, додайте документ /roles/{uid} з полем role у консолі Firestore.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
-                    )
-                }
-            } else {
-                items(uiState.managedRoles, key = { it.uid }) { userRole ->
-                    Surface(
-                        color = RadarSurfaceElevated,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, RadarBorderSubtle)
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = userRole.displayName.ifBlank { userRole.email.ifBlank { userRole.uid.take(12) } },
-                                style = MaterialTheme.typography.titleSmall,
-                                color = TextPrimary
-                            )
-                            Text(
-                                text = "${userRole.email.ifBlank { userRole.uid }} • Роль: ${userRole.role}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TextSecondary
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // 3. Operator Audit Log (visible for MAIN_ADMIN)
-        if (isMainAdmin) {
-            item {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Default.History, contentDescription = null, tint = RadarAmber, modifier = Modifier.size(16.dp))
-                    Text(
-                        text = "Журнал дій операторів (${uiState.auditLog.size})",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = RadarAmber,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-            if (uiState.auditLog.isEmpty()) {
-                item {
-                    Text(
-                        text = "Записів у журналі дій поки що немає.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
-                    )
-                }
-            } else {
-                items(uiState.auditLog.take(30), key = { it.id }) { entry ->
-                    Surface(
-                        color = RadarSurfaceElevated,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, RadarBorderSubtle)
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(
-                                    text = "${entry.actorName} • ${entry.action}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = RadarCyan
-                                )
-                                Text(
-                                    text = formatTimeHm(entry.timestampMillis),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                    color = TextSecondary
-                                )
-                            }
-                            Text(entry.summary, style = MaterialTheme.typography.bodySmall, color = TextPrimary)
-                        }
-                    }
                 }
             }
         }

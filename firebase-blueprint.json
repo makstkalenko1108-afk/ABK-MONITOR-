@@ -69,7 +69,7 @@
       "properties": {
         "senderId": { "type": "string" },
         "senderName": { "type": "string" },
-        "senderRole": { "type": "string", "enum": ["USER", "OPERATOR", "ADMIN", "MAIN_ADMIN"] },
+        "senderRole": { "type": "string", "enum": ["USER", "superadmin"] },
         "roomId": { "type": "string", "enum": ["general", "kyiv", "north", "south", "east", "west"] },
         "text": { "type": "string" },
         "replyToMessageId": { "type": "string" },
@@ -78,7 +78,7 @@
         "isDeleted": { "type": "boolean" },
         "deletedBy": { "type": "string" },
         "attachedTargetLabel": { "type": "string" },
-        "attachedThreatType": { "type": "string", "enum": ["BALLISTIC", "CRUISE_MISSILE", "AVIATION", "AIR_ALERT", "CAB_GLIDE_BOMB", "UAV", "RECON_DRONE", "ALL_CLEAR", "INFO"] },
+        "attachedThreatType": { "type": "string", "enum": ["BALLISTIC", "CRUISE_MISSILE", "AVIATION", "HELICOPTER", "AIR_ALERT", "CAB_GLIDE_BOMB", "UAV", "REACTIVE_UAV", "RECON_DRONE", "ALL_CLEAR", "INFO"] },
         "attachedLat": { "type": "number" },
         "attachedLon": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" }
@@ -87,7 +87,7 @@
     },
     "ChatModerationStatus": {
       "title": "ChatModerationStatus",
-      "description": "Timed mute or permanent ban for a community chat senderId",
+      "description": "Timed mute or permanent ban for a community chat senderId managed strictly by superadmin",
       "type": "object",
       "properties": {
         "senderId": { "type": "string" },
@@ -104,32 +104,25 @@
     },
     "UserRole": {
       "title": "UserRole",
-      "description": "Server-managed role assignment document (written only via Firebase Console or Admin SDK)",
+      "description": "Server-managed role document (written strictly via Firebase Console or Admin SDK). Only 'superadmin' grants elevated rights.",
       "type": "object",
       "properties": {
-        "uid": { "type": "string" },
-        "email": { "type": "string" },
-        "displayName": { "type": "string" },
-        "role": { "type": "string", "enum": ["USER", "operator", "OPERATOR", "ADMIN", "superadmin", "MAIN_ADMIN"] },
-        "protectedMainAdmin": { "type": "boolean" },
-        "updatedByUid": { "type": "string" },
-        "updatedAtMillis": { "type": "integer" },
-        "updatedAt": { "type": "string", "format": "date-time" }
+        "role": { "type": "string", "enum": ["superadmin"] }
       },
       "required": ["role"]
     },
-    "OperatorTarget": {
-      "title": "OperatorTarget",
-      "description": "Operator-placed radar target synced live to all viewers",
+    "AdminTarget": {
+      "title": "AdminTarget",
+      "description": "Superadmin-placed radar target synced live to all viewers (source = 'admin')",
       "type": "object",
       "properties": {
         "id": { "type": "string" },
-        "type": { "type": "string", "enum": ["BALLISTIC", "CRUISE_MISSILE", "AVIATION", "CAB_GLIDE_BOMB", "UAV", "RECON_DRONE", "AIR_ALERT", "ALL_CLEAR", "INFO"] },
+        "type": { "type": "string", "enum": ["BALLISTIC", "CRUISE_MISSILE", "AVIATION", "HELICOPTER", "CAB_GLIDE_BOMB", "UAV", "REACTIVE_UAV", "RECON_DRONE", "AIR_ALERT", "ALL_CLEAR", "INFO"] },
         "lat": { "type": "number" },
         "lng": { "type": "number" },
-        "source": { "type": "string", "enum": ["operator"] },
-        "operatorId": { "type": "string" },
-        "operatorName": { "type": "string" },
+        "source": { "type": "string", "enum": ["admin"] },
+        "adminId": { "type": "string" },
+        "adminName": { "type": "string" },
         "locationLabel": { "type": "string" },
         "cityId": { "type": "string" },
         "destinationCityId": { "type": "string" },
@@ -145,65 +138,11 @@
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "type", "lat", "lng", "source", "operatorId", "createdAt", "updatedAt"]
-    },
-    "OperatorPresence": {
-      "title": "OperatorPresence",
-      "description": "Online heartbeat for verified operators and admins",
-      "type": "object",
-      "properties": {
-        "uid": { "type": "string" },
-        "displayName": { "type": "string" },
-        "role": { "type": "string" },
-        "online": { "type": "boolean" },
-        "activeScreen": { "type": "string" },
-        "lastSeenMillis": { "type": "integer" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["uid", "displayName", "role", "online", "lastSeenMillis", "updatedAt"]
-    },
-    "OperatorAuditEntry": {
-      "title": "OperatorAuditEntry",
-      "description": "Immutable operator action log entry",
-      "type": "object",
-      "properties": {
-        "action": { "type": "string" },
-        "targetId": { "type": "string" },
-        "summary": { "type": "string" },
-        "actorUid": { "type": "string" },
-        "actorName": { "type": "string" },
-        "timestampMillis": { "type": "integer" },
-        "createdAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["action", "summary", "actorUid", "actorName", "timestampMillis", "createdAt"]
-    },
-    "OperatorTrackMutation": {
-      "title": "OperatorTrackMutation",
-      "description": "Synchronized manual target / waypoint / merge / split / delete mutation",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string" },
-        "kind": { "type": "string", "enum": ["MANUAL_TARGET", "APPEND_WAYPOINT", "MERGE_TRACKS", "SPLIT_TRACK", "SOFT_DELETE"] },
-        "targetTrackId": { "type": "string" },
-        "secondaryTrackId": { "type": "string" },
-        "cityId": { "type": "string" },
-        "destinationCityId": { "type": "string" },
-        "threatType": { "type": "string" },
-        "altitudeMeters": { "type": "integer" },
-        "splitIndex": { "type": "integer" },
-        "notes": { "type": "string" },
-        "operatorUid": { "type": "string" },
-        "operatorName": { "type": "string" },
-        "deleted": { "type": "boolean" },
-        "version": { "type": "integer" },
-        "createdAtMillis": { "type": "integer" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["id", "kind", "targetTrackId", "operatorUid", "operatorName", "deleted", "version", "createdAtMillis", "updatedAt"]
+      "required": ["id", "type", "lat", "lng", "source", "adminId", "createdAt", "updatedAt"]
     },
     "MapErrorReport": {
       "title": "MapErrorReport",
-      "description": "User-submitted map inaccuracy report for operator triage",
+      "description": "User-submitted map inaccuracy report for superadmin triage",
       "type": "object",
       "properties": {
         "targetId": { "type": "string" },
@@ -220,60 +159,6 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["locationLabel", "comment", "reportedByUid", "reportedByName", "status", "createdAtMillis", "createdAt"]
-    },
-    "VisitorPresence": {
-      "title": "VisitorPresence",
-      "description": "Lightweight anonymous UID heartbeat for active online radar viewers counter",
-      "type": "object",
-      "properties": {
-        "uid": { "type": "string" },
-        "lastSeenMillis": { "type": "integer" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["uid", "lastSeenMillis", "updatedAt"]
-    },
-    "SystemModerationConfig": {
-      "title": "SystemModerationConfig",
-      "description": "Hashed main-admin moderation secret configuration",
-      "type": "object",
-      "properties": {
-        "mainAdminUid": { "type": "string" },
-        "codeHash": { "type": "string" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["mainAdminUid", "codeHash", "updatedAt"]
-    },
-    "UserPresence": {
-      "title": "UserPresence",
-      "description": "Real-time cloud presence state and activity timestamps for signed-in users and operators",
-      "type": "object",
-      "properties": {
-        "uid": { "type": "string" },
-        "online": { "type": "boolean" },
-        "name": { "type": "string" },
-        "role": { "type": "string", "enum": ["USER", "OPERATOR", "ADMIN", "MAIN_ADMIN"] },
-        "activeScreen": { "type": "string" },
-        "connectedAtMillis": { "type": "integer" },
-        "connectedAt": { "type": "string", "format": "date-time" },
-        "lastSeenMillis": { "type": "integer" },
-        "lastSeen": { "type": "string", "format": "date-time" }
-      },
-      "required": ["uid", "online", "name", "role", "activeScreen", "connectedAtMillis", "connectedAt", "lastSeenMillis", "lastSeen"]
-    },
-    "PresenceLogEntry": {
-      "title": "PresenceLogEntry",
-      "description": "Append-only login and disconnect audit log for online presence",
-      "type": "object",
-      "properties": {
-        "uid": { "type": "string" },
-        "name": { "type": "string" },
-        "role": { "type": "string", "enum": ["USER", "OPERATOR", "ADMIN", "MAIN_ADMIN"] },
-        "event": { "type": "string", "enum": ["ONLINE", "OFFLINE"] },
-        "screen": { "type": "string" },
-        "timestampMillis": { "type": "integer" },
-        "createdAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["uid", "name", "role", "event", "screen", "timestampMillis", "createdAt"]
     }
   },
   "firestore": {
@@ -281,17 +166,10 @@
     "/users/{userId}/watchlist/{watchId}": { "schema": { "$ref": "#/entities/WatchlistCloudItem" }, "description": "Per-user monitored cities and oblasts" },
     "/users/{userId}/channels/{channelId}": { "schema": { "$ref": "#/entities/CloudChannelItem" }, "description": "Per-user custom Telegram channels" },
     "/users/{userId}/places/{placeId}": { "schema": { "$ref": "#/entities/SavedPlaceCloud" }, "description": "Per-user saved places and alert radii" },
-    "/chat_rooms/{roomId}/messages/{messageId}": { "schema": { "$ref": "#/entities/ChatMessage" }, "description": "Community monitoring chat messages with quotes and moderation state" },
-    "/chat_moderation/{senderId}": { "schema": { "$ref": "#/entities/ChatModerationStatus" }, "description": "Active mutes and permanent bans per observer senderId" },
-    "/roles/{uid}": { "schema": { "$ref": "#/entities/UserRole" }, "description": "Server-managed user role registry (console/Admin SDK write only)" },
-    "/targets/{targetId}": { "schema": { "$ref": "#/entities/OperatorTarget" }, "description": "Publicly readable operator-placed targets synced live to all viewers" },
-    "/presence/{uid}": { "schema": { "$ref": "#/entities/UserPresence" }, "description": "Signed-in user and operator presence state" },
-    "/presenceLog/{entryId}": { "schema": { "$ref": "#/entities/PresenceLogEntry" }, "description": "Append-only presence connect and disconnect log" },
-    "/operator_presence/{uid}": { "schema": { "$ref": "#/entities/OperatorPresence" }, "description": "Online heartbeat for operators and admins" },
-    "/operator_audit_log/{entryId}": { "schema": { "$ref": "#/entities/OperatorAuditEntry" }, "description": "Immutable operator audit trail" },
-    "/operator_tracks/{trackId}": { "schema": { "$ref": "#/entities/OperatorTrackMutation" }, "description": "Synced operator track edits and soft-deletes" },
-    "/map_reports/{reportId}": { "schema": { "$ref": "#/entities/MapErrorReport" }, "description": "Community map error reports" },
-    "/visitor_presence/{uid}": { "schema": { "$ref": "#/entities/VisitorPresence" }, "description": "Online radar viewers presence counter" },
-    "/system_config/{docId}": { "schema": { "$ref": "#/entities/SystemModerationConfig" }, "description": "Protected main-admin configuration" }
+    "/chat_rooms/{roomId}/messages/{messageId}": { "schema": { "$ref": "#/entities/ChatMessage" }, "description": "Community monitoring chat messages" },
+    "/chat_moderation/{senderId}": { "schema": { "$ref": "#/entities/ChatModerationStatus" }, "description": "Active mutes and bans managed by superadmin" },
+    "/roles/{uid}": { "schema": { "$ref": "#/entities/UserRole" }, "description": "Server-managed superadmin role registry (console/Admin SDK write only)" },
+    "/targets/{targetId}": { "schema": { "$ref": "#/entities/AdminTarget" }, "description": "Publicly readable superadmin targets synced live to all viewers" },
+    "/map_reports/{reportId}": { "schema": { "$ref": "#/entities/MapErrorReport" }, "description": "Community map error reports for superadmin review" }
   }
 }

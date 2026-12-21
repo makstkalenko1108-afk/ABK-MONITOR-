@@ -119,7 +119,7 @@ import com.example.ui.theme.ThreatUavAmber
 import com.example.ui.util.formatTimeHm
 import kotlin.math.roundToInt
 
-private enum class OperatorStatusAction(val label: String, val color: Color) {
+private enum class AdminStatusAction(val label: String, val color: Color) {
     IN_FLIGHT("У повітрі", RadarAmber),
     FALLING("Падає", ThreatUavAmber),
     DOWNED("Збито", RadarGreen),
@@ -127,7 +127,7 @@ private enum class OperatorStatusAction(val label: String, val color: Color) {
     EXPLOSION("Вибух / Приліт", ThreatBallisticRed)
 }
 
-private val OperatorThreatOptions = listOf(
+private val AdminThreatOptions = listOf(
     ThreatType.UAV,
     ThreatType.REACTIVE_UAV,
     ThreatType.RECON_DRONE,
@@ -139,7 +139,7 @@ private val OperatorThreatOptions = listOf(
 )
 
 @Composable
-fun OperatorConsoleScreen(
+fun AdminConsoleScreen(
     uiState: RadarUiState,
     initialEditTarget: RadarTarget?,
     onClearInitialEdit: () -> Unit,
@@ -148,9 +148,6 @@ fun OperatorConsoleScreen(
     onResolveDispute: (String, DisputeResolutionStatus) -> Unit,
     onLocateOnMap: (RadarTarget) -> Unit,
     onBackToRadar: () -> Unit,
-    isUnlocked: Boolean = true,
-    onUnlock: (String) -> Boolean = { true },
-    onLock: () -> Unit = {},
     onAppendWaypoint: (String, CityBoundary, CityBoundary?, Int?, String) -> Unit = { _, _, _, _, _ -> },
     onMergeTracks: (String, String) -> Unit = { _, _ -> },
     onSplitTrack: (String) -> Unit = {},
@@ -164,22 +161,25 @@ fun OperatorConsoleScreen(
     onDismissAiMergeSuggestion: () -> Unit = {},
     onResolveMapErrorReport: (String, String) -> Unit = { _, _ -> },
     onForcePromoteRejected: (RejectedMessageItem) -> Unit = {},
-    onClaimMainAdmin: (String) -> Unit = {},
-    onUpdateAdminCode: (String) -> Unit = {},
     onGoogleSignIn: () -> Unit = {},
     onGoogleSignOut: () -> Unit = {},
-    onAssignUserRole: (String, UserRoleKind, String, String) -> Unit = { _, _, _, _ -> },
     onUpdateReactiveTriggerWords: (List<String>) -> Unit = {},
     onUpdateTargetSpeedsByType: (Map<String, Int>) -> Unit = {},
     onSetIconSetVariant: (com.example.data.model.IconSetVariant) -> Unit = {},
+    adminConfigHistory: List<com.example.data.model.AdminConfigHistoryEntry> = emptyList(),
+    unrecognizedWords: List<com.example.data.model.UnrecognizedWordItem> = emptyList(),
+    onAddDictionaryWord: (ThreatType, String) -> Unit = { _, _ -> },
+    onRemoveDictionaryWord: (ThreatType, String) -> Unit = { _, _ -> },
+    onAssignUnrecognizedWord: (com.example.data.model.UnrecognizedWordItem, ThreatType) -> Unit = { _, _ -> },
+    onDismissUnrecognizedWord: (String) -> Unit = {},
+    onUpdateTypePhysics: (ThreatType, Int, Float, Int) -> Unit = { _, _, _, _ -> },
+    onUpdateVisualSettings: (Float, Int, Int, com.example.data.model.AnimationQuality) -> Unit = { _, _, _, _ -> },
+    onRollbackAdminConfig: (String) -> Unit = {},
+    onRunBenchmark: () -> com.example.data.model.BenchmarkSuiteResult = { com.example.data.telegram.TargetRulesEngine.runBenchmarkSuite() },
     modifier: Modifier = Modifier
 ) {
-    if (!isUnlocked) {
-        OperatorAccessGate(
-            onUnlock = onUnlock,
-            onBackToRadar = onBackToRadar,
-            modifier = modifier
-        )
+    if (uiState.currentUserRole != UserRoleKind.SUPERADMIN) {
+        LaunchedEffect(Unit) { onBackToRadar() }
         return
     }
 
@@ -195,7 +195,7 @@ fun OperatorConsoleScreen(
     var quantity by remember { mutableIntStateOf(1) }
     var altitudeText by remember { mutableStateOf("280") }
     var speedText by remember { mutableStateOf("185") }
-    var statusAction by remember { mutableStateOf(OperatorStatusAction.IN_FLIGHT) }
+    var statusAction by remember { mutableStateOf(AdminStatusAction.IN_FLIGHT) }
     var notesText by remember { mutableStateOf("") }
 
     fun loadTargetForEdit(tgt: RadarTarget) {
@@ -212,16 +212,16 @@ fun OperatorConsoleScreen(
         altitudeText = tgt.effectiveAltitudeMeters.toString()
         speedText = tgt.calculatedSpeedKmh.coerceAtLeast(tgt.threatType.estimatedSpeedKmh).toString()
         statusAction = when {
-            tgt.isFalling -> OperatorStatusAction.FALLING
-            tgt.isDowned -> OperatorStatusAction.DOWNED
-            else -> OperatorStatusAction.IN_FLIGHT
+            tgt.isFalling -> AdminStatusAction.FALLING
+            tgt.isDowned -> AdminStatusAction.DOWNED
+            else -> AdminStatusAction.IN_FLIGHT
         }
         notesText = tgt.latestSummary
         activeTab = 0
     }
 
-    LaunchedEffect(isUnlocked, initialEditTarget?.id) {
-        if (isUnlocked && initialEditTarget != null) {
+    LaunchedEffect(initialEditTarget?.id) {
+        if (initialEditTarget != null) {
             loadTargetForEdit(initialEditTarget)
             onClearInitialEdit()
         }
@@ -238,7 +238,7 @@ fun OperatorConsoleScreen(
         quantity = 1
         altitudeText = ThreatType.UAV.defaultAltitudeMeters.toString()
         speedText = ThreatType.UAV.estimatedSpeedKmh.toString()
-        statusAction = OperatorStatusAction.IN_FLIGHT
+        statusAction = AdminStatusAction.IN_FLIGHT
         notesText = ""
     }
 
@@ -292,7 +292,7 @@ fun OperatorConsoleScreen(
                             onClick = onBackToRadar,
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
-                                .testTag("operator_back_to_radar_button")
+                                .testTag("admin_back_to_radar_button")
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -307,26 +307,26 @@ fun OperatorConsoleScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
-                                    text = "Пульт оператора",
+                                    text = "Адмін-панель",
                                     style = MaterialTheme.typography.titleLarge,
                                     color = TextPrimary,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Surface(
-                                    color = RadarGreen.copy(alpha = 0.18f),
+                                    color = RadarAmber.copy(alpha = 0.18f),
                                     shape = RoundedCornerShape(6.dp),
-                                    border = BorderStroke(1.dp, RadarGreen.copy(alpha = 0.55f))
+                                    border = BorderStroke(1.dp, RadarAmber.copy(alpha = 0.55f))
                                 ) {
                                     Text(
-                                        text = if (uiState.currentUserRole == UserRoleKind.MAIN_ADMIN) "УЗШНИК" else "АБК ОПЕРАТОР",
+                                        text = "УЗШНИК",
                                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                        color = if (uiState.currentUserRole == UserRoleKind.MAIN_ADMIN) RadarAmber else RadarGreen,
+                                        color = RadarAmber,
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                     )
                                 }
                             }
                             Text(
-                                text = "Цілі, добір маршрутів, перевірка та ролі команди",
+                                text = "Цілі, маршрути, перевірка та налаштування",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TextSecondary,
                                 maxLines = 1,
@@ -334,58 +334,70 @@ fun OperatorConsoleScreen(
                             )
                         }
                     }
-                    IconButton(
-                        onClick = onLock,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("operator_lock_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Lock,
-                            contentDescription = "Заблокувати панель оператора",
-                            tint = RadarAmber
-                        )
-                    }
                 }
 
-                // 4 Scrollable Tabs: Пульт / Перевірка / Спори / Адмін
+                // 4 Scrollable Tabs: Цілі / Перевірка / Спори / Налаштування
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    OperatorTabChip(
-                        label = "Пульт (${uiState.allTargets.size})",
+                    AdminTabChip(
+                        label = "Цілі (${uiState.allTargets.size})",
                         icon = Icons.Default.Person,
                         selected = activeTab == 0,
                         accent = RadarGreen,
                         onClick = { activeTab = 0 },
-                        testTag = "operator_tab_targets"
+                        testTag = "admin_tab_targets"
                     )
-                    OperatorTabChip(
+                    AdminTabChip(
                         label = if (pendingReviewAndReports > 0) "Перевірка ($pendingReviewAndReports)" else "Перевірка",
                         icon = Icons.Default.FactCheck,
                         selected = activeTab == 1,
                         accent = if (pendingReviewAndReports > 0) RadarCyan else TextSecondary,
                         onClick = { activeTab = 1 },
-                        testTag = "operator_tab_review"
+                        testTag = "admin_tab_review"
                     )
-                    OperatorTabChip(
+                    AdminTabChip(
                         label = if (pendingDisputes > 0) "Спори ($pendingDisputes)" else "Спори",
                         icon = Icons.Default.Gavel,
                         selected = activeTab == 2,
                         accent = if (pendingDisputes > 0) ThreatUavAmber else RadarCyan,
                         onClick = { activeTab = 2 },
-                        testTag = "operator_tab_moderation"
+                        testTag = "admin_tab_disputes"
                     )
-                    OperatorTabChip(
-                        label = "Адмін",
+                    AdminTabChip(
+                        label = "Словник",
+                        icon = Icons.Default.FactCheck,
+                        selected = activeTab == 4,
+                        accent = RadarCyan,
+                        onClick = { activeTab = 4 },
+                        testTag = "admin_tab_dictionary"
+                    )
+                    AdminTabChip(
+                        label = "Тюнінг",
+                        icon = Icons.Default.AdminPanelSettings,
+                        selected = activeTab == 5,
+                        accent = RadarAmber,
+                        onClick = { activeTab = 5 },
+                        testTag = "admin_tab_tuning"
+                    )
+                    AdminTabChip(
+                        label = "Тест 60",
+                        icon = Icons.Default.FactCheck,
+                        selected = activeTab == 6,
+                        accent = RadarGreen,
+                        onClick = { activeTab = 6 },
+                        testTag = "admin_tab_benchmark"
+                    )
+                    AdminTabChip(
+                        label = "Налаштування",
                         icon = Icons.Default.AdminPanelSettings,
                         selected = activeTab == 3,
                         accent = RadarAmber,
                         onClick = { activeTab = 3 },
-                        testTag = "operator_tab_admin"
+                        testTag = "admin_tab_settings"
                     )
                 }
             }
@@ -412,7 +424,7 @@ fun OperatorConsoleScreen(
                             ) {
                                 Text("Ціль прибрано з мапи", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    TextButton(onClick = onUndoSoftDelete, modifier = Modifier.testTag("operator_undo_delete")) {
+                                    TextButton(onClick = onUndoSoftDelete, modifier = Modifier.testTag("admin_undo_delete")) {
                                         Icon(Icons.Default.Undo, contentDescription = null, tint = RadarAmber, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text("Скасувати", color = RadarAmber, fontWeight = FontWeight.Bold)
@@ -546,10 +558,10 @@ fun OperatorConsoleScreen(
                                 placeholder = { Text("Напр.: Бровари, Троєщина, Харків, Ірпінь") },
                                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = RadarCyan) },
                                 singleLine = true,
-                                colors = operatorFieldColors(),
+                                colors = adminFieldColors(),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .testTag("operator_city_input")
+                                    .testTag("admin_city_input")
                             )
 
                             if (citySuggestions.isNotEmpty() && selectedCity?.nameUk != cityQuery) {
@@ -597,10 +609,10 @@ fun OperatorConsoleScreen(
                                 label = { Text("Курсом на (опціонально)") },
                                 placeholder = { Text("Напр.: Київ, Житомир, Полтава") },
                                 singleLine = true,
-                                colors = operatorFieldColors(),
+                                colors = adminFieldColors(),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .testTag("operator_destination_input")
+                                    .testTag("admin_destination_input")
                             )
 
                             if (destSuggestions.isNotEmpty() && destCity?.nameUk != destQuery) {
@@ -642,7 +654,7 @@ fun OperatorConsoleScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 val cbMode = uiState.settings.colorblindMode
-                                OperatorThreatOptions.forEach { type ->
+                                AdminThreatOptions.forEach { type ->
                                     val selected = selectedThreat == type
                                     val typeColor = resolveThreatColor(type, cbMode)
                                     Surface(
@@ -657,7 +669,7 @@ fun OperatorConsoleScreen(
                                                 altitudeText = type.defaultAltitudeMeters.toString()
                                                 speedText = type.estimatedSpeedKmh.toString()
                                             }
-                                            .testTag("operator_type_${type.name}")
+                                            .testTag("admin_type_${type.name}")
                                     ) {
                                         Column(
                                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -723,7 +735,7 @@ fun OperatorConsoleScreen(
                                     label = { Text("Висота (м)") },
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                     singleLine = true,
-                                    colors = operatorFieldColors(),
+                                    colors = adminFieldColors(),
                                     modifier = Modifier.weight(1f)
                                 )
 
@@ -733,7 +745,7 @@ fun OperatorConsoleScreen(
                                     label = { Text("Швидк.") },
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                     singleLine = true,
-                                    colors = operatorFieldColors(),
+                                    colors = adminFieldColors(),
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -746,7 +758,7 @@ fun OperatorConsoleScreen(
                                     .horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                OperatorStatusAction.entries.forEach { act ->
+                                AdminStatusAction.entries.forEach { act ->
                                     val selected = statusAction == act
                                     Surface(
                                         color = if (selected) act.color.copy(alpha = 0.22f) else RadarSurfaceHighlight,
@@ -773,7 +785,7 @@ fun OperatorConsoleScreen(
                                 label = { Text("Коментар / зведення") },
                                 placeholder = { Text("Напр.: Пройшов Бровари, іде на Лісовий масив") },
                                 maxLines = 2,
-                                colors = operatorFieldColors(),
+                                colors = adminFieldColors(),
                                 modifier = Modifier.fillMaxWidth()
                             )
 
@@ -797,7 +809,7 @@ fun OperatorConsoleScreen(
                                     val now = System.currentTimeMillis()
                                     val headingDeg = resolvedDest?.let { GeoMath.bearingDegrees(city.center, it.center) }
                                     val cue = when {
-                                        statusAction == OperatorStatusAction.FALLING -> MotionCue.FALLING
+                                        statusAction == AdminStatusAction.FALLING -> MotionCue.FALLING
                                         resolvedDest != null -> MotionCue.TOWARD_ARROW_FIRST
                                         else -> MotionCue.NEXT_CITY_FLY_FIRST
                                     }
@@ -821,22 +833,22 @@ fun OperatorConsoleScreen(
                                         firstSeenMillis = now,
                                         lastSeenMillis = now,
                                         confidence = 0.99f,
-                                        corroboratingChannels = listOf("Оператор"),
+                                        corroboratingChannels = listOf("Адмін"),
                                         latestSummary = notesText.ifBlank { "${selectedThreat.labelRu}: ${city.nameUk} (${statusAction.label})" },
-                                        isDowned = statusAction == OperatorStatusAction.DOWNED,
-                                        downedAtMillis = if (statusAction == OperatorStatusAction.DOWNED) now else null,
+                                        isDowned = statusAction == AdminStatusAction.DOWNED,
+                                        downedAtMillis = if (statusAction == AdminStatusAction.DOWNED) now else null,
                                         calculatedSpeedKmh = speedText.toIntOrNull() ?: selectedThreat.estimatedSpeedKmh,
-                                        sourceKind = TargetSourceKind.OPERATOR_HUMAN,
+                                        sourceKind = TargetSourceKind.ADMIN_HUMAN,
                                         altitudeMeters = altitudeText.toIntOrNull() ?: selectedThreat.defaultAltitudeMeters,
-                                        isFalling = statusAction == OperatorStatusAction.FALLING,
-                                        fallingAtMillis = if (statusAction == OperatorStatusAction.FALLING) now else null,
+                                        isFalling = statusAction == AdminStatusAction.FALLING,
+                                        fallingAtMillis = if (statusAction == AdminStatusAction.FALLING) now else null,
                                         motionCue = cue
                                     )
                                     onSaveTarget(
                                         tgt,
                                         notesText,
-                                        statusAction == OperatorStatusAction.EXPLOSION,
-                                        statusAction == OperatorStatusAction.PVO_WORK
+                                        statusAction == AdminStatusAction.EXPLOSION,
+                                        statusAction == AdminStatusAction.PVO_WORK
                                     )
                                     resetForm()
                                 },
@@ -849,7 +861,7 @@ fun OperatorConsoleScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(50.dp)
-                                    .testTag("operator_submit_target_button")
+                                    .testTag("admin_submit_target_button")
                             ) {
                                 Text(
                                     text = when {
@@ -868,14 +880,14 @@ fun OperatorConsoleScreen(
                 if (uiState.manualTargets.isNotEmpty()) {
                     item {
                         Text(
-                            text = "Ручні цілі оператора (${uiState.manualTargets.size})",
+                            text = "Ручні цілі адміна (${uiState.manualTargets.size})",
                             style = MaterialTheme.typography.titleSmall,
                             color = RadarGreen,
                             fontWeight = FontWeight.Bold
                         )
                     }
                     items(uiState.manualTargets, key = { "man_${it.id}" }) { mt ->
-                        OperatorTargetRow(
+                        AdminTargetRow(
                             target = mt,
                             isManual = true,
                             onEdit = { loadTargetForEdit(mt) },
@@ -893,7 +905,7 @@ fun OperatorConsoleScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .minimumInteractiveComponentSize()
-                                .testTag("operator_ai_merge_check_button")
+                                .testTag("admin_ai_merge_check_button")
                         ) {
                             Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = RadarCyan, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
@@ -913,9 +925,9 @@ fun OperatorConsoleScreen(
                         )
                     }
                     items(uiState.allTargets, key = { "live_${it.id}" }) { t ->
-                        OperatorTargetRow(
+                        AdminTargetRow(
                             target = t,
-                            isManual = t.sourceKind == TargetSourceKind.OPERATOR_HUMAN && uiState.manualTargets.any { it.id == t.id },
+                            isManual = t.sourceKind == TargetSourceKind.ADMIN_HUMAN && uiState.manualTargets.any { it.id == t.id },
                             isMergeSource = mergeSourceTrack?.id == t.id,
                             isMergeSelectionActive = mergeSourceTrack != null,
                             onEdit = { loadTargetForEdit(t) },
@@ -949,7 +961,7 @@ fun OperatorConsoleScreen(
                 }
             }
             }
-            1 -> OperatorNeedsReviewTab(
+            1 -> AdminNeedsReviewTab(
                 uiState = uiState,
                 onConfirmNeedsReview = onConfirmNeedsReview,
                 onDismissNeedsReview = onDismissNeedsReview,
@@ -1014,16 +1026,31 @@ fun OperatorConsoleScreen(
                     onSetIconSetVariant = onSetIconSetVariant
                 )
                 Box(modifier = Modifier.weight(1f)) {
-                    OperatorAdminTab(
+                    AdminAccountTab(
                         uiState = uiState,
-                        onClaimMainAdmin = onClaimMainAdmin,
-                        onUpdateAdminCode = onUpdateAdminCode,
                         onGoogleSignIn = onGoogleSignIn,
-                        onGoogleSignOut = onGoogleSignOut,
-                        onAssignUserRole = onAssignUserRole
+                        onGoogleSignOut = onGoogleSignOut
                     )
                 }
             }
+            4 -> AdminDictionaryPanel(
+                config = uiState.settings.adminTargetConfig,
+                unrecognizedWords = unrecognizedWords,
+                onAddWord = onAddDictionaryWord,
+                onRemoveWord = onRemoveDictionaryWord,
+                onAssignUnknown = onAssignUnrecognizedWord,
+                onDismissUnknown = onDismissUnrecognizedWord
+            )
+            5 -> AdminTuningAndHistoryPanel(
+                config = uiState.settings.adminTargetConfig,
+                history = adminConfigHistory,
+                onUpdatePhysics = onUpdateTypePhysics,
+                onUpdateVisuals = onUpdateVisualSettings,
+                onRollback = onRollbackAdminConfig
+            )
+            6 -> AdminBenchmarkPanel(
+                onRunBenchmark = onRunBenchmark
+            )
         }
     }
 }
@@ -1156,7 +1183,7 @@ private fun AdminTargetTuningCard(
 }
 
 @Composable
-private fun OperatorTabChip(
+private fun AdminTabChip(
     label: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     selected: Boolean,
@@ -1193,7 +1220,7 @@ private fun OperatorTabChip(
 }
 
 @Composable
-private fun OperatorTargetRow(
+private fun AdminTargetRow(
     target: RadarTarget,
     isManual: Boolean,
     isMergeSource: Boolean = false,
@@ -1239,7 +1266,7 @@ private fun OperatorTargetRow(
                             shape = RoundedCornerShape(6.dp)
                         ) {
                             Text(
-                                text = if (isManual) "ОПЕР" else "АВТО",
+                                text = if (isManual) "АДМІН" else "АВТО",
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
                                 color = if (isManual) RadarGreen else RadarCyan,
                                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
@@ -1472,7 +1499,7 @@ private fun DisputeModerationCard(
 }
 
 @Composable
-private fun operatorFieldColors() = OutlinedTextFieldDefaults.colors(
+private fun adminFieldColors() = OutlinedTextFieldDefaults.colors(
     focusedTextColor = TextPrimary,
     unfocusedTextColor = TextPrimary,
     focusedBorderColor = RadarCyan,
@@ -1481,184 +1508,4 @@ private fun operatorFieldColors() = OutlinedTextFieldDefaults.colors(
     unfocusedLabelColor = TextSecondary,
     cursorColor = RadarCyan
 )
-
-@Composable
-private fun OperatorAccessGate(
-    onUnlock: (String) -> Boolean,
-    onBackToRadar: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    var codeInput by remember { mutableStateOf("") }
-    var showCode by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-
-    fun submitCode() {
-        if (onUnlock(codeInput)) {
-            errorMessage = null
-            codeInput = ""
-        } else {
-            errorMessage = "Невірний код доступу"
-        }
-    }
-
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(RadarDeepBg)
-            .windowInsetsPadding(WindowInsets.statusBars)
-            .testTag("operator_lock_screen")
-    ) {
-        Surface(
-            color = RadarSurface,
-            border = BorderStroke(1.dp, RadarBorderSubtle)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(
-                    onClick = onBackToRadar,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("operator_gate_back_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "На радар",
-                        tint = TextPrimary
-                    )
-                }
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "Панель оператора",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = TextPrimary,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(20.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Surface(
-                color = RadarSurfaceElevated,
-                shape = RoundedCornerShape(22.dp),
-                border = BorderStroke(1.dp, RadarBorderBright),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 420.dp)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(56.dp)
-                            .clip(CircleShape)
-                            .background(RadarAmber.copy(alpha = 0.16f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Lock,
-                            contentDescription = "Закрито кодом доступу",
-                            tint = RadarAmber,
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
-
-                    Text(
-                        text = "Введіть код доступу",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = TextPrimary,
-                        fontWeight = FontWeight.Bold
-                    )
-
-                    Text(
-                        text = "Панель оператора захищена для запобігання випадковим змінам обстановки на планшеті",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
-                    )
-
-                    OutlinedTextField(
-                        value = codeInput,
-                        onValueChange = {
-                            codeInput = it
-                            if (errorMessage != null) errorMessage = null
-                        },
-                        label = { Text("Код доступу") },
-                        singleLine = true,
-                        isError = errorMessage != null,
-                        visualTransformation = if (showCode) VisualTransformation.None else PasswordVisualTransformation(),
-                        trailingIcon = {
-                            IconButton(
-                                onClick = { showCode = !showCode },
-                                modifier = Modifier.minimumInteractiveComponentSize()
-                            ) {
-                                Icon(
-                                    imageVector = if (showCode) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                    contentDescription = if (showCode) "Приховати код" else "Показати код",
-                                    tint = TextSecondary
-                                )
-                            }
-                        },
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Ascii,
-                            imeAction = ImeAction.Done
-                        ),
-                        keyboardActions = KeyboardActions(onDone = { submitCode() }),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = RadarAmber,
-                            unfocusedBorderColor = RadarBorderSubtle,
-                            errorBorderColor = ThreatBallisticRed,
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("operator_code_input")
-                    )
-
-                    if (errorMessage != null) {
-                        Text(
-                            text = errorMessage!!,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = ThreatBallisticRed,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-
-                    Button(
-                        onClick = { submitCode() },
-                        enabled = codeInput.isNotBlank(),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = RadarAmber,
-                            contentColor = RadarDeepBg
-                        ),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("operator_unlock_button")
-                    ) {
-                        Text(
-                            text = "Розблокувати панель",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
 

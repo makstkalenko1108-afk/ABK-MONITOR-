@@ -11,8 +11,8 @@ import com.example.ai.AiMergeSuggestion
 import com.example.ai.AiParsedMessageSuggestion
 import com.example.ai.AiRadarAssistant
 import com.example.ai.AiTextUiState
-import com.example.data.firebase.CloudOperatorRepository
-import com.example.data.firebase.PresenceSyncMeta
+import com.example.data.firebase.CloudAdminRepository
+import com.example.data.firebase.CloudSyncMeta
 import com.example.data.firebase.UserRoleKind
 import com.example.data.geo.CityBoundary
 import com.example.data.geo.CityGazetteerData
@@ -40,16 +40,12 @@ import com.example.data.model.FlashEffectEvent
 import com.example.data.model.HeatmapPoint
 import com.example.data.model.HomeLocation
 import com.example.data.model.LiveRegionAlert
-import com.example.data.model.ManagedUserRole
 import com.example.data.model.MapErrorReport
 import com.example.data.model.MapLayersConfig
 import com.example.data.model.MapThemeMode
 import com.example.data.model.NeedsReviewMessageItem
-import com.example.data.model.OperatorAuditEntry
-import com.example.data.model.OperatorPresenceInfo
-import com.example.data.model.OperatorTrackMutation
+import com.example.data.model.AdminTrackMutation
 import com.example.data.model.ParsedTelegramMessage
-import com.example.data.model.PresenceLogEntry
 import com.example.data.model.RadarSettings
 import com.example.data.model.RadarTarget
 import com.example.data.model.RaionStatus
@@ -166,19 +162,12 @@ data class RadarUiState(
     val timelineState: TimelinePlaybackState = TimelinePlaybackState(),
     val focusRequest: MapFocusRequest? = null,
     val statusBanner: String? = null,
-    val isOperatorUnlocked: Boolean = false,
     val currentUserRole: UserRoleKind = UserRoleKind.USER,
     val authSession: AuthUserSession? = null,
     val isAuthLoading: Boolean = false,
     val authError: String? = null,
-    val onlineOperators: List<OperatorPresenceInfo> = emptyList(),
-    val presenceLog: List<PresenceLogEntry> = emptyList(),
     val connectionStatus: ConnectionStatusInfo = ConnectionStatusInfo(),
-    val presenceEvalNowMillis: Long = System.currentTimeMillis(),
-    val auditLog: List<OperatorAuditEntry> = emptyList(),
-    val managedRoles: List<ManagedUserRole> = emptyList(),
     val mapErrorReports: List<MapErrorReport> = emptyList(),
-    val onlineVisitorsCount: Int = 1,
     val nightSummaryAiState: AiTextUiState = AiTextUiState.Idle,
     val aiMergeSuggestion: AiMergeSuggestion? = null,
     val aiParsedSuggestions: Map<String, AiParsedMessageSuggestion> = emptyMap(),
@@ -189,7 +178,11 @@ data class RadarUiState(
     val viewportShelters: List<OsmShelterPoint> = emptyList(),
     val selectedShelter: OsmShelterPoint? = null,
     val isLoadingShelters: Boolean = false,
-    val sheltersError: String? = null
+    val sheltersError: String? = null,
+    val activeWavesCount: Int = 0,
+    val adminConfigHistory: List<com.example.data.model.AdminConfigHistoryEntry> = emptyList(),
+    val unrecognizedWords: List<com.example.data.model.UnrecognizedWordItem> = emptyList(),
+    val benchmarkResult: com.example.data.model.BenchmarkSuiteResult? = null
 ) {
     val homeLocation: HomeLocation
         get() = settings.homeLocation
@@ -217,8 +210,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = coordinator.repository
     private val alertEngine = coordinator.alertEngine
     private val authController = GoogleAuthController()
-    private val cloudOperatorRepo: CloudOperatorRepository? = if (isFirebaseConfigured(application)) {
-        runCatching { CloudOperatorRepository(application) }.getOrNull()
+    private val cloudAdminRepo: CloudAdminRepository? = if (isFirebaseConfigured(application)) {
+        runCatching { CloudAdminRepository(application) }.getOrNull()
     } else {
         null
     }
@@ -231,11 +224,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     private val timelineFlow = MutableStateFlow(TimelinePlaybackState())
     private val focusState = MutableStateFlow<MapFocusRequest?>(null)
     private val bannerState = MutableStateFlow<String?>(null)
-    private val operatorUnlockedState = MutableStateFlow(false)
     private val lastDeletedTrackState = MutableStateFlow<String?>(null)
 
-    private val adminCodeHashState = repository.adminCodeHashFlow
-        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
     private val nightSummaryAiStateFlow = MutableStateFlow<AiTextUiState>(AiTextUiState.Idle)
     private val aiMergeSuggestionFlow = MutableStateFlow<AiMergeSuggestion?>(null)
     private val aiParsedSuggestionsFlow = MutableStateFlow<Map<String, AiParsedMessageSuggestion>>(emptyMap())
@@ -249,15 +239,15 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
 
     private val isAuthLoadingFlow = MutableStateFlow(false)
     private val authErrorFlow = MutableStateFlow<String?>(null)
-    private val isForegroundFlow = MutableStateFlow(true)
-    private val activeScreenFlow = MutableStateFlow("radar")
     private val networkAvailableFlow = MutableStateFlow(checkCurrentNetworkAvailable())
-    private val presenceSyncMetaFlow = MutableStateFlow(PresenceSyncMeta())
-    private val sharedTargetsSyncMetaFlow = MutableStateFlow(PresenceSyncMeta())
-    private val presenceEvalNowMillisFlow = MutableStateFlow(System.currentTimeMillis())
+    private val sharedTargetsSyncMetaFlow = MutableStateFlow(CloudSyncMeta())
+    private val benchmarkResultFlow = MutableStateFlow<com.example.data.model.BenchmarkSuiteResult?>(null)
+    val adminConfigHistoryState: StateFlow<List<com.example.data.model.AdminConfigHistoryEntry>> =
+        repository.adminConfigHistoryFlow.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val unrecognizedWordsState: StateFlow<List<com.example.data.model.UnrecognizedWordItem>> =
+        repository.unrecognizedWordsFlow.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     companion object {
-        const val OPERATOR_ACCESS_CODE = "abk4308_tyv"
         const val CURRENT_CHANGELOG_VERSION = 3
     }
 
@@ -273,8 +263,6 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     private var fetchedShelterBox: ViewportBounds? = null
     private var viewportSheltersJob: Job? = null
 
-    private val sessionConnectedAtMillis = AtomicLong(0L)
-    private var sessionLoggedOnlineForUid: String? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var timelineTickerJob: Job? = null
     private var nightSummaryJob: Job? = null
@@ -305,11 +293,11 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         val liveAlerts: List<LiveRegionAlert>
     )
 
-    private data class OperatorAndHistoryBundle(
+    private data class AdminAndHistoryBundle(
         val manualTargets: List<RadarTarget>,
         val disputes: List<DisputedMessageItem>,
         val historical7d: List<HistoricalEventEntity>,
-        val trackMutations: List<OperatorTrackMutation>,
+        val trackMutations: List<AdminTrackMutation>,
         val reviewDecisions: Map<String, ReviewDecisionRecord>,
         val softDeletedIds: Set<String>
     )
@@ -347,7 +335,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     private val cloudRoleFlow: Flow<UserRoleKind?> = authSessionFlow.flatMapLatest { session ->
-        val repo = cloudOperatorRepo
+        val repo = cloudAdminRepo
         if (session == null || repo == null) {
             flowOf(null)
         } else {
@@ -358,7 +346,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private val sharedOperatorTargetsFlow: Flow<List<RadarTarget>> = cloudOperatorRepo
+    private val sharedAdminTargetsFlow: Flow<List<RadarTarget>> = cloudAdminRepo
         ?.observeSharedTargets()
         ?.map { (targets, meta) ->
             sharedTargetsSyncMetaFlow.value = meta
@@ -368,81 +356,24 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
 
     private val myRoleFlow: StateFlow<UserRoleKind> = combine(
         authSessionFlow,
-        cloudRoleFlow,
-        repository.mainAdminClaimedFlow,
-        operatorUnlockedState
-    ) { session, cloudRole, localMainAdmin, unlocked ->
-        when {
-            session != null -> when {
-                session.isSuperadminClaim -> UserRoleKind.MAIN_ADMIN
-                else -> cloudRole ?: UserRoleKind.USER
-            }
-            localMainAdmin -> UserRoleKind.MAIN_ADMIN
-            unlocked -> UserRoleKind.OPERATOR
-            else -> UserRoleKind.USER
+        cloudRoleFlow
+    ) { session, cloudRole ->
+        if (session != null && (session.isSuperadminClaim || cloudRole == UserRoleKind.SUPERADMIN)) {
+            UserRoleKind.SUPERADMIN
+        } else {
+            UserRoleKind.USER
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, UserRoleKind.USER)
 
-    private val onlineOperatorsAndMetaFlow: Flow<Pair<List<OperatorPresenceInfo>, PresenceSyncMeta>> =
-        combine(authSessionFlow, myRoleFlow) { session, role ->
-            session to role
-        }.flatMapLatest { (session, role) ->
-            val repo = cloudOperatorRepo
-            if (session != null && role == UserRoleKind.MAIN_ADMIN && repo != null) {
-                repo.observeAllPresence()
-            } else {
-                flowOf(emptyList<OperatorPresenceInfo>() to PresenceSyncMeta())
-            }
-        }
-
-    private val presenceLogFlow: Flow<List<PresenceLogEntry>> =
-        combine(authSessionFlow, myRoleFlow) { session, role ->
-            session to role
-        }.flatMapLatest { (session, role) ->
-            val repo = cloudOperatorRepo
-            if (session != null && role == UserRoleKind.MAIN_ADMIN && repo != null) {
-                repo.observePresenceLog()
-            } else {
-                flowOf(emptyList())
-            }
-        }
-
-    private val auditLogFlow = myRoleFlow.flatMapLatest { role ->
-        if (role != UserRoleKind.MAIN_ADMIN) flowOf(emptyList())
-        else repository.operatorAuditLogFlow
-    }
-
-    private val managedRolesFlow: Flow<List<ManagedUserRole>> =
-        combine(authSessionFlow, myRoleFlow) { session, role ->
-            session to role
-        }.flatMapLatest { (session, role) ->
-            val repo = cloudOperatorRepo
-            if (session != null && role == UserRoleKind.MAIN_ADMIN && repo != null) {
-                repo.observeManagedRoles()
-            } else {
-                flowOf(emptyList())
-            }
-        }
-
     private val mapErrorReportsFlow = repository.mapErrorReportsFlow
-
-    private val onlineVisitorsCountFlow: Flow<Int> = authSessionFlow.flatMapLatest { session ->
-        val repo = cloudOperatorRepo
-        if (session != null && repo != null) {
-            repo.observeOnlineVisitorsCount()
-        } else {
-            flowOf(1)
-        }
-    }
 
     private val connectionStatusFlow: Flow<ConnectionStatusInfo> = combine(
         networkAvailableFlow,
         syncState,
-        presenceSyncMetaFlow,
         sharedTargetsSyncMetaFlow
-    ) { netAvailable, sync, presenceMeta, targetsMeta ->
-        val cloudConnected = !presenceMeta.isFromCache || !targetsMeta.isFromCache
-        val lastDataMs = maxOf(sync.lastSyncMillis, presenceMeta.lastServerSyncMillis, targetsMeta.lastServerSyncMillis)
+    ) { netAvailable, sync, targetsMeta ->
+        val cloudConnected = !targetsMeta.isFromCache
+        val lastDataMs = maxOf(sync.lastSyncMillis, targetsMeta.lastServerSyncMillis)
         when {
             !netAvailable -> ConnectionStatusInfo(
                 kind = ConnectionStatusKind.OFFLINE,
@@ -488,14 +419,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         val authSession: AuthUserSession?,
         val isAuthLoading: Boolean,
         val authError: String?,
-        val onlineOperators: List<OperatorPresenceInfo>,
-        val presenceLog: List<PresenceLogEntry>,
         val connectionStatus: ConnectionStatusInfo,
-        val presenceEvalNowMillis: Long,
-        val auditLog: List<OperatorAuditEntry>,
-        val managedRoles: List<ManagedUserRole>,
-        val mapReports: List<MapErrorReport>,
-        val visitorsCount: Int
+        val mapReports: List<MapErrorReport>
     )
 
     private val adminAuthMetaFlow = combine(
@@ -514,55 +439,18 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         val conn: ConnectionStatusInfo
     )
 
-    private val adminPart1 = combine(
+    private val cloudSnapshotFlow = combine(
         myRoleFlow,
         adminAuthMetaFlow,
-        onlineOperatorsAndMetaFlow,
-        presenceLogFlow,
-        auditLogFlow
-    ) { role, authMeta, opsPair, pLog, audit ->
-        presenceSyncMetaFlow.value = opsPair.second
-        AdminPart1(role, authMeta, opsPair.first, pLog, audit)
-    }
-
-    private data class AdminPart1(
-        val role: UserRoleKind,
-        val authMeta: QuadAuth,
-        val ops: List<OperatorPresenceInfo>,
-        val pLog: List<PresenceLogEntry>,
-        val audit: List<OperatorAuditEntry>
-    )
-
-    private val adminPart2 = combine(
-        managedRolesFlow,
-        mapErrorReportsFlow,
-        onlineVisitorsCountFlow,
-        presenceEvalNowMillisFlow
-    ) { roles, reports, visitors, evalNow ->
-        AdminPart2(roles, reports, visitors, evalNow)
-    }
-
-    private data class AdminPart2(
-        val roles: List<ManagedUserRole>,
-        val reports: List<MapErrorReport>,
-        val visitors: Int,
-        val evalNow: Long
-    )
-
-    private val cloudSnapshotFlow = combine(adminPart1, adminPart2) { p1, p2 ->
+        mapErrorReportsFlow
+    ) { role, authMeta, reports ->
         AdminSnapshot(
-            role = p1.role,
-            authSession = p1.authMeta.session,
-            isAuthLoading = p1.authMeta.isLoading,
-            authError = p1.authMeta.error,
-            onlineOperators = p1.ops,
-            presenceLog = p1.pLog,
-            connectionStatus = p1.authMeta.conn,
-            presenceEvalNowMillis = p2.evalNow,
-            auditLog = p1.audit,
-            managedRoles = p2.roles,
-            mapReports = p2.reports,
-            visitorsCount = p2.visitors
+            role = role,
+            authSession = authMeta.session,
+            isAuthLoading = authMeta.isLoading,
+            authError = authMeta.error,
+            connectionStatus = authMeta.conn,
+            mapReports = reports
         )
     }
 
@@ -629,14 +517,14 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         SourcesBundle(settings, channels, watchlist, cachedPosts, liveAlerts)
     }
 
-    private val operatorBaseBundleFlow = combine(
+    private val adminBaseBundleFlow = combine(
         repository.manualTargetsFlow,
         repository.disputedMessagesFlow,
         repository.historicalEvents7dFlow,
-        repository.operatorTrackMutationsFlow,
+        repository.adminTrackMutationsFlow,
         repository.reviewDecisionsFlow
     ) { manualTargets, disputes, historical7d, trackMutations, reviewDecisions ->
-        OperatorAndHistoryBundle(
+        AdminAndHistoryBundle(
             manualTargets = manualTargets,
             disputes = disputes,
             historical7d = historical7d,
@@ -646,10 +534,10 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    private val operatorBundleFlow = combine(
-        operatorBaseBundleFlow,
+    private val adminBundleFlow = combine(
+        adminBaseBundleFlow,
         repository.softDeletedTrackIdsFlow,
-        sharedOperatorTargetsFlow
+        sharedAdminTargetsFlow
     ) { base, deletedIds, cloudTargets ->
         val mergedManual = if (cloudTargets.isEmpty()) {
             base.manualTargets
@@ -665,7 +553,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
 
     private val coreSnapshotFlow = combine(
         sourcesBundleFlow,
-        operatorBundleFlow
+        adminBundleFlow
     ) { src, op ->
         val settings = src.settings
         val channels = src.channels
@@ -690,7 +578,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             homeLocation = settings.homeLocation,
             needsReviewCandidates = filterResult.needsReviewCandidates,
             reviewDecisions = op.reviewDecisions,
-            operatorTrackMutations = op.trackMutations,
+            adminTrackMutations = op.trackMutations,
             softDeletedTrackIds = op.softDeletedIds
         )
 
@@ -809,10 +697,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         extrasBaseFlow,
         followTargetState,
         timelineFlow,
-        flashFlow,
-        operatorUnlockedState
-    ) { base, followedId, timeline, flash, unlocked ->
-        ExtrasSnapshot(base, followedId, timeline, flash, unlocked, null)
+        flashFlow
+    ) { base, followedId, timeline, flash ->
+        ExtrasSnapshot(base, followedId, timeline, flash, null)
     }
 
     private val extrasFlow = combine(
@@ -835,7 +722,6 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         val followedTargetId: String?,
         val timeline: TimelinePlaybackState,
         val flash: FlashEffectEvent?,
-        val isOperatorUnlocked: Boolean,
         val lastDeletedTrackId: String?
     )
 
@@ -854,11 +740,39 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             core.targets to core.tacticalEvents
         }
 
-        val filtered = if (extras.base.filter == null) {
-            displayTargets
-        } else {
-            displayTargets.filter { it.threatType == extras.base.filter }
+        com.example.data.telegram.TargetRulesEngine.applyConfig(core.settings.adminTargetConfig)
+
+        val homeCoordForSort = core.settings.homeLocation.let { hl ->
+            hl.cityId?.let { CityGazetteerData.findCityById(it)?.center }
+                ?: hl.raionId?.let { RaionBoundariesData.findRaionById(it)?.center }
+                ?: hl.oblastId?.let { OblastPolygonsData.findOblastById(it)?.center }
         }
+        val watchedOblasts = core.watchlist.mapNotNull { w ->
+            if (w.kind.equals("oblast", ignoreCase = true)) w.refId else null
+        }.toSet() + setOfNotNull(core.settings.homeLocation.oblastId)
+        val watchedRaions = core.watchlist.mapNotNull { w ->
+            if (w.kind.equals("raion", ignoreCase = true)) w.refId else null
+        }.toSet() + setOfNotNull(core.settings.homeLocation.raionId)
+
+        val regionScopedTargets = if (core.settings.onlyMyRegionsFilter && (watchedOblasts.isNotEmpty() || watchedRaions.isNotEmpty())) {
+            displayTargets.filter { t ->
+                (t.oblastId != null && t.oblastId in watchedOblasts) ||
+                    (t.raionId != null && t.raionId in watchedRaions) ||
+                    t.sourceKind == TargetSourceKind.ADMIN_HUMAN
+            }
+        } else {
+            displayTargets
+        }
+
+        val typeFiltered = if (extras.base.filter == null) {
+            regionScopedTargets
+        } else {
+            regionScopedTargets.filter { it.threatType == extras.base.filter }
+        }
+        val filtered = com.example.data.telegram.TargetRulesEngine.sortTargetsForDenseTraffic(
+            targets = typeFiltered,
+            focusCoord = homeCoordForSort
+        )
 
         val resolvedTarget = extras.base.selection.targetId?.let { id ->
             displayTargets.find { it.id == id }
@@ -930,6 +844,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             activeAlertRegionsCount = core.activeAlertRegionsCount,
             activeAlertRaionsCount = core.activeAlertRaionsCount,
             totalTargetUnits = activeUnits,
+            activeWavesCount = displayTargets.mapNotNull { it.waveNumber }.distinct().size,
             homeRelevantTargets = core.homeRelevantTargets,
             homeSectorAlertState = core.homeSectorAlertState,
             nextThreatToHomeEtaMinutes = core.nextThreatToHomeEtaMinutes,
@@ -943,19 +858,12 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             timelineState = extras.timeline,
             focusRequest = extras.base.focus,
             statusBanner = extras.base.banner,
-            isOperatorUnlocked = extras.isOperatorUnlocked || cloud.role.level >= UserRoleKind.OPERATOR.level,
             currentUserRole = cloud.role,
             authSession = cloud.authSession,
             isAuthLoading = cloud.isAuthLoading,
             authError = cloud.authError,
-            onlineOperators = cloud.onlineOperators,
-            presenceLog = cloud.presenceLog,
             connectionStatus = cloud.connectionStatus,
-            presenceEvalNowMillis = cloud.presenceEvalNowMillis,
-            auditLog = cloud.auditLog,
-            managedRoles = cloud.managedRoles,
             mapErrorReports = cloud.mapReports,
-            onlineVisitorsCount = cloud.visitorsCount,
             nightSummaryAiState = ai.nightSummary,
             aiMergeSuggestion = ai.mergeSuggestion,
             aiParsedSuggestions = ai.parsedSuggestions,
@@ -979,66 +887,6 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             repository.ensureInitialized()
             refreshNow(silent = true)
             authController.attemptAutoSignIn(getApplication())
-        }
-        viewModelScope.launch {
-            authSessionFlow.collectLatest { session ->
-                if (session == null) {
-                    sessionConnectedAtMillis.set(0L)
-                    sessionLoggedOnlineForUid = null
-                }
-            }
-        }
-        viewModelScope.launch {
-            combine(
-                authSessionFlow,
-                myRoleFlow,
-                isForegroundFlow
-            ) { session, role, foreground ->
-                Triple(session, role, foreground)
-            }.collectLatest { (session, role, foreground) ->
-                val repo = cloudOperatorRepo ?: return@collectLatest
-                if (session == null || !foreground) return@collectLatest
-
-                val isNewSession = sessionLoggedOnlineForUid != session.uid || sessionConnectedAtMillis.get() <= 0L
-                val connMs = if (isNewSession) {
-                    val now = System.currentTimeMillis()
-                    sessionConnectedAtMillis.set(now)
-                    sessionLoggedOnlineForUid = session.uid
-                    now
-                } else {
-                    sessionConnectedAtMillis.get()
-                }
-                val displayName = resolvePresenceName(session, role)
-                repo.setPresenceOnline(
-                    uid = session.uid,
-                    name = displayName,
-                    role = role,
-                    activeScreen = activeScreenFlow.value,
-                    isNewSession = isNewSession,
-                    connectedAtMillis = connMs
-                )
-                while (isActive) {
-                    delay(20_000L)
-                    val s = authSessionFlow.value ?: break
-                    if (!isForegroundFlow.value) break
-                    repo.heartbeatPresence(
-                        uid = s.uid,
-                        name = resolvePresenceName(s, myRoleFlow.value),
-                        role = myRoleFlow.value,
-                        activeScreen = activeScreenFlow.value,
-                        connectedAtMillis = sessionConnectedAtMillis.get()
-                    )
-                }
-            }
-        }
-        viewModelScope.launch {
-            myRoleFlow.collectLatest { role ->
-                if (role != UserRoleKind.MAIN_ADMIN) return@collectLatest
-                while (isActive) {
-                    presenceEvalNowMillisFlow.value = System.currentTimeMillis()
-                    delay(10_000L)
-                }
-            }
         }
         viewModelScope.launch {
             repository.settingsFlow
@@ -1083,17 +931,6 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         registerNetworkRecoveryCallback()
     }
 
-    private fun resolvePresenceName(session: AuthUserSession, role: UserRoleKind): String {
-        if (role == UserRoleKind.MAIN_ADMIN) {
-            return session.displayName?.takeIf { it.isNotBlank() } ?: AdminIdentityGuard.MAIN_ADMIN_NICKNAME
-        }
-        val nick = uiState.value.settings.chatNickname.trim()
-        return session.displayName?.takeIf { it.isNotBlank() }
-            ?: nick.takeIf { it.isNotBlank() && !AdminIdentityGuard.isReservedMainAdminNickname(it) }
-            ?: session.email?.substringBefore("@")
-            ?: "Користувач"
-    }
-
     private fun registerNetworkRecoveryCallback() {
         val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             ?: return
@@ -1129,23 +966,6 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         timelineTickerJob?.cancel()
         nightSummaryJob?.cancel()
         viewportSheltersJob?.cancel()
-        val repo = cloudOperatorRepo
-        val session = authSessionFlow.value
-        if (repo != null && session != null) {
-            val role = myRoleFlow.value
-            val name = resolvePresenceName(session, role)
-            val screen = activeScreenFlow.value
-            val connMs = sessionConnectedAtMillis.get()
-            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-                repo.setPresenceOffline(
-                    uid = session.uid,
-                    name = name,
-                    role = role,
-                    activeScreen = screen,
-                    connectedAtMillis = connMs
-                )
-            }
-        }
         val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         networkCallback?.let { cb ->
             runCatching { cm?.unregisterNetworkCallback(cb) }
@@ -1155,7 +975,6 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onForegroundResumed() {
-        isForegroundFlow.value = true
         networkAvailableFlow.value = checkCurrentNetworkAvailable()
         val intervalSec = uiState.value.settings.refreshIntervalSeconds
         if (intervalSec <= 0) return
@@ -1165,42 +984,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun onAppBackgrounded() {
-        isForegroundFlow.value = false
-        val repo = cloudOperatorRepo ?: return
-        val session = authSessionFlow.value ?: return
-        val role = myRoleFlow.value
-        val name = resolvePresenceName(session, role)
-        val screen = activeScreenFlow.value
-        val connMs = sessionConnectedAtMillis.get()
-        viewModelScope.launch(Dispatchers.IO) {
-            repo.setPresenceOffline(
-                uid = session.uid,
-                name = name,
-                role = role,
-                activeScreen = screen,
-                connectedAtMillis = connMs
-            )
-        }
-    }
+    fun onAppBackgrounded() = Unit
 
-    fun onActiveScreenChanged(screenName: String) {
-        val clean = screenName.trim().ifBlank { "radar" }.take(32)
-        if (activeScreenFlow.value == clean) return
-        activeScreenFlow.value = clean
-        val repo = cloudOperatorRepo ?: return
-        val session = authSessionFlow.value ?: return
-        if (!isForegroundFlow.value) return
-        viewModelScope.launch(Dispatchers.IO) {
-            repo.heartbeatPresence(
-                uid = session.uid,
-                name = resolvePresenceName(session, myRoleFlow.value),
-                role = myRoleFlow.value,
-                activeScreen = clean,
-                connectedAtMillis = sessionConnectedAtMillis.get()
-            )
-        }
-    }
+    fun onActiveScreenChanged(screenName: String) = Unit
 
     fun signInWithGoogle(context: Context) {
         if (isAuthLoadingFlow.value) return
@@ -1236,51 +1022,10 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         if (isAuthLoadingFlow.value) return
         isAuthLoadingFlow.value = true
         viewModelScope.launch {
-            val repo = cloudOperatorRepo
-            val session = authSessionFlow.value
-            if (repo != null && session != null) {
-                repo.setPresenceOffline(
-                    uid = session.uid,
-                    name = resolvePresenceName(session, myRoleFlow.value),
-                    role = myRoleFlow.value,
-                    activeScreen = activeScreenFlow.value,
-                    connectedAtMillis = sessionConnectedAtMillis.get()
-                )
-            }
-            sessionConnectedAtMillis.set(0L)
-            sessionLoggedOnlineForUid = null
             authController.signOut(context)
             isAuthLoadingFlow.value = false
             authErrorFlow.value = null
             showBanner("Ви вийшли з хмарного акаунта")
-        }
-    }
-
-    fun assignUserRole(
-        targetUid: String,
-        role: UserRoleKind,
-        email: String = "",
-        displayName: String = ""
-    ) {
-        val repo = cloudOperatorRepo
-        val actor = authSessionFlow.value
-        if (repo == null || actor == null) {
-            showBanner("Увійдіть через Google як Головний адмін")
-            return
-        }
-        viewModelScope.launch {
-            val res = repo.assignUserRole(
-                targetUid = targetUid,
-                targetRole = role,
-                actorUid = actor.uid,
-                existingEmail = email,
-                existingDisplayName = displayName
-            )
-            res.onSuccess {
-                showBanner("Роль користувача оновлено: ${role.labelUk}")
-            }.onFailure { err ->
-                showBanner(err.message ?: "Помилка оновлення ролі")
-            }
         }
     }
 
@@ -1373,70 +1118,47 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun verifyAndUnlockOperator(code: String): Boolean {
-        val clean = code.trim()
-        val storedAdminHash = adminCodeHashState.value
-        val ok = clean == OPERATOR_ACCESS_CODE ||
-            (storedAdminHash != null && clean.isNotEmpty() && AdminIdentityGuard.sha256Hex(clean) == storedAdminHash)
-        if (ok) {
-            operatorUnlockedState.value = true
-            showBanner("Панель оператора активовано")
-        }
-        return ok
-    }
-
-    fun lockOperator() {
-        operatorUnlockedState.value = false
-        showBanner("Панель оператора заблоковано")
-    }
-
-    // Operator Console CRUD, Local Audit & Moderation actions
+    // Superadmin-only CRUD & Moderation actions
     fun saveManualTarget(
         target: RadarTarget,
         notes: String = "",
         isExplosion: Boolean = false,
         isAirDefense: Boolean = false
     ) {
+        if (myRoleFlow.value != UserRoleKind.SUPERADMIN) return
         viewModelScope.launch {
-            val operatorName = resolveOperatorActorName()
+            val adminName = resolveAdminActorName()
+            val adminTarget = target.copy(
+                sourceKind = TargetSourceKind.ADMIN_HUMAN,
+                editedByAdminAtMillis = System.currentTimeMillis(),
+                editedByAdminName = adminName
+            )
             repository.saveManualTarget(
-                target = target,
+                target = adminTarget,
                 notes = notes,
                 isExplosion = isExplosion,
                 isAirDefense = isAirDefense,
-                operatorName = operatorName
+                adminName = adminName
             )
-            repository.appendOperatorAudit(
-                OperatorAuditEntry(
-                    id = "audit_manual_${target.id}_${System.currentTimeMillis()}",
-                    actorUid = "local_operator",
-                    actorName = operatorName,
-                    action = "MANUAL_TARGET",
-                    targetId = target.id,
-                    summary = "${target.threatType.labelRu} • ${target.locationLabel}",
-                    timestampMillis = System.currentTimeMillis()
-                )
-            )
-            if (isExplosion || target.isFalling) {
+            if (isExplosion || adminTarget.isFalling) {
                 val kind = if (isExplosion) TacticalEventKind.EXPLOSION_IMPACT else TacticalEventKind.FALLING_IMPACT
                 coordinator.emitManualFlash(
                     FlashEffectEvent(
-                        id = "op_flash_${target.id}_${System.currentTimeMillis()}",
+                        id = "adm_flash_${adminTarget.id}_${System.currentTimeMillis()}",
                         kind = kind,
-                        coordinate = target.coordinate,
-                        locationLabel = target.locationLabel,
+                        coordinate = adminTarget.coordinate,
+                        locationLabel = adminTarget.locationLabel,
                         timestampMillis = System.currentTimeMillis()
                     )
                 )
             }
             val session = authSessionFlow.value
-            val repo = cloudOperatorRepo
-            val hasCloudOperatorRole = session != null && myRoleFlow.value.level >= UserRoleKind.OPERATOR.level
-            if (hasCloudOperatorRole && repo != null) {
+            val repo = cloudAdminRepo
+            if (session != null && repo != null) {
                 val syncRes = repo.upsertSharedTarget(
-                    target = target,
-                    operatorUid = session!!.uid,
-                    operatorName = operatorName,
+                    target = adminTarget,
+                    adminUid = session.uid,
+                    adminName = adminName,
                     notes = notes
                 )
                 if (syncRes.isFailure) {
@@ -1446,21 +1168,22 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             }
             coordinator.evaluateAlertsFromLatestDb()
             showBanner(
-                if (hasCloudOperatorRole && repo != null) {
-                    "Оператор синхронізував ціль для всіх: ${target.threatType.labelRu} (${target.locationLabel})"
+                if (session != null && repo != null) {
+                    "Адмін синхронізував ціль для всіх: ${adminTarget.threatType.labelRu} (${adminTarget.locationLabel})"
                 } else {
-                    "Оператор додав/оновив локальну ціль: ${target.threatType.labelRu} (${target.locationLabel})"
+                    "Адмін додав/оновив ціль: ${adminTarget.threatType.labelRu} (${adminTarget.locationLabel})"
                 }
             )
         }
     }
 
     fun deleteManualTarget(id: String) {
+        if (myRoleFlow.value != UserRoleKind.SUPERADMIN) return
         viewModelScope.launch {
             repository.deleteManualTarget(id)
             val session = authSessionFlow.value
-            val repo = cloudOperatorRepo
-            if (session != null && repo != null && myRoleFlow.value.level >= UserRoleKind.OPERATOR.level) {
+            val repo = cloudAdminRepo
+            if (session != null && repo != null) {
                 val delRes = repo.deleteSharedTarget(id, session.uid)
                 if (delRes.isFailure) {
                     showBanner("Знято локально, але хмара відхилила видалення: ${delRes.exceptionOrNull()?.message ?: "permission-denied"}")
@@ -1473,28 +1196,19 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun softDeleteTrack(trackId: String) {
+        if (myRoleFlow.value != UserRoleKind.SUPERADMIN) return
         viewModelScope.launch {
             repository.softDeleteTrack(trackId)
             lastDeletedTrackState.value = trackId
             if (selectionState.value.targetId == trackId) {
                 selectionState.value = MapSelection()
             }
-            repository.appendOperatorAudit(
-                OperatorAuditEntry(
-                    id = "audit_del_${trackId}_${System.currentTimeMillis()}",
-                    actorUid = "local_operator",
-                    actorName = resolveOperatorActorName(),
-                    action = "SOFT_DELETE",
-                    targetId = trackId,
-                    summary = "Прибрано трек $trackId з активної карти",
-                    timestampMillis = System.currentTimeMillis()
-                )
-            )
-            showBanner("Ціль прибрано з планшета")
+            showBanner("Ціль прибрано з мапи")
         }
     }
 
     fun undoSoftDeleteTrack() {
+        if (myRoleFlow.value != UserRoleKind.SUPERADMIN) return
         val trackId = lastDeletedTrackState.value ?: return
         viewModelScope.launch {
             repository.restoreTrack(trackId)
@@ -1508,35 +1222,19 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun markTargetAsNotTarget(target: RadarTarget) {
+        if (myRoleFlow.value != UserRoleKind.SUPERADMIN) return
         viewModelScope.launch {
             repository.softDeleteTrack(target.id)
             lastDeletedTrackState.value = target.id
             if (selectionState.value.targetId == target.id) {
                 selectionState.value = MapSelection()
             }
-            val actor = if (uiState.value.isOperatorUnlocked) {
-                resolveOperatorActorName()
-            } else {
-                uiState.value.settings.chatNickname.trim()
-                    .takeIf { it.isNotBlank() && !AdminIdentityGuard.isReservedMainAdminNickname(it) }
-                    ?: "Спостерігач"
-            }
-            repository.appendOperatorAudit(
-                OperatorAuditEntry(
-                    id = "audit_not_target_${target.id}_${System.currentTimeMillis()}",
-                    actorUid = if (uiState.value.isOperatorUnlocked) "local_operator" else "local_user",
-                    actorName = actor,
-                    action = "MARK_NOT_TARGET",
-                    targetId = target.id,
-                    summary = "Позначено як не-ціль: ${target.threatType.labelRu} (${target.locationLabel})",
-                    timestampMillis = System.currentTimeMillis()
-                )
-            )
             showBanner("Позначено як не-ціль і прибрано з мапи")
         }
     }
 
     fun resolveDispute(disputeId: String, status: DisputeResolutionStatus) {
+        if (myRoleFlow.value != UserRoleKind.SUPERADMIN) return
         viewModelScope.launch {
             repository.resolveDispute(disputeId, status)
             coordinator.evaluateAlertsFromLatestDb()
@@ -1557,26 +1255,16 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         altitudeMeters: Int?,
         notes: String
     ) {
+        if (myRoleFlow.value != UserRoleKind.SUPERADMIN) return
         viewModelScope.launch {
-            val actor = resolveOperatorActorName()
+            val actor = resolveAdminActorName()
             repository.appendWaypointToTrack(
                 targetTrackId = targetTrackId,
                 cityId = city.id,
                 destinationCityId = destinationCity?.id,
                 altitudeMeters = altitudeMeters,
                 notes = notes,
-                operatorName = actor
-            )
-            repository.appendOperatorAudit(
-                OperatorAuditEntry(
-                    id = "audit_wp_${targetTrackId}_${System.currentTimeMillis()}",
-                    actorUid = "local_operator",
-                    actorName = actor,
-                    action = "APPEND_WAYPOINT",
-                    targetId = targetTrackId,
-                    summary = "Додано точку «${city.nameUk}»",
-                    timestampMillis = System.currentTimeMillis()
-                )
+                adminName = actor
             )
             coordinator.evaluateAlertsFromLatestDb()
             showBanner("Точку «${city.nameUk}» додано до треку")
@@ -1584,42 +1272,22 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun mergeTracks(primaryTrackId: String, secondaryTrackId: String) {
+        if (myRoleFlow.value != UserRoleKind.SUPERADMIN) return
         if (primaryTrackId == secondaryTrackId) return
         viewModelScope.launch {
-            val actor = resolveOperatorActorName()
-            repository.mergeTracks(primaryTrackId, secondaryTrackId, operatorName = actor)
+            val actor = resolveAdminActorName()
+            repository.mergeTracks(primaryTrackId, secondaryTrackId, adminName = actor)
             aiMergeSuggestionFlow.value = null
-            repository.appendOperatorAudit(
-                OperatorAuditEntry(
-                    id = "audit_mrg_${primaryTrackId}_${System.currentTimeMillis()}",
-                    actorUid = "local_operator",
-                    actorName = actor,
-                    action = "MERGE_TRACKS",
-                    targetId = primaryTrackId,
-                    summary = "Об'єднано $primaryTrackId + $secondaryTrackId",
-                    timestampMillis = System.currentTimeMillis()
-                )
-            )
             coordinator.evaluateAlertsFromLatestDb()
             showBanner("Треки об'єднано в один маршрут")
         }
     }
 
     fun splitTrack(trackId: String) {
+        if (myRoleFlow.value != UserRoleKind.SUPERADMIN) return
         viewModelScope.launch {
-            val actor = resolveOperatorActorName()
-            repository.splitTrack(trackId, operatorName = actor)
-            repository.appendOperatorAudit(
-                OperatorAuditEntry(
-                    id = "audit_spl_${trackId}_${System.currentTimeMillis()}",
-                    actorUid = "local_operator",
-                    actorName = actor,
-                    action = "SPLIT_TRACK",
-                    targetId = trackId,
-                    summary = "Розділено трек $trackId",
-                    timestampMillis = System.currentTimeMillis()
-                )
-            )
+            val actor = resolveAdminActorName()
+            repository.splitTrack(trackId, adminName = actor)
             coordinator.evaluateAlertsFromLatestDb()
             showBanner("Трек розділено на дві цілі")
         }
@@ -1631,6 +1299,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         attachToTrackId: String?,
         threatType: ThreatType?
     ) {
+        if (myRoleFlow.value != UserRoleKind.SUPERADMIN) return
         viewModelScope.launch {
             repository.resolveNeedsReview(
                 messageId = messageId,
@@ -1648,6 +1317,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun dismissNeedsReview(messageId: String) {
+        if (myRoleFlow.value != UserRoleKind.SUPERADMIN) return
         viewModelScope.launch {
             repository.resolveNeedsReview(
                 messageId = messageId,
@@ -1658,6 +1328,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun forcePromoteRejectedMessage(item: RejectedMessageItem) {
+        if (myRoleFlow.value != UserRoleKind.SUPERADMIN) return
         viewModelScope.launch {
             val parsed = item.parsedCandidate ?: TargetGeoParser.parseMessage(
                 id = item.id,
@@ -1677,7 +1348,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
                 it != ThreatType.INFO && it != ThreatType.AIR_ALERT && it != ThreatType.ALL_CLEAR
             } ?: ThreatType.UAV
             val now = System.currentTimeMillis()
-            val actor = resolveOperatorActorName()
+            val actor = resolveAdminActorName()
             val targetId = "promoted_${item.id}"
             val label = parsed.cityNameRu ?: resolvedCity?.nameUk ?: "Україна"
             val target = RadarTarget(
@@ -1702,25 +1373,21 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
                 corroboratingChannels = listOf(item.channelTitle.ifBlank { "@${item.channelUsername}" }, actor),
                 latestSummary = item.rawText.take(180),
                 calculatedSpeedKmh = resolvedThreat.estimatedSpeedKmh,
-                sourceKind = TargetSourceKind.OPERATOR_HUMAN,
-                altitudeMeters = parsed.parsedAltitudeMeters ?: resolvedThreat.defaultAltitudeMeters
+                sourceKind = TargetSourceKind.ADMIN_HUMAN,
+                altitudeMeters = parsed.parsedAltitudeMeters ?: resolvedThreat.defaultAltitudeMeters,
+                editedByAdminAtMillis = now,
+                editedByAdminName = actor
             )
             repository.saveManualTarget(
                 target = target,
                 notes = item.rawText.take(180),
-                operatorName = actor
+                adminName = actor
             )
-            repository.appendOperatorAudit(
-                OperatorAuditEntry(
-                    id = "audit_promote_${item.id}_$now",
-                    actorUid = "local_operator",
-                    actorName = actor,
-                    action = "FORCE_PROMOTE_REJECTED",
-                    targetId = targetId,
-                    summary = "Повернуто з відхилених на мапу: $label (${resolvedThreat.labelRu})",
-                    timestampMillis = now
-                )
-            )
+            val session = authSessionFlow.value
+            val repo = cloudAdminRepo
+            if (session != null && repo != null) {
+                repo.upsertSharedTarget(target, adminUid = session.uid, adminName = actor, notes = item.rawText.take(180))
+            }
             coordinator.evaluateAlertsFromLatestDb()
             showBanner("Повідомлення повернуто на мапу: $label")
         }
@@ -1752,30 +1419,20 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
                     comment = cleanComment.take(300),
                     lat = lat,
                     lon = lon,
-                    reportedByUid = "local_user",
+                    reportedByUid = authSessionFlow.value?.uid ?: "local_user",
                     reportedByName = nick,
                     status = "PENDING",
                     createdAtMillis = now
                 )
             )
-            showBanner("Повідомлення про неточність передано в панель оператора")
+            showBanner("Повідомлення про неточність передано в адмін-панель")
         }
     }
 
     fun resolveMapErrorReport(reportId: String, status: String) {
+        if (myRoleFlow.value != UserRoleKind.SUPERADMIN) return
         viewModelScope.launch {
             repository.updateMapErrorReportStatus(reportId, status)
-            repository.appendOperatorAudit(
-                OperatorAuditEntry(
-                    id = "audit_rep_${reportId}_${System.currentTimeMillis()}",
-                    actorUid = "local_operator",
-                    actorName = resolveOperatorActorName(),
-                    action = "MAP_REPORT_$status",
-                    targetId = reportId,
-                    summary = "Звернення $reportId → $status",
-                    timestampMillis = System.currentTimeMillis()
-                )
-            )
             showBanner("Статус звернення оновлено")
         }
     }
@@ -1953,63 +1610,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Main Admin ("узшник") Code & Local Audit
-    fun claimMainAdmin(code: String) {
-        viewModelScope.launch {
-            val ok = repository.claimMainAdmin(code, OPERATOR_ACCESS_CODE)
-            if (ok) {
-                operatorUnlockedState.value = true
-                repository.appendOperatorAudit(
-                    OperatorAuditEntry(
-                        id = "audit_claim_${System.currentTimeMillis()}",
-                        actorUid = "local_main_admin",
-                        actorName = AdminIdentityGuard.MAIN_ADMIN_NICKNAME,
-                        action = "CLAIM_MAIN_ADMIN",
-                        summary = "Підтверджено статус Головного адміна («узшник»)",
-                        timestampMillis = System.currentTimeMillis()
-                    )
-                )
-                showBanner("Статус Головного адміна («узшник») активовано")
-            } else {
-                showBanner("Невірний секретний код Головного адміна")
-            }
-        }
-    }
-
-    fun updateAdminCode(newCode: String) {
-        val clean = newCode.trim()
-        if (clean.length < 6) {
-            showBanner("Код доступу має містити щонайменше 6 символів")
-            return
-        }
-        viewModelScope.launch {
-            repository.updateAdminCode(clean)
-            repository.appendOperatorAudit(
-                OperatorAuditEntry(
-                    id = "audit_code_${System.currentTimeMillis()}",
-                    actorUid = "local_main_admin",
-                    actorName = AdminIdentityGuard.MAIN_ADMIN_NICKNAME,
-                    action = "UPDATE_ADMIN_CODE",
-                    summary = "Секретний код доступу оновлено",
-                    timestampMillis = System.currentTimeMillis()
-                )
-            )
-            showBanner("Код доступу Головного адміна оновлено")
-        }
-    }
-
-    private fun resolveOperatorActorName(): String {
-        if (myRoleFlow.value == UserRoleKind.MAIN_ADMIN) {
-            return authSessionFlow.value?.displayName?.takeIf { it.isNotBlank() }
-                ?: AdminIdentityGuard.MAIN_ADMIN_NICKNAME
-        }
-        val sessionName = authSessionFlow.value?.displayName?.takeIf { it.isNotBlank() }
-        if (sessionName != null && !AdminIdentityGuard.isReservedMainAdminNickname(sessionName)) {
-            return sessionName
-        }
-        val nick = uiState.value.settings.chatNickname.trim()
-        if (nick.isNotBlank() && !AdminIdentityGuard.isReservedMainAdminNickname(nick)) return nick
-        return "Оператор"
+    private fun resolveAdminActorName(): String {
+        return authSessionFlow.value?.displayName?.takeIf { it.isNotBlank() }
+            ?: AdminIdentityGuard.MAIN_ADMIN_NICKNAME
     }
 
     // 7-day Heatmap + 24h Timeline Playback controls
@@ -2383,7 +1986,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateChatNickname(nickname: String) {
         val clean = nickname.trim().replace(Regex("\\s+"), " ").take(40)
-        val isMainAdmin = myRoleFlow.value == UserRoleKind.MAIN_ADMIN
+        val isMainAdmin = myRoleFlow.value == UserRoleKind.SUPERADMIN
         if (clean.isNotEmpty() && !isMainAdmin && AdminIdentityGuard.isReservedMainAdminNickname(clean)) {
             showBanner("Нік «узшник» зарезервовано виключно за головним адміном")
             return
@@ -2489,6 +2092,149 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissBanner() {
         bannerState.value = null
+    }
+
+    fun toggleOnlyMyRegionsFilter() {
+        val next = !uiState.value.settings.onlyMyRegionsFilter
+        viewModelScope.launch {
+            repository.setOnlyMyRegionsFilter(next)
+            showBanner(if (next) "Фільтр: тільки мої райони та області" else "Показано цілі по всій Україні")
+        }
+    }
+
+    fun addTriggerWord(threatType: ThreatType, rawWord: String) {
+        if (myRoleFlow.value != UserRoleKind.SUPERADMIN) return
+        val word = rawWord.trim().lowercase()
+        if (word.length < 2) {
+            showBanner("Слово занадто коротке")
+            return
+        }
+        viewModelScope.launch {
+            val current = uiState.value.settings.adminTargetConfig
+            val updatedDict = current.triggerDictionary.toMutableMap()
+            val list = (updatedDict[threatType.name] ?: emptyList()).toMutableList()
+            if (word !in list) list.add(word)
+            updatedDict[threatType.name] = list
+            applyAndSaveAdminConfig(
+                current.copy(triggerDictionary = updatedDict),
+                "Додано слово «$word» → ${threatType.labelRu}"
+            )
+            refreshNow(silent = true)
+        }
+    }
+
+    fun removeTriggerWord(threatType: ThreatType, word: String) {
+        if (myRoleFlow.value != UserRoleKind.SUPERADMIN) return
+        viewModelScope.launch {
+            val current = uiState.value.settings.adminTargetConfig
+            val updatedDict = current.triggerDictionary.toMutableMap()
+            val list = (updatedDict[threatType.name] ?: emptyList()).filterNot { it.equals(word, ignoreCase = true) }
+            if (list.isEmpty()) {
+                showBanner("Повинно залишитися хоча б 1 слово для ${threatType.labelRu}")
+                return@launch
+            }
+            updatedDict[threatType.name] = list
+            applyAndSaveAdminConfig(
+                current.copy(triggerDictionary = updatedDict),
+                "Видалено слово «$word» з ${threatType.labelRu}"
+            )
+            refreshNow(silent = true)
+        }
+    }
+
+    fun assignUnrecognizedWord(item: com.example.data.model.UnrecognizedWordItem, threatType: ThreatType) {
+        if (myRoleFlow.value != UserRoleKind.SUPERADMIN) return
+        addTriggerWord(threatType, item.word)
+        dismissUnrecognizedWord(item.word)
+    }
+
+    fun dismissUnrecognizedWord(word: String) {
+        if (myRoleFlow.value != UserRoleKind.SUPERADMIN) return
+        viewModelScope.launch {
+            val remaining = unrecognizedWordsState.value.filterNot { it.word.equals(word, ignoreCase = true) }
+            repository.setUnrecognizedWords(remaining)
+        }
+    }
+
+    fun updateTypePhysics(threatType: ThreatType, speedKmh: Int, turnRadiusKm: Float, ttlMinutes: Int) {
+        if (myRoleFlow.value != UserRoleKind.SUPERADMIN) return
+        viewModelScope.launch {
+            val current = uiState.value.settings.adminTargetConfig
+            val updatedPhysics = current.typePhysics.toMutableMap()
+            updatedPhysics[threatType.name] = com.example.data.model.TargetTypePhysics(
+                speedKmh = speedKmh.coerceIn(40, 12000),
+                turnRadiusKm = turnRadiusKm.coerceIn(0.4f, 40f),
+                ttlMinutes = ttlMinutes.coerceIn(3, 180)
+            )
+            applyAndSaveAdminConfig(
+                current.copy(typePhysics = updatedPhysics),
+                "Фізика ${threatType.labelRu}: $speedKmh км/год, R=${turnRadiusKm} км, TTL ${ttlMinutes} хв"
+            )
+        }
+    }
+
+    fun updateAdminVisualSettings(
+        iconScale: Float,
+        lostTargetTtlMinutes: Int,
+        eventMarkerTtlMinutes: Int,
+        animationQuality: com.example.data.model.AnimationQuality
+    ) {
+        if (myRoleFlow.value != UserRoleKind.SUPERADMIN) return
+        viewModelScope.launch {
+            val current = uiState.value.settings.adminTargetConfig
+            val next = current.copy(
+                iconScale = iconScale.coerceIn(0.8f, 2.2f),
+                lostTargetTtlMinutes = lostTargetTtlMinutes.coerceIn(5, 120),
+                eventMarkerTtlMinutes = eventMarkerTtlMinutes.coerceIn(2, 60),
+                animationQualityName = animationQuality.name
+            )
+            applyAndSaveAdminConfig(
+                next,
+                "Вигляд: значки ${"%.2f".format(Locale.US, next.iconScale)}x, втрачена ${next.lostTargetTtlMinutes} хв, події ${next.eventMarkerTtlMinutes} хв"
+            )
+        }
+    }
+
+    fun rollbackAdminConfig(entryId: String) {
+        if (myRoleFlow.value != UserRoleKind.SUPERADMIN) return
+        val entry = adminConfigHistoryState.value.firstOrNull { it.id == entryId } ?: return
+        viewModelScope.launch {
+            applyAndSaveAdminConfig(
+                entry.snapshot,
+                "Відкат до версії: ${entry.summary}"
+            )
+            refreshNow(silent = true)
+        }
+    }
+
+    fun runRealWorldBenchmark(): com.example.data.model.BenchmarkSuiteResult {
+        val result = com.example.data.telegram.TargetRulesEngine.runBenchmarkSuite()
+        benchmarkResultFlow.value = result
+        showBanner("Перевірка парсера: ${result.passedCases}/${result.totalCases} успішно (${result.durationMs} мс)")
+        return result
+    }
+
+    private suspend fun applyAndSaveAdminConfig(
+        next: com.example.data.model.AdminTargetConfig,
+        summary: String
+    ) {
+        val now = System.currentTimeMillis()
+        val author = resolveAdminActorName()
+        val stamped = next.copy(
+            updatedAtMillis = now,
+            updatedByName = author,
+            note = summary
+        )
+        val entry = com.example.data.model.AdminConfigHistoryEntry(
+            id = "cfg_$now",
+            timestampMillis = now,
+            authorName = author,
+            summary = summary,
+            snapshot = uiState.value.settings.adminTargetConfig
+        )
+        com.example.data.telegram.TargetRulesEngine.applyConfig(stamped)
+        repository.saveAdminTargetConfig(stamped, entry)
+        showBanner(summary)
     }
 
     private fun showBanner(message: String) {

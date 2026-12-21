@@ -184,7 +184,7 @@ fun SettingsScreen(
     }
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
-    val isMainAdmin = uiState.currentUserRole == UserRoleKind.MAIN_ADMIN
+    val isMainAdmin = uiState.currentUserRole == UserRoleKind.SUPERADMIN
     val isNickSpoofed = isMainAdminNickSpoof(nicknameDraft, isMainAdmin)
 
     Column(

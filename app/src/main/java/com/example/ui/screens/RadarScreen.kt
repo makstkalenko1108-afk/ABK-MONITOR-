@@ -229,8 +229,8 @@ fun RadarScreen(
     onShareTargetToChat: (RadarTarget) -> Unit,
     onToggleFollowTarget: (String?) -> Unit = {},
     onBreakFollowMode: () -> Unit = {},
-    onEditTargetInOperator: (RadarTarget) -> Unit = {},
-    onOpenOperatorConsole: () -> Unit = {},
+    onEditTargetInAdmin: (RadarTarget) -> Unit = {},
+    onOpenAdminConsole: () -> Unit = {},
     onOpenAnalytics: () -> Unit = {},
     onToggleTimelinePlaying: () -> Unit = {},
     onSeekTimeline: (Long) -> Unit = {},
@@ -252,6 +252,7 @@ fun RadarScreen(
     onUndoSoftDelete: () -> Unit = {},
     onClearLastDeletedUndo: () -> Unit = {},
     onForecastTargetWithAi: (RadarTarget) -> Unit = {},
+    onToggleOnlyMyRegionsFilter: () -> Unit = {},
     onBuildShareViewUri: () -> String = { "abkmonitor://view?lat=48.6500&lon=31.2000&z=1.50" },
     onToggleLightAppTheme: (Boolean) -> Unit = {},
     onToggleColorblindMode: (Boolean) -> Unit = {},
@@ -913,33 +914,9 @@ fun RadarScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Surface(
-                            color = TacticalPanelBg,
-                            shape = RoundedCornerShape(999.dp),
-                            border = BorderStroke(1.dp, RadarGreen.copy(alpha = 0.45f)),
-                            modifier = Modifier.testTag("online_visitors_pill")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(6.dp)
-                                        .clip(CircleShape)
-                                        .background(RadarGreen)
-                                )
-                                Text(
-                                    text = "Онлайн: ${uiState.onlineVisitorsCount}",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                    color = RadarGreen
-                                )
-                            }
-                        }
 
                         Surface(
                             color = TacticalPanelBg,
@@ -995,6 +972,15 @@ fun RadarScreen(
                             active = currentTheme == MapThemeMode.TABLO_BIG_SCREEN,
                             testTag = "cycle_theme_pill",
                             onClick = { onSetMapThemeMode(nextTheme) }
+                        )
+
+                        HudUtilityPill(
+                            label = if (uiState.settings.onlyMyRegionsFilter) "Мої райони: ВКЛ" else "Мої райони",
+                            icon = Icons.Default.MyLocation,
+                            accent = RadarGreen,
+                            active = uiState.settings.onlyMyRegionsFilter,
+                            testTag = "only_my_regions_pill",
+                            onClick = onToggleOnlyMyRegionsFilter
                         )
 
                         HudUtilityPill(
@@ -1501,9 +1487,10 @@ fun RadarScreen(
                 )
             }
 
-            // Soft-Delete Undo Banner (auto-visible when operator hid a target)
+            // Soft-Delete Undo Banner (visible strictly for superadmin after hiding a target)
+            val isSuperadmin = uiState.currentUserRole == com.example.data.firebase.UserRoleKind.SUPERADMIN
             AnimatedVisibility(
-                visible = uiState.lastDeletedTrackId != null,
+                visible = isSuperadmin && uiState.lastDeletedTrackId != null,
                 enter = slideInVertically(animationSpec = spring()) { it } + fadeIn(),
                 exit = fadeOut()
             ) {
@@ -1639,10 +1626,10 @@ fun RadarScreen(
                             customAlertRadiusKm = uiState.settings.customAlertRadiusKm,
                             savedPlaces = uiState.settings.savedPlaces,
                             isFollowed = uiState.followedTargetId == uiState.selectedTarget.id,
-                            isOperatorUnlocked = uiState.isOperatorUnlocked,
+                            isSuperadmin = isSuperadmin,
                             isAiForecasting = uiState.aiForecastingTargetId == uiState.selectedTarget.id,
                             onToggleFollow = { onToggleFollowTarget(it.id) },
-                            onEditTarget = onEditTargetInOperator,
+                            onEditTarget = onEditTargetInAdmin,
                             onShareToChat = onShareTargetToChat,
                             onForecastWithAi = onForecastTargetWithAi,
                             onReportMapError = { tgt ->

@@ -190,6 +190,29 @@ class ChatRepository private constructor(
 
     fun observeAllModerations(canModerate: Boolean): Flow<List<ChatModerationStatus>> {
         if (!canModerate) return flowOf(emptyList())
+        val firestore = db
+        if (firestore != null) {
+            return moderationCollection(firestore)
+                .limit(100)
+                .snapshots()
+                .map { snapshot ->
+                    val now = System.currentTimeMillis()
+                    snapshot.documents.mapNotNull { doc ->
+                        doc.toObject(
+                            ChatModerationStatus::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                    }.filter { it.isRestricted(now) }
+                        .sortedByDescending { it.updatedAtMillis }
+                }
+                .catch { e ->
+                    val firestoreError = generateSequence(e) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && e is CancellationException) throw e
+                    emit(emptyList())
+                }
+        }
         val store = settingsStore ?: return flowOf(emptyList())
         return store.localChatModerationsFlow.map { list ->
             val now = System.currentTimeMillis()
@@ -216,10 +239,8 @@ class ChatRepository private constructor(
             return Result.failure(IllegalArgumentException("Некоректний ідентифікатор пристрою"))
         }
 
-        val isMainAdmin = senderRole == UserRoleKind.MAIN_ADMIN
-        // Note: Firestore rules allow public chat posting without Google Sign-In when senderRole == 'USER'
-        // and senderName is not literal 'узшник'. Main Admin uses a distinct verified display badge here.
-        val cleanSenderName = if (isMainAdmin) {
+        val isSuperadmin = senderRole == UserRoleKind.SUPERADMIN
+        val cleanSenderName = if (isSuperadmin) {
             "Адмін • ${AdminIdentityGuard.MAIN_ADMIN_NICKNAME}"
         } else {
             senderName
@@ -229,7 +250,7 @@ class ChatRepository private constructor(
                 .ifBlank { "Спостерігач" }
         }
 
-        if (!isMainAdmin && isMainAdminNickSpoof(cleanSenderName, false)) {
+        if (!isSuperadmin && isMainAdminNickSpoof(cleanSenderName, false)) {
             return Result.failure(IllegalArgumentException("Нік «узшник» доступний лише головному адміну"))
         }
 
@@ -242,7 +263,7 @@ class ChatRepository private constructor(
             it.coordinate.lat in 43.0..54.0 && it.coordinate.lon in 21.0..42.0
         }
 
-        val cloudRoleStr = UserRoleKind.USER.name
+        val cloudRoleStr = if (isSuperadmin) "superadmin" else UserRoleKind.USER.name
 
         val firestore = db
         if (firestore != null) {
@@ -316,17 +337,36 @@ class ChatRepository private constructor(
         messageId: String,
         actorName: String
     ): Result<Unit> {
-        val store = settingsStore
-            ?: return Result.failure(IllegalStateException("Сховище модерації недоступне"))
-        if (ChatRoom.fromId(roomId) == null) {
-            return Result.failure(IllegalArgumentException("Невідома кімната чату"))
-        }
+        val validRoom = ChatRoom.fromId(roomId)?.id
+            ?: return Result.failure(IllegalArgumentException("Невідома кімната чату"))
         val cleanMsgId = messageId.trim()
         if (cleanMsgId.isEmpty()) {
             return Result.failure(IllegalArgumentException("Некоректний ID повідомлення"))
         }
-        store.hideChatMessage(cleanMsgId, actorName.trim().take(60).ifBlank { "Модератор" })
-        return Result.success(Unit)
+        val cleanActor = actorName.trim().take(60).ifBlank { "Адмін" }
+        val firestore = db
+        if (firestore != null) {
+            val docRef = messagesCollection(firestore, validRoom).document(cleanMsgId)
+            return try {
+                docRef.update(
+                    mapOf(
+                        "isDeleted" to true,
+                        "deletedBy" to cleanActor,
+                        "text" to "[Повідомлення видалено модератором]"
+                    )
+                ).awaitResult()
+                Result.success(Unit)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                try {
+                    handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+                } catch (logged: Exception) {
+                    Result.failure(logged)
+                }
+            }
+        }
+        return Result.failure(IllegalStateException("Потрібне підключення до Firestore для модерації"))
     }
 
     suspend fun applyModeration(
@@ -335,13 +375,16 @@ class ChatRepository private constructor(
         muteDurationMillis: Long?,
         ban: Boolean,
         reason: String,
+        moderatorUid: String,
         moderatorName: String
     ): Result<Unit> {
-        val store = settingsStore
-            ?: return Result.failure(IllegalStateException("Сховище модерації недоступне"))
         val cleanTargetId = targetSenderId.trim().take(64)
         if (!cleanTargetId.matches(Regex("^[a-zA-Z0-9_\\-]{4,64}$"))) {
             return Result.failure(IllegalArgumentException("Некоректний ID користувача"))
+        }
+        val cleanModUid = moderatorUid.trim()
+        if (cleanModUid.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Потрібен вхід головного адміна"))
         }
         val now = System.currentTimeMillis()
         val mutedUntil = if (!ban && muteDurationMillis != null && muteDurationMillis > 0L) {
@@ -349,29 +392,58 @@ class ChatRepository private constructor(
         } else {
             0L
         }
-        store.upsertChatModeration(
-            LocalChatModerationRecord(
-                senderId = cleanTargetId,
-                senderName = targetSenderName.trim().take(60).ifBlank { "Спостерігач" },
-                banned = ban,
-                mutedUntilMillis = mutedUntil,
-                reason = reason.trim().take(160),
-                moderatorName = moderatorName.trim().take(60).ifBlank { "Модератор" },
-                updatedAtMillis = now
+        val firestore = db
+        if (firestore != null) {
+            val docRef = moderationCollection(firestore).document(cleanTargetId)
+            val payload = mapOf(
+                "senderId" to cleanTargetId,
+                "senderName" to targetSenderName.trim().take(60).ifBlank { "Спостерігач" },
+                "banned" to ban,
+                "mutedUntilMillis" to mutedUntil,
+                "reason" to reason.trim().take(160),
+                "moderatorUid" to cleanModUid,
+                "moderatorName" to moderatorName.trim().take(60).ifBlank { "Адмін" },
+                "updatedAtMillis" to now,
+                "updatedAt" to FieldValue.serverTimestamp()
             )
-        )
-        return Result.success(Unit)
+            return try {
+                docRef.set(payload).awaitResult()
+                Result.success(Unit)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                try {
+                    handleFirestoreError(e, OperationType.WRITE, docRef.path, cleanModUid)
+                } catch (logged: Exception) {
+                    Result.failure(logged)
+                }
+            }
+        }
+        return Result.failure(IllegalStateException("Потрібне підключення до Firestore для модерації"))
     }
 
     suspend fun clearModeration(targetSenderId: String): Result<Unit> {
-        val store = settingsStore
-            ?: return Result.failure(IllegalStateException("Сховище модерації недоступне"))
         val cleanTargetId = targetSenderId.trim().take(64)
         if (!cleanTargetId.matches(Regex("^[a-zA-Z0-9_\\-]{4,64}$"))) {
             return Result.failure(IllegalArgumentException("Некоректний ID користувача"))
         }
-        store.removeChatModeration(cleanTargetId)
-        return Result.success(Unit)
+        val firestore = db
+        if (firestore != null) {
+            val docRef = moderationCollection(firestore).document(cleanTargetId)
+            return try {
+                docRef.delete().awaitResult()
+                Result.success(Unit)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                try {
+                    handleFirestoreError(e, OperationType.DELETE, docRef.path)
+                } catch (logged: Exception) {
+                    Result.failure(logged)
+                }
+            }
+        }
+        return Result.failure(IllegalStateException("Потрібне підключення до Firestore для модерації"))
     }
 
     private fun LocalChatModerationRecord.toDomain() = ChatModerationStatus(
@@ -381,7 +453,7 @@ class ChatRepository private constructor(
         banned = banned,
         mutedUntilMillis = mutedUntilMillis,
         reason = reason,
-        moderatorUid = "local_operator",
+        moderatorUid = "",
         moderatorName = moderatorName,
         updatedAtMillis = updatedAtMillis
     )

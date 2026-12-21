@@ -24,7 +24,7 @@ import com.example.data.model.LiveRegionAlert
 import com.example.data.model.MapLayersConfig
 import com.example.data.model.MapThemeMode
 import com.example.data.model.MotionCue
-import com.example.data.model.OperatorTrackMutation
+import com.example.data.model.AdminTrackMutation
 import com.example.data.model.ParsedTelegramMessage
 import com.example.data.model.RadarSettings
 import com.example.data.model.RadarTarget
@@ -94,8 +94,8 @@ class RadarRepository(context: Context) {
     val historicalEvents7dFlow: Flow<List<HistoricalEventEntity>> =
         historicalEventDao.observeSince(0L)
 
-    val operatorTrackMutationsFlow: Flow<List<OperatorTrackMutation>> =
-        settingsStore.operatorTrackMutationsFlow
+    val adminTrackMutationsFlow: Flow<List<AdminTrackMutation>> =
+        settingsStore.adminTrackMutationsFlow
 
     val reviewDecisionsFlow: Flow<Map<String, ReviewDecisionRecord>> =
         settingsStore.reviewDecisionsFlow
@@ -103,32 +103,14 @@ class RadarRepository(context: Context) {
     val softDeletedTrackIdsFlow: Flow<Set<String>> =
         settingsStore.softDeletedTrackIdsFlow
 
-    val mainAdminClaimedFlow: Flow<Boolean> =
-        settingsStore.mainAdminClaimedFlow
-
-    val adminCodeHashFlow: Flow<String?> =
-        settingsStore.adminCodeHashFlow
-
     val mapErrorReportsFlow: Flow<List<com.example.data.model.MapErrorReport>> =
         settingsStore.mapErrorReportsFlow
-
-    val operatorAuditLogFlow: Flow<List<com.example.data.model.OperatorAuditEntry>> =
-        settingsStore.operatorAuditLogFlow
-
-    suspend fun claimMainAdmin(accessCode: String, defaultOperatorCode: String): Boolean =
-        settingsStore.claimMainAdmin(accessCode, defaultOperatorCode)
-
-    suspend fun updateAdminCode(newCode: String) =
-        settingsStore.updateAdminCode(newCode)
 
     suspend fun addMapErrorReport(report: com.example.data.model.MapErrorReport) =
         settingsStore.addMapErrorReport(report)
 
     suspend fun updateMapErrorReportStatus(reportId: String, status: String) =
         settingsStore.updateMapErrorReportStatus(reportId, status)
-
-    suspend fun appendOperatorAudit(entry: com.example.data.model.OperatorAuditEntry) =
-        settingsStore.appendOperatorAudit(entry)
 
     suspend fun getManualTargetsOnce(): List<RadarTarget> {
         return manualTargetDao.getActiveOnce().map { it.toRadarTarget() }
@@ -526,7 +508,7 @@ class RadarRepository(context: Context) {
         notes: String = "",
         isExplosion: Boolean = false,
         isAirDefense: Boolean = false,
-        operatorName: String = "Оператор"
+        adminName: String = "Адмін"
     ) {
         val now = System.currentTimeMillis()
         val existing = manualTargetDao.getById(target.id)
@@ -571,7 +553,7 @@ class RadarRepository(context: Context) {
             isAirDefense = isAirDefense,
             motionCue = target.motionCue.name,
             waypointsEncoded = encodeWaypoints(mergedWaypoints),
-            operatorName = operatorName,
+            adminName = adminName,
             createdAtMillis = existing?.createdAtMillis ?: target.firstSeenMillis,
             updatedAtMillis = now,
             isActive = true
@@ -581,7 +563,7 @@ class RadarRepository(context: Context) {
         // Immediately persist tactical event / track into history too
         val histRows = mutableListOf(
             HistoricalEventEntity(
-                id = "op_trk_${entity.id}_$now",
+                id = "adm_trk_${entity.id}_$now",
                 trackId = entity.id,
                 threatType = entity.threatType,
                 eventKind = "TRACK",
@@ -596,8 +578,8 @@ class RadarRepository(context: Context) {
                 cityId = entity.cityId,
                 locationLabel = entity.locationLabel,
                 destinationLabel = entity.destinationLabel,
-                sourceChannel = operatorName,
-                sourceKind = TargetSourceKind.OPERATOR_HUMAN.name,
+                sourceChannel = adminName,
+                sourceKind = TargetSourceKind.ADMIN_HUMAN.name,
                 summary = entity.notes,
                 timestampMillis = now
             )
@@ -612,7 +594,7 @@ class RadarRepository(context: Context) {
         if (specialKind != null) {
             histRows.add(
                 HistoricalEventEntity(
-                    id = "op_evt_${specialKind.name}_${entity.id}_$now",
+                    id = "adm_evt_${specialKind.name}_${entity.id}_$now",
                     trackId = entity.id,
                     threatType = entity.threatType,
                     eventKind = specialKind.name,
@@ -627,8 +609,8 @@ class RadarRepository(context: Context) {
                     cityId = entity.cityId,
                     locationLabel = entity.locationLabel,
                     destinationLabel = entity.destinationLabel,
-                    sourceChannel = operatorName,
-                    sourceKind = TargetSourceKind.OPERATOR_HUMAN.name,
+                    sourceChannel = adminName,
+                    sourceKind = TargetSourceKind.ADMIN_HUMAN.name,
                     summary = "${specialKind.labelUk} • ${entity.locationLabel}",
                     timestampMillis = now
                 )
@@ -651,11 +633,11 @@ class RadarRepository(context: Context) {
         destinationCityId: String? = null,
         altitudeMeters: Int? = null,
         notes: String = "",
-        operatorName: String = "Оператор"
+        adminName: String = "Адмін"
     ) {
         val now = System.currentTimeMillis()
-        settingsStore.addOperatorTrackMutation(
-            OperatorTrackMutation(
+        settingsStore.addAdminTrackMutation(
+            AdminTrackMutation(
                 id = "mut_wp_${targetTrackId}_$now",
                 kind = "APPEND_WAYPOINT",
                 targetTrackId = targetTrackId,
@@ -664,7 +646,7 @@ class RadarRepository(context: Context) {
                 altitudeMeters = altitudeMeters,
                 notes = notes,
                 createdAtMillis = now,
-                operatorName = operatorName
+                adminName = adminName
             )
         )
     }
@@ -672,17 +654,17 @@ class RadarRepository(context: Context) {
     suspend fun mergeTracks(
         primaryTrackId: String,
         secondaryTrackId: String,
-        operatorName: String = "Оператор"
+        adminName: String = "Адмін"
     ) {
         val now = System.currentTimeMillis()
-        settingsStore.addOperatorTrackMutation(
-            OperatorTrackMutation(
+        settingsStore.addAdminTrackMutation(
+            AdminTrackMutation(
                 id = "mut_merge_${primaryTrackId}_${secondaryTrackId}_$now",
                 kind = "MERGE_TRACKS",
                 targetTrackId = primaryTrackId,
                 secondaryTrackId = secondaryTrackId,
                 createdAtMillis = now,
-                operatorName = operatorName
+                adminName = adminName
             )
         )
     }
@@ -690,17 +672,17 @@ class RadarRepository(context: Context) {
     suspend fun splitTrack(
         trackId: String,
         splitIndex: Int? = null,
-        operatorName: String = "Оператор"
+        adminName: String = "Адмін"
     ) {
         val now = System.currentTimeMillis()
-        settingsStore.addOperatorTrackMutation(
-            OperatorTrackMutation(
+        settingsStore.addAdminTrackMutation(
+            AdminTrackMutation(
                 id = "mut_split_${trackId}_$now",
                 kind = "SPLIT_TRACK",
                 targetTrackId = trackId,
                 splitIndex = splitIndex,
                 createdAtMillis = now,
-                operatorName = operatorName
+                adminName = adminName
             )
         )
     }
@@ -863,16 +845,18 @@ class RadarRepository(context: Context) {
             firstSeenMillis = createdAtMillis,
             lastSeenMillis = updatedAtMillis,
             confidence = 0.99f,
-            corroboratingChannels = listOf(operatorName),
-            latestSummary = notes.ifBlank { "Внесено оператором ($locationLabel)" },
+            corroboratingChannels = listOf(adminName),
+            latestSummary = notes.ifBlank { "Внесено адміном ($locationLabel)" },
             isDowned = isDowned,
             downedAtMillis = if (isDowned) updatedAtMillis else null,
             calculatedSpeedKmh = speedKmh,
-            sourceKind = TargetSourceKind.OPERATOR_HUMAN,
+            sourceKind = TargetSourceKind.ADMIN_HUMAN,
             altitudeMeters = altitudeMeters,
             isFalling = isFalling,
             fallingAtMillis = if (isFalling) updatedAtMillis else null,
-            motionCue = cue
+            motionCue = cue,
+            editedByAdminAtMillis = updatedAtMillis,
+            editedByAdminName = adminName
         )
     }
 
@@ -925,6 +909,18 @@ class RadarRepository(context: Context) {
         settingsStore.updateReactiveTriggerWords(words)
     suspend fun updateTargetSpeedsByType(speeds: Map<String, Int>) =
         settingsStore.updateTargetSpeedsByType(speeds)
+    val adminConfigHistoryFlow: Flow<List<com.example.data.model.AdminConfigHistoryEntry>> =
+        settingsStore.adminConfigHistoryFlow
+    val unrecognizedWordsFlow: Flow<List<com.example.data.model.UnrecognizedWordItem>> =
+        settingsStore.unrecognizedWordsFlow
+    suspend fun saveAdminTargetConfig(
+        config: com.example.data.model.AdminTargetConfig,
+        historyEntry: com.example.data.model.AdminConfigHistoryEntry? = null
+    ) = settingsStore.saveAdminTargetConfig(config, historyEntry)
+    suspend fun setUnrecognizedWords(items: List<com.example.data.model.UnrecognizedWordItem>) =
+        settingsStore.setUnrecognizedWords(items)
+    suspend fun setOnlyMyRegionsFilter(enabled: Boolean) =
+        settingsStore.setOnlyMyRegionsFilter(enabled)
     suspend fun updateHomeLocation(home: com.example.data.model.HomeLocation, autoScope: Boolean = true) =
         settingsStore.updateHomeLocation(home, autoScope)
     suspend fun updateLayers(transform: (MapLayersConfig) -> MapLayersConfig) = settingsStore.updateLayers(transform)

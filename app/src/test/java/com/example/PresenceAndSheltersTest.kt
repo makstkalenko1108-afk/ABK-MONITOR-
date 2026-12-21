@@ -1,10 +1,9 @@
 package com.example
 
-import com.example.data.firebase.CloudOperatorRepository
+import com.example.data.firebase.CloudAdminRepository
 import com.example.data.geo.LatLon
 import com.example.data.geo.NearbySheltersClient
 import com.example.data.geo.OsmShelterPoint
-import com.example.data.model.OperatorPresenceInfo
 import com.example.data.model.RadarTarget
 import com.example.data.model.TargetSourceKind
 import com.example.data.model.ThreatType
@@ -196,59 +195,17 @@ class PresenceAndSheltersTest {
     }
 
     @Test
-    fun `presence active threshold treats heartbeats within 45s as online and older as inactive`() {
-        val nowMs = 1_750_000_000_000L
-        val activeOp = OperatorPresenceInfo(
-            uid = "u1",
-            displayName = "Оператор-1",
-            role = "OPERATOR",
-            online = true,
-            connectedAtMillis = nowMs - 120_000L,
-            lastSeenMillis = nowMs - 18_000L
-        )
-        val boundaryOp = OperatorPresenceInfo(
-            uid = "u2",
-            displayName = "Оператор-2",
-            role = "OPERATOR",
-            online = true,
-            connectedAtMillis = nowMs - 120_000L,
-            lastSeenMillis = nowMs - CloudOperatorRepository.OFFLINE_THRESHOLD_MS
-        )
-        val staleOp = OperatorPresenceInfo(
-            uid = "u3",
-            displayName = "Оператор-3",
-            role = "OPERATOR",
-            online = true,
-            connectedAtMillis = nowMs - 120_000L,
-            lastSeenMillis = nowMs - 46_000L
-        )
-        val explicitOfflineOp = OperatorPresenceInfo(
-            uid = "u4",
-            displayName = "Оператор-4",
-            role = "OPERATOR",
-            online = false,
-            connectedAtMillis = nowMs - 120_000L,
-            lastSeenMillis = nowMs - 5_000L
-        )
-
-        assertTrue(CloudOperatorRepository.isPresenceActive(activeOp, nowMs))
-        assertTrue(CloudOperatorRepository.isPresenceActive(boundaryOp, nowMs))
-        assertFalse(CloudOperatorRepository.isPresenceActive(staleOp, nowMs))
-        assertFalse(CloudOperatorRepository.isPresenceActive(explicitOfflineOp, nowMs))
-    }
-
-    @Test
-    fun `parseRoleKind maps canonical lowercase and legacy uppercase role values`() {
-        assertEquals(UserRoleKind.MAIN_ADMIN, CloudOperatorRepository.parseRoleKind("superadmin"))
-        assertEquals(UserRoleKind.MAIN_ADMIN, CloudOperatorRepository.parseRoleKind("MAIN_ADMIN"))
-        assertEquals(UserRoleKind.MAIN_ADMIN, CloudOperatorRepository.parseRoleKind("  SuperAdmin "))
-        assertEquals(UserRoleKind.ADMIN, CloudOperatorRepository.parseRoleKind("admin"))
-        assertEquals(UserRoleKind.ADMIN, CloudOperatorRepository.parseRoleKind("ADMIN"))
-        assertEquals(UserRoleKind.OPERATOR, CloudOperatorRepository.parseRoleKind("operator"))
-        assertEquals(UserRoleKind.OPERATOR, CloudOperatorRepository.parseRoleKind("OPERATOR"))
-        assertEquals(UserRoleKind.USER, CloudOperatorRepository.parseRoleKind("USER"))
-        assertEquals(UserRoleKind.USER, CloudOperatorRepository.parseRoleKind("unknown"))
-        assertEquals(UserRoleKind.USER, CloudOperatorRepository.parseRoleKind(null))
+    fun `parseRoleKind grants SUPERADMIN only for exact superadmin role`() {
+        assertEquals(UserRoleKind.SUPERADMIN, CloudAdminRepository.parseRoleKind("superadmin"))
+        assertEquals(UserRoleKind.SUPERADMIN, CloudAdminRepository.parseRoleKind("  SuperAdmin "))
+        assertEquals(UserRoleKind.USER, CloudAdminRepository.parseRoleKind("MAIN_ADMIN"))
+        assertEquals(UserRoleKind.USER, CloudAdminRepository.parseRoleKind("admin"))
+        assertEquals(UserRoleKind.USER, CloudAdminRepository.parseRoleKind("ADMIN"))
+        assertEquals(UserRoleKind.USER, CloudAdminRepository.parseRoleKind("operator"))
+        assertEquals(UserRoleKind.USER, CloudAdminRepository.parseRoleKind("OPERATOR"))
+        assertEquals(UserRoleKind.USER, CloudAdminRepository.parseRoleKind("USER"))
+        assertEquals(UserRoleKind.USER, CloudAdminRepository.parseRoleKind("unknown"))
+        assertEquals(UserRoleKind.USER, CloudAdminRepository.parseRoleKind(null))
     }
 
     @Test
@@ -287,11 +244,11 @@ class PresenceAndSheltersTest {
     }
 
     @Test
-    fun `fuseTargets keeps operator manual targets past 90 minutes until explicit expiresAtMillis`() {
+    fun `fuseTargets keeps admin manual targets past 90 minutes until explicit expiresAtMillis`() {
         val nowMs = 1_750_000_000_000L
         val threeHoursAgo = nowMs - 3 * 60 * 60_000L
         val persistentTarget = RadarTarget(
-            id = "op_persistent",
+            id = "adm_persistent",
             threatType = ThreatType.UAV,
             quantity = 1,
             coordinate = LatLon(50.4501, 30.5234),
@@ -304,9 +261,9 @@ class PresenceAndSheltersTest {
             headingLabel = "Сх",
             lastSeenMillis = threeHoursAgo,
             confidence = 1.0f,
-            corroboratingChannels = listOf("Оператор"),
+            corroboratingChannels = listOf("Адмін"),
             latestSummary = "Ручна ціль",
-            sourceKind = TargetSourceKind.OPERATOR_HUMAN,
+            sourceKind = TargetSourceKind.ADMIN_HUMAN,
             expiresAtMillis = null
         )
         val expiredTarget = persistentTarget.copy(
@@ -327,7 +284,7 @@ class PresenceAndSheltersTest {
         )
 
         val ids = fused.targets.map { it.id }.toSet()
-        assertTrue(ids.contains("op_persistent"))
+        assertTrue(ids.contains("adm_persistent"))
         assertTrue(ids.contains("op_future_expiry"))
         assertFalse(ids.contains("op_expired"))
     }

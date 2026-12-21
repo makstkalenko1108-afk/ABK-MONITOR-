@@ -1161,7 +1161,7 @@ class TargetGeoParserTest {
     }
 
     @Test
-    fun crossChannelDisputeResolutionAndManualOperatorFusionWork() {
+    fun crossChannelDisputeResolutionAndManualAdminFusionWork() {
         val now = 1_700_000_000_000L
         val highPriorityMsg = TargetGeoParser.parseMessage(
             id = "disp_a",
@@ -1181,8 +1181,8 @@ class TargetGeoParserTest {
         )
 
         val brovaryCenter = CityGazetteerData.findCityById("brovary")!!.center
-        val manualOpTarget = com.example.data.model.RadarTarget(
-            id = "manual_op_1",
+        val manualAdminTarget = com.example.data.model.RadarTarget(
+            id = "manual_adm_1",
             threatType = ThreatType.RECON_DRONE,
             quantity = 1,
             coordinate = brovaryCenter,
@@ -1199,9 +1199,9 @@ class TargetGeoParserTest {
             firstSeenMillis = now - 5_000L,
             lastSeenMillis = now - 5_000L,
             confidence = 1.0f,
-            corroboratingChannels = listOf("Оператор"),
-            latestSummary = "Ручна мітка оператора",
-            sourceKind = com.example.data.model.TargetSourceKind.OPERATOR_HUMAN,
+            corroboratingChannels = listOf("Адмін"),
+            latestSummary = "Ручна мітка адміна",
+            sourceKind = com.example.data.model.TargetSourceKind.ADMIN_HUMAN,
             altitudeMeters = 2100
         )
 
@@ -1210,7 +1210,7 @@ class TargetGeoParserTest {
             channelWeights = mapOf("abk_monitor" to 2.2f, "radar_ukraine" to 1.0f),
             nowMillis = now,
             retentionMinutes = 35,
-            manualTargets = listOf(manualOpTarget)
+            manualTargets = listOf(manualAdminTarget)
         )
         assertTrue("Expected cross-channel conflict dispute item", fusionPending.disputedMessages.isNotEmpty())
         val dispute = fusionPending.disputedMessages.first()
@@ -1218,8 +1218,8 @@ class TargetGeoParserTest {
         // Higher priority/weight channel wins by default
         assertEquals(ThreatType.CRUISE_MISSILE, bilaTserkvaTarget.threatType)
         assertTrue(fusionPending.targets.any {
-            it.id == "manual_op_1" &&
-                it.sourceKind == com.example.data.model.TargetSourceKind.OPERATOR_HUMAN &&
+            it.id == "manual_adm_1" &&
+                it.sourceKind == com.example.data.model.TargetSourceKind.ADMIN_HUMAN &&
                 it.effectiveAltitudeMeters == 2100
         })
 
@@ -1296,7 +1296,6 @@ class TargetGeoParserTest {
             atMillis = now - 3_600_000L
         )
         assertTrue("Expected reconstructed timeline targets", timelineTargets.isNotEmpty())
-        assertEquals("abk4308_tyv", com.example.ui.RadarViewModel.OPERATOR_ACCESS_CODE)
     }
 
     @Test

@@ -3,13 +3,13 @@ package com.example.ui.auth
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.util.Log
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -17,11 +17,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -30,11 +32,9 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material3.IconButton
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -43,6 +43,7 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
 import com.example.data.firebase.UserRoleKind
@@ -60,6 +61,7 @@ import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
@@ -71,21 +73,18 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
-import java.security.MessageDigest
 import java.text.Normalizer
 
 object AdminIdentityGuard {
     const val MAIN_ADMIN_NICKNAME = "узшник"
 
     private val homoglyphMap: Map<Char, Char> = mapOf(
-        // Latin / digit / Cyrillic visual lookalikes normalized for "узшник"
         'y' to 'у', 'u' to 'у', 'ү' to 'у', 'ў' to 'у',
         '3' to 'з', 'z' to 'з', 'ʒ' to 'з', 'ӟ' to 'з',
         'w' to 'ш', 'щ' to 'ш',
         'h' to 'н', 'n' to 'н', 'п' to 'н', 'ң' to 'н',
         'и' to 'и', 'і' to 'и', 'ї' to 'и', 'й' to 'и', '1' to 'и', '!' to 'и', 'i' to 'и', 'l' to 'и',
         'k' to 'к', 'қ' to 'к', 'к' to 'к',
-        // Common Latin transliterations/spoofs mapped cautiously
         'a' to 'а', 'e' to 'е', 'o' to 'о', '0' to 'о', 'p' to 'р', 'c' to 'с', 'x' to 'х'
     )
 
@@ -108,11 +107,6 @@ object AdminIdentityGuard {
             .lowercase()
             .replace(Regex("[^a-zа-яіїєґ0-9]"), "")
         return asciiLower in setOf("uzshnik", "uzshnyk", "uzchnik", "yзшник", "y3шник", "у3шник")
-    }
-
-    fun sha256Hex(raw: String): String {
-        val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
-        return digest.joinToString("") { "%02x".format(it) }
     }
 }
 
@@ -139,14 +133,16 @@ tailrec fun Context?.findActivity(): Activity? = when (this) {
 
 class GoogleAuthController {
 
+    companion object {
+        private const val TAG = "Auth"
+    }
+
     private fun resolveServerClientId(context: Context): String? = runCatching {
-        val resId = context.resources.getIdentifier(
-            "default_web_client_id",
-            "string",
-            context.packageName
-        )
-        if (resId != 0) context.getString(resId).takeIf { it.isNotBlank() } else null
-    }.getOrNull()
+        context.getString(R.string.default_web_client_id).takeIf { it.isNotBlank() }
+    }.getOrElse { e ->
+        Log.e(TAG, "default_web_client_id missing or invalid: ${e.message}")
+        null
+    }
 
     private suspend fun FirebaseUser.toSession(): AuthUserSession {
         val superadminClaim = runCatching {
@@ -217,19 +213,21 @@ class GoogleAuthController {
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w(TAG, "Auto sign-in skipped (${e.javaClass.simpleName}): ${e.message}")
             null
         }
     }
 
     suspend fun signInWithGoogle(context: Context): AuthSignInResult {
         getFirebaseConfigurationDiagnostic(context)?.let { reason ->
+            Log.e(TAG, "Firebase config diagnostic: $reason")
             return AuthSignInResult.Failure(reason)
         }
         val activity = context.findActivity()
             ?: return AuthSignInResult.Failure("Неможливо відкрити вікно входу без активного екрану")
         val serverClientId = resolveServerClientId(context)
-            ?: return AuthSignInResult.Failure("Не знайдено OAuth Web Client ID")
+            ?: return AuthSignInResult.Failure("Не знайдено OAuth Web Client ID (default_web_client_id). Перевірте google-services.json та Firebase Console.")
         return try {
             val credentialManager = CredentialManager.create(activity)
             val signInOption = GetSignInWithGoogleOption.Builder(serverClientId).build()
@@ -244,19 +242,28 @@ class GoogleAuthController {
                     .signInWithCredential(GoogleAuthProvider.getCredential(googleCred.idToken, null))
                     .await()
                 val user = authResult.user
-                    ?: return AuthSignInResult.Failure("Не вдалося завершити вхід Firebase")
+                    ?: return AuthSignInResult.Failure("Не вдалося завершити вхід Firebase (порожній профіль)")
                 AuthSignInResult.Success(user.toSession())
             } else {
-                AuthSignInResult.Failure("Невідомий тип облікових даних")
+                AuthSignInResult.Failure("Невідомий тип облікових даних: ${cred.type}")
             }
         } catch (e: GetCredentialCancellationException) {
+            Log.w(TAG, "Google sign-in cancelled (${e.type}): ${e.message}")
             AuthSignInResult.Cancelled
         } catch (e: NoCredentialException) {
+            Log.w(TAG, "No Google credentials found (${e.type}): ${e.message}")
             AuthSignInResult.NoCredentials
+        } catch (e: GetCredentialException) {
+            Log.e(TAG, "CredentialManager error (${e.type}): ${e.message}", e)
+            AuthSignInResult.Failure("Помилка Google Credential (${e.type}): ${e.message ?: "перевірте SHA-1 у Firebase Console"}")
+        } catch (e: FirebaseAuthException) {
+            Log.e(TAG, "FirebaseAuthException (${e.errorCode}): ${e.message}", e)
+            AuthSignInResult.Failure("Помилка Firebase Auth (${e.errorCode}): ${e.localizedMessage ?: e.message}")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            AuthSignInResult.Failure(e.localizedMessage ?: "Помилка входу через Google")
+            Log.e(TAG, "Google sign-in failed (${e.javaClass.simpleName}): ${e.message}", e)
+            AuthSignInResult.Failure("${e.javaClass.simpleName}: ${e.localizedMessage ?: "Помилка входу через Google"}")
         }
     }
 
@@ -285,12 +292,17 @@ fun GoogleSignInAccountCard(
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isSuperadmin = role == UserRoleKind.SUPERADMIN
     Surface(
         color = RadarSurfaceElevated,
         shape = RoundedCornerShape(16.dp),
         border = BorderStroke(
             1.dp,
-            if (authSession != null) RadarGreen.copy(alpha = 0.55f) else RadarBorderSubtle
+            when {
+                authSession != null && isSuperadmin -> RadarAmber.copy(alpha = 0.7f)
+                authSession != null -> RadarGreen.copy(alpha = 0.5f)
+                else -> RadarBorderSubtle
+            }
         ),
         modifier = modifier.fillMaxWidth()
     ) {
@@ -313,7 +325,11 @@ fun GoogleSignInAccountCard(
                     Icon(
                         imageVector = if (authSession != null) Icons.Default.VerifiedUser else Icons.Default.AccountCircle,
                         contentDescription = null,
-                        tint = if (authSession != null) RadarGreen else RadarCyan,
+                        tint = when {
+                            isSuperadmin -> RadarAmber
+                            authSession != null -> RadarGreen
+                            else -> RadarCyan
+                        },
                         modifier = Modifier.size(20.dp)
                     )
                     Column {
@@ -321,7 +337,7 @@ fun GoogleSignInAccountCard(
                             text = if (authSession != null) {
                                 authSession.displayName?.takeIf { it.isNotBlank() } ?: authSession.email ?: "Акаунт Google"
                             } else {
-                                "Хмарний акаунт (Google)"
+                                "Вхід власника (Google)"
                             },
                             style = MaterialTheme.typography.titleSmall,
                             color = TextPrimary,
@@ -334,10 +350,10 @@ fun GoogleSignInAccountCard(
                                 val emailText = authSession.email ?: authSession.uid.take(10)
                                 "$emailText • ${role.labelUk}"
                             } else {
-                                "Увійдіть для хмарного онлайн-статусу та підтвердження ролі оператора"
+                                "Звичайним глядачам вхід не потрібен"
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (authSession != null) RadarGreen else TextSecondary,
+                            color = if (isSuperadmin) RadarAmber else if (authSession != null) RadarGreen else TextSecondary,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -383,14 +399,17 @@ fun GoogleSignInAccountCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
-                        color = if (role == UserRoleKind.MAIN_ADMIN) RadarAmber.copy(alpha = 0.16f) else RadarGreen.copy(alpha = 0.14f),
+                        color = if (isSuperadmin) RadarAmber.copy(alpha = 0.16f) else RadarGreen.copy(alpha = 0.14f),
                         shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, if (role == UserRoleKind.MAIN_ADMIN) RadarAmber.copy(alpha = 0.55f) else RadarGreen.copy(alpha = 0.45f))
+                        border = BorderStroke(
+                            1.dp,
+                            if (isSuperadmin) RadarAmber.copy(alpha = 0.55f) else RadarGreen.copy(alpha = 0.45f)
+                        )
                     ) {
                         Text(
                             text = "Роль: ${role.labelUk}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (role == UserRoleKind.MAIN_ADMIN) RadarAmber else RadarGreen,
+                            color = if (isSuperadmin) RadarAmber else RadarGreen,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
