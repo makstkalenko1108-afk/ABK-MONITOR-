@@ -45,7 +45,6 @@ import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
-import com.example.R
 import com.example.data.firebase.UserRoleKind
 import com.example.ui.theme.RadarAmber
 import com.example.ui.theme.RadarBorderSubtle
@@ -138,7 +137,14 @@ class GoogleAuthController {
     }
 
     private fun resolveServerClientId(context: Context): String? = runCatching {
-        context.getString(R.string.default_web_client_id).takeIf { it.isNotBlank() }
+        val appCtx = context.applicationContext ?: context
+        val resId = appCtx.resources.getIdentifier("default_web_client_id", "string", appCtx.packageName)
+        if (resId == 0) {
+            Log.e(TAG, "default_web_client_id resource not found (check google-services.json)")
+            null
+        } else {
+            appCtx.getString(resId).takeIf { it.isNotBlank() }
+        }
     }.getOrElse { e ->
         Log.e(TAG, "default_web_client_id missing or invalid: ${e.message}")
         null
