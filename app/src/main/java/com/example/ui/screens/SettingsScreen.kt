@@ -147,6 +147,11 @@ fun SettingsScreen(
     onSetMapTilerApiKey: (String) -> Unit = {},
     onSetAnimationQuality: (com.example.data.model.AnimationQuality) -> Unit = {},
     onSetIconSetVariant: (com.example.data.model.IconSetVariant) -> Unit = {},
+    onEnableAlertSoundOptIn: () -> Unit = {},
+    onToggleAlertSoundMute: () -> Unit = {},
+    onTestAlertStartSound: () -> Unit = {},
+    onTestAlertClearSound: () -> Unit = {},
+    isSystemSoundMuted: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val settings = uiState.settings
@@ -790,6 +795,37 @@ fun SettingsScreen(
             }
 
             Spacer(modifier = Modifier.height(10.dp))
+            if (!alerts.soundOptInCompleted) {
+                Button(
+                    onClick = onEnableAlertSoundOptIn,
+                    colors = ButtonDefaults.buttonColors(containerColor = ThreatBallisticRed, contentColor = TextPrimary),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("settings_enable_alert_sound_opt_in")
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Увімкнути звук тривог", fontWeight = FontWeight.Bold)
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+            if (isSystemSoundMuted) {
+                Surface(
+                    color = ThreatUavAmber.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, ThreatUavAmber.copy(alpha = 0.65f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Увага: системний звук телефону вимкнено або встановлено режим «Без звуку» — сирену тривоги може бути не чути.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ThreatUavAmber,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -805,10 +841,9 @@ fun SettingsScreen(
             Slider(
                 value = alerts.alertVolumePercent.toFloat(),
                 onValueChange = { vol ->
-                    onUpdateAlertSettings { it.copy(alertVolumePercent = vol.toInt()) }
+                    onUpdateAlertSettings { it.copy(alertVolumePercent = vol.roundToInt().coerceIn(0, 100)) }
                 },
-                valueRange = 20f..100f,
-                steps = 7,
+                valueRange = 0f..100f,
                 colors = SliderDefaults.colors(
                     thumbColor = RadarCyan,
                     activeTrackColor = RadarCyan,
@@ -817,6 +852,74 @@ fun SettingsScreen(
                 modifier = Modifier.testTag("alert_volume_slider")
             )
 
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onTestAlertStartSound,
+                    border = BorderStroke(1.dp, ThreatBallisticRed.copy(alpha = 0.8f)),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("test_alert_start_sound_button")
+                ) {
+                    Text("Перевірити: Тривога", color = ThreatBallisticRed)
+                }
+                OutlinedButton(
+                    onClick = onTestAlertClearSound,
+                    border = BorderStroke(1.dp, RadarGreen.copy(alpha = 0.8f)),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("test_alert_clear_sound_button")
+                ) {
+                    Text("Перевірити: Відбій", color = RadarGreen)
+                }
+                OutlinedButton(
+                    onClick = onToggleAlertSoundMute,
+                    border = BorderStroke(1.dp, RadarBorderSubtle),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("toggle_alert_mute_button")
+                ) {
+                    Text(
+                        text = if (alerts.soundAlertsEnabled) "Без звуку" else "Увімкнути",
+                        color = if (alerts.soundAlertsEnabled) TextSecondary else RadarAmber
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            AlertSwitchRow(
+                title = "Звук тільки для мого району",
+                subtitle = "Сирена та відбій звучать лише для вашого району (інші райони області та м. Київ ≠ область не озвучуються)",
+                checked = alerts.alertSoundSelectedRegionsOnly,
+                testTag = "alert_sound_selected_regions_only_switch"
+            ) { checked ->
+                onUpdateAlertSettings { it.copy(alertSoundSelectedRegionsOnly = checked) }
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Surface(
+                color = RadarSurface,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, RadarBorderSubtle),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = "Аудіо тривог: −16.2 / −16.1 LUFS • OGG + M4A • черга без перекриття",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                        color = RadarCyan
+                    )
+                    Text(
+                        text = "Власні записи «Тривога» (15.9с) і «Відбій» (36.2с) очищено від тиші та нормалізовано. У закритому додатку системні push-сповіщення Android/iOS мають власні обмеження на власний звук.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(
                     onClick = onTestAudioAlert,

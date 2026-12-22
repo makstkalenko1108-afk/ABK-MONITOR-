@@ -557,7 +557,7 @@ data class MapLayersConfig(
     val showHighways: Boolean = false,
     val showApproachCorridors: Boolean = false,
     val showTrajectoryVectors: Boolean = true,
-    val showAlertFills: Boolean = false,
+    val showAlertFills: Boolean = true,
     val showPredictionCones: Boolean = true,
     val isLightMapTheme: Boolean = false,
     val isVirazhMode: Boolean = false,
@@ -624,7 +624,9 @@ data class AlertSettings(
     val quietHoursEnabled: Boolean = false,
     val quietHoursStartHour: Int = 23,
     val quietHoursEndHour: Int = 7,
-    val quietHoursAllowCritical: Boolean = true
+    val quietHoursAllowCritical: Boolean = true,
+    val soundOptInCompleted: Boolean = false,
+    val alertSoundSelectedRegionsOnly: Boolean = true
 )
 
 data class RadarSettings(

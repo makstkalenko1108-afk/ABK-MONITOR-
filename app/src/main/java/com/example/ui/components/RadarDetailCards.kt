@@ -1072,6 +1072,9 @@ fun CityDetailCard(
     city: CityBoundary,
     targetsInCity: List<RadarTarget>,
     raionStatus: RaionStatus?,
+    airAlertRecord: com.example.data.model.ActiveRegionAlertRecord? = null,
+    isSuperadmin: Boolean = false,
+    onManualSetAlert: ((Boolean) -> Unit)? = null,
     isHomeCity: Boolean,
     isWatchlisted: Boolean,
     onSetAsHome: () -> Unit,
@@ -1089,11 +1092,15 @@ fun CityDetailCard(
     val oblast = remember(city.oblastId) { OblastPolygonsData.findOblastById(city.oblastId) }
     val raion = remember(city.raionId) { RaionBoundariesData.findRaionById(city.raionId) }
     val kindLabel = if (city.tier == CityTier.VILLAGE) "Село" else "Населений пункт"
-    val borderAccent = if (isHomeCity) RadarGreen else RadarCyan
+    val borderAccent = when {
+        airAlertRecord?.active == true -> ThreatBallisticRed
+        isHomeCity -> RadarGreen
+        else -> RadarCyan
+    }
     val raionAlertState = raionStatus?.alertState ?: RegionAlertState.CLEAR
-    val isRaionAlerted = raionAlertState == RegionAlertState.CRITICAL || raionAlertState == RegionAlertState.WARNING
-    val raionDuration = if (isRaionAlerted && (raionStatus?.lastUpdateMillis ?: 0L) > 0L) {
-        formatDurationClock(nowMillis - (raionStatus?.lastUpdateMillis ?: nowMillis))
+    val isAlertActive = airAlertRecord?.active == true
+    val alertDuration = if (airAlertRecord != null && (airAlertRecord.active || airAlertRecord.endedAtMillis != null)) {
+        formatDurationClock(airAlertRecord.durationMillis(nowMillis))
     } else null
 
     Surface(
@@ -1138,35 +1145,37 @@ fun CityDetailCard(
                 }
             }
 
-            val statusAccent = when {
-                targetsInCity.isNotEmpty() -> ThreatBallisticRed
-                raionAlertState == RegionAlertState.CRITICAL -> ThreatBallisticRed
-                raionAlertState == RegionAlertState.WARNING -> ThreatUavAmber
-                else -> RadarGreen
-            }
+            IndependentAlertInfoBlock(
+                record = airAlertRecord,
+                fallbackActive = false,
+                nowMillis = nowMillis,
+                isSuperadmin = isSuperadmin,
+                onManualSetAlert = onManualSetAlert,
+                testTagPrefix = "city_alert_${city.id}"
+            )
+
+            val targetAccent = if (targetsInCity.isNotEmpty()) ThreatBallisticRed else if (isAlertActive) ThreatUavAmber else RadarGreen
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
                         .size(8.dp)
                         .clip(CircleShape)
-                        .background(statusAccent)
+                        .background(targetAccent)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = buildString {
                         if (targetsInCity.isNotEmpty()) {
-                            append("Активні цілі у секторі: ${targetsInCity.sumOf { it.quantity }}")
-                        } else if (isRaionAlerted) {
-                            append("Район: ${raionAlertState.labelRu}")
+                            append("Цілей у секторі: ${targetsInCity.sumOf { it.quantity }}")
                         } else {
-                            append("Прямих цілей немає")
+                            append("Прямих цілей у секторі немає")
                         }
-                        if (raionDuration != null) {
-                            append(" • триває $raionDuration")
+                        if (isAlertActive && alertDuration != null) {
+                            append(" • триває $alertDuration")
                         }
                     },
                     style = MaterialTheme.typography.labelMedium,
-                    color = statusAccent,
+                    color = targetAccent,
                     fontWeight = FontWeight.SemiBold
                 )
             }
@@ -1192,6 +1201,9 @@ fun CityDetailCard(
 fun RaionDetailCard(
     raion: RaionBoundary,
     status: RaionStatus?,
+    airAlertRecord: com.example.data.model.ActiveRegionAlertRecord? = null,
+    isSuperadmin: Boolean = false,
+    onManualSetAlert: ((Boolean) -> Unit)? = null,
     isHomeRaion: Boolean,
     isWatchlisted: Boolean,
     onSetAsHome: () -> Unit,
@@ -1207,25 +1219,22 @@ fun RaionDetailCard(
     }
 
     val oblast = remember(raion.oblastId) { OblastPolygonsData.findOblastById(raion.oblastId) }
-    val alertState = status?.alertState ?: RegionAlertState.CLEAR
     val targetsCount = status?.activeTargetsCount ?: 0
-    val statusColor = when (alertState) {
-        RegionAlertState.CRITICAL -> ThreatBallisticRed
-        RegionAlertState.WARNING -> ThreatUavAmber
-        RegionAlertState.WATCH -> RadarCyan
-        RegionAlertState.CLEAR -> RadarGreen
+    val statusColor = when {
+        airAlertRecord?.active == true -> ThreatBallisticRed
+        targetsCount > 0 -> ThreatUavAmber
+        else -> RadarGreen
     }
-    val ts = status?.lastUpdateMillis ?: 0L
-    val liveDuration = if ((alertState == RegionAlertState.CRITICAL || alertState == RegionAlertState.WARNING) && ts > 0L) {
-        formatDurationClock(nowMillis - ts)
-    } else null
+    val ts = airAlertRecord?.receivedAtMillis ?: status?.lastUpdateMillis ?: 0L
 
     Surface(
         color = TacticalPanelBg,
         shape = RoundedCornerShape(22.dp),
         border = BorderStroke(1.2.dp, statusColor.copy(alpha = 0.8f)),
         tonalElevation = 10.dp,
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("raion_detail_card")
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
@@ -1262,26 +1271,18 @@ fun RaionDetailCard(
                 }
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(statusColor)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                val durationSuffix = if (liveDuration != null) " • триває $liveDuration" else ""
-                Text(
-                    text = "Тривога району: ${alertState.labelRu} • Цілей: $targetsCount$durationSuffix",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = statusColor,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
+            IndependentAlertInfoBlock(
+                record = airAlertRecord,
+                fallbackActive = false,
+                nowMillis = nowMillis,
+                isSuperadmin = isSuperadmin,
+                onManualSetAlert = onManualSetAlert,
+                testTagPrefix = "raion_alert_${raion.id}"
+            )
 
             val updatedHms = if (ts > 0L) " • Оновлено: ${formatTimeHms(ts)}" else ""
             Text(
-                text = "WGS-84: ${formatCoordWgs84(raion.center.lat, raion.center.lon)}$updatedHms",
+                text = "Цілей у районі: $targetsCount • WGS-84: ${formatCoordWgs84(raion.center.lat, raion.center.lon)}$updatedHms",
                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
                 color = TextMuted
             )
@@ -1301,6 +1302,9 @@ fun RaionDetailCard(
 fun OblastDetailCard(
     oblast: OblastBoundary,
     status: RegionStatus?,
+    airAlertRecord: com.example.data.model.ActiveRegionAlertRecord? = null,
+    isSuperadmin: Boolean = false,
+    onManualSetAlert: ((Boolean) -> Unit)? = null,
     isHomeOblast: Boolean,
     isWatchlisted: Boolean,
     onSetAsHome: () -> Unit,
@@ -1315,25 +1319,22 @@ fun OblastDetailCard(
         }
     }
 
-    val alertState = status?.alertState ?: RegionAlertState.CLEAR
     val targetsCount = status?.activeTargetsCount ?: 0
-    val statusColor = when (alertState) {
-        RegionAlertState.CRITICAL -> ThreatBallisticRed
-        RegionAlertState.WARNING -> ThreatUavAmber
-        RegionAlertState.WATCH -> RadarCyan
-        RegionAlertState.CLEAR -> RadarGreen
+    val statusColor = when {
+        airAlertRecord?.active == true -> ThreatBallisticRed
+        targetsCount > 0 -> ThreatUavAmber
+        else -> RadarGreen
     }
-    val ts = status?.lastUpdateMillis ?: 0L
-    val liveDuration = if ((alertState == RegionAlertState.CRITICAL || alertState == RegionAlertState.WARNING) && ts > 0L) {
-        formatDurationClock(nowMillis - ts)
-    } else null
+    val ts = airAlertRecord?.receivedAtMillis ?: status?.lastUpdateMillis ?: 0L
 
     Surface(
         color = TacticalPanelBg,
         shape = RoundedCornerShape(22.dp),
         border = BorderStroke(1.2.dp, statusColor.copy(alpha = 0.8f)),
         tonalElevation = 10.dp,
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("oblast_detail_card")
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
@@ -1368,26 +1369,18 @@ fun OblastDetailCard(
                 }
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(statusColor)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                val durationSuffix = if (liveDuration != null) " • триває $liveDuration" else ""
-                Text(
-                    text = "${alertState.labelRu} • Цілей: $targetsCount$durationSuffix",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = statusColor,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
+            IndependentAlertInfoBlock(
+                record = airAlertRecord,
+                fallbackActive = false,
+                nowMillis = nowMillis,
+                isSuperadmin = isSuperadmin,
+                onManualSetAlert = onManualSetAlert,
+                testTagPrefix = "oblast_alert_${oblast.id}"
+            )
 
             val updatedHms = if (ts > 0L) " • Оновлено: ${formatTimeHms(ts)}" else ""
             Text(
-                text = "WGS-84: ${formatCoordWgs84(oblast.center.lat, oblast.center.lon)}$updatedHms",
+                text = "Цілей в області: $targetsCount • WGS-84: ${formatCoordWgs84(oblast.center.lat, oblast.center.lon)}$updatedHms",
                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
                 color = TextMuted
             )
@@ -1399,6 +1392,158 @@ fun OblastDetailCard(
                 testTag = "set_home_oblast_button",
                 onClick = onSetAsHome
             )
+        }
+    }
+}
+
+@Composable
+private fun IndependentAlertInfoBlock(
+    record: com.example.data.model.ActiveRegionAlertRecord?,
+    fallbackActive: Boolean,
+    nowMillis: Long,
+    isSuperadmin: Boolean,
+    onManualSetAlert: ((Boolean) -> Unit)?,
+    testTagPrefix: String
+) {
+    val isActive = record?.active ?: fallbackActive
+    val accent = when {
+        isActive -> ThreatBallisticRed
+        record?.isStale == true -> ThreatUavAmber
+        else -> RadarGreen
+    }
+    Surface(
+        color = accent.copy(alpha = 0.12f),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.48f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("${testTagPrefix}_block")
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(accent)
+                    )
+                    Text(
+                        text = when {
+                            isActive -> "ПОВІТРЯНА ТРИВОГА"
+                            record?.endedAtMillis != null -> "ВІДБІЙ ТРИВОГИ"
+                            else -> "ТРИВОГИ НЕМАЄ"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = accent,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                if (record != null && (record.active || record.endedAtMillis != null)) {
+                    Text(
+                        text = formatDurationClock(record.durationMillis(nowMillis)),
+                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFontFamily),
+                        color = accent,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.testTag("${testTagPrefix}_timer")
+                    )
+                }
+            }
+
+            if (record != null) {
+                val startStr = if (record.startedAtMillis > 0L) formatTimeHms(record.startedAtMillis) else "—"
+                val endStr = record.endedAtMillis?.let { " • Відбій: ${formatTimeHms(it)}" }.orEmpty()
+                Text(
+                    text = "Початок: $startStr$endStr",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                    color = TextPrimary
+                )
+                val latencySec = if (record.latencyMs > 0L) " • затримка ${(record.latencyMs / 1000.0).let { String.format(java.util.Locale.US, "%.1f", it) }}с" else ""
+                val manualTag = if (record.manualOverride) " • вручну" else ""
+                Text(
+                    text = "Джерело: ${record.sourceChannel}$latencySec$manualTag",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (record.isOverdue && record.active) {
+                    Text(
+                        text = "Можливо, пропущено відбій — перевірте офіційні канали",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = ThreatUavAmber,
+                        modifier = Modifier.testTag("${testTagPrefix}_overdue_warning")
+                    )
+                }
+                if (record.isStale) {
+                    Text(
+                        text = "Немає зв'язку з джерелом тривог — статус може бути застарілим",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ThreatUavAmber
+                    )
+                }
+            } else {
+                Text(
+                    text = "Шар тривог працює незалежно від цілей на карті",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary
+                )
+            }
+
+            if (isSuperadmin && onManualSetAlert != null) {
+                Row(
+                    modifier = Modifier.padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        color = ThreatBallisticRed.copy(alpha = if (isActive) 0.30f else 0.14f),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, ThreatBallisticRed.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onManualSetAlert(true) }
+                            .testTag("${testTagPrefix}_manual_start")
+                    ) {
+                        Text(
+                            text = "Увімкнути тривогу",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = ThreatBallisticRed,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                        )
+                    }
+                    Surface(
+                        color = RadarGreen.copy(alpha = if (!isActive) 0.28f else 0.14f),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, RadarGreen.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onManualSetAlert(false) }
+                            .testTag("${testTagPrefix}_manual_clear")
+                    ) {
+                        Text(
+                            text = "Відбій",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = RadarGreen,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+            }
         }
     }
 }

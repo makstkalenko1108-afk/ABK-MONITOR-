@@ -1,0 +1,269 @@
+package com.example
+
+import com.example.data.alerts.AlertMessageParser
+import com.example.data.alerts.AlertParseOutcome
+import com.example.data.model.ActiveRegionAlertRecord
+import com.example.data.model.AirAlertSystemConfig
+import com.example.data.model.AlertHistoryEntry
+import com.example.data.model.AlertRegionKind
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AirAlertSyncEngineTest {
+
+    private val baseNow = 1_760_000_000_000L
+
+    @Test
+    fun kyivCityAlertDoesNotTriggerKyivOblast() {
+        val out = AlertMessageParser.parseAlertMessage(
+            rawText = "🔴 Повітряна тривога в м. Київ!",
+            channelUsername = "ukrainealarmsignal",
+            publishedAtMillis = baseNow - 1500L,
+            receivedAtMillis = baseNow
+        )
+        assertTrue(out is AlertParseOutcome.Events)
+        val events = (out as AlertParseOutcome.Events).events
+        assertTrue(events.any { it.regionKey == "kyiv_city" && it.isStart })
+        assertFalse(events.any { it.regionKey == "kyiv_oblast" })
+    }
+
+    @Test
+    fun kyivOblastAlertDoesNotTriggerKyivCity() {
+        val out = AlertMessageParser.parseAlertMessage(
+            rawText = "🚨 Повітряна тривога в Київській області",
+            channelUsername = "air_alert_ua",
+            publishedAtMillis = baseNow - 2000L,
+            receivedAtMillis = baseNow
+        )
+        assertTrue(out is AlertParseOutcome.Events)
+        val events = (out as AlertParseOutcome.Events).events
+        assertTrue(events.any { it.regionKey == "kyiv_oblast" && it.isStart })
+        assertFalse(events.any { it.regionKey == "kyiv_city" })
+    }
+
+    @Test
+    fun clearMessageParsesExplicitAllClearForRegion() {
+        val out = AlertMessageParser.parseAlertMessage(
+            rawText = "🟢 Відбій повітряної тривоги в м. Київ",
+            channelUsername = "ukrainealarmsignal",
+            publishedAtMillis = baseNow - 1000L,
+            receivedAtMillis = baseNow
+        )
+        assertTrue(out is AlertParseOutcome.Events)
+        val ev = (out as AlertParseOutcome.Events).events.first()
+        assertEquals("kyiv_city", ev.regionKey)
+        assertFalse(ev.isStart)
+        assertEquals(1000L, ev.latencyMs)
+    }
+
+    @Test
+    fun multiRegionPostExtractsAllOblastAlerts() {
+        val out = AlertMessageParser.parseAlertMessage(
+            rawText = "Повітряна тривога: Київська область, Чернігівська область, Житомирська область",
+            channelUsername = "ukrainealarmsignal",
+            publishedAtMillis = baseNow - 1200L,
+            receivedAtMillis = baseNow
+        )
+        assertTrue(out is AlertParseOutcome.Events)
+        val keys = (out as AlertParseOutcome.Events).events.map { it.regionKey }.toSet()
+        assertTrue(keys.contains("kyiv_oblast"))
+        assertTrue(keys.contains("chernihiv"))
+        assertTrue(keys.contains("zhytomyr"))
+        assertFalse(keys.contains("kyiv_city"))
+    }
+
+    @Test
+    fun raionDeclensionAndCustomAliasResolveProperly() {
+        val customConfig = AirAlertSystemConfig(
+            regionAliases = AirAlertSystemConfig().regionAliases + ("іванківщина" to "r_kyiv_vyshhorod")
+        )
+        val out = AlertMessageParser.parseAlertMessage(
+            rawText = "🔴 Повітряна тривога у Бучанському районі та Іванківщина",
+            channelUsername = "air_alert_ua",
+            publishedAtMillis = baseNow - 500L,
+            receivedAtMillis = baseNow,
+            config = customConfig
+        )
+        assertTrue(out is AlertParseOutcome.Events)
+        val keys = (out as AlertParseOutcome.Events).events.map { it.regionKey }.toSet()
+        assertTrue(keys.contains("r_kyiv_bucha"))
+        assertTrue(keys.contains("r_kyiv_vyshhorod"))
+    }
+
+    @Test
+    fun unknownRegionGoesToAmbiguousQueueWithUnmatchedName() {
+        val out = AlertMessageParser.parseAlertMessage(
+            rawText = "Повітряна тривога в Невідомоградському районі",
+            channelUsername = "air_alert_ua",
+            publishedAtMillis = baseNow - 500L,
+            receivedAtMillis = baseNow
+        )
+        assertTrue(out is AlertParseOutcome.Ambiguous)
+        val amb = out as AlertParseOutcome.Ambiguous
+        assertTrue(amb.unmatchedNames.isNotEmpty())
+    }
+
+    @Test
+    fun retrospectiveNewsSummaryIsFilteredOut() {
+        val out = AlertMessageParser.parseAlertMessage(
+            rawText = "Минулої ночі тривога тривала 4 години 15 хвилин у Київській області та м. Київ",
+            channelUsername = "news_channel",
+            publishedAtMillis = baseNow - 1000L,
+            receivedAtMillis = baseNow
+        )
+        assertTrue(out is AlertParseOutcome.IgnoredNoise)
+    }
+
+    @Test
+    fun deduplicationRetainsHigherPriorityChannelAndEarliestTimestamp() {
+        val evLow = AlertMessageParser.parseAlertMessage(
+            rawText = "Повітряна тривога в м. Київ",
+            channelUsername = "low_prio",
+            publishedAtMillis = baseNow - 10_000L,
+            receivedAtMillis = baseNow,
+            channelPriority = 40
+        ) as AlertParseOutcome.Events
+        val evHigh = AlertMessageParser.parseAlertMessage(
+            rawText = "🔴 Повітряна тривога: м. Київ",
+            channelUsername = "ukrainealarmsignal",
+            publishedAtMillis = baseNow - 4_000L,
+            receivedAtMillis = baseNow,
+            channelPriority = 100
+        ) as AlertParseOutcome.Events
+
+        val deduped = AlertMessageParser.deduplicateAlertEvents(evLow.events + evHigh.events, windowSeconds = 90)
+        assertEquals(1, deduped.size)
+        assertEquals("ukrainealarmsignal", deduped.first().sourceChannel)
+        assertEquals(baseNow - 10_000L, deduped.first().publishedAtMillis)
+    }
+
+    @Test
+    fun applyHealthFlagsPreservesActiveAlertAndSetsStaleAndOverdue() {
+        val fiveHoursAgo = baseNow - 5L * 60 * 60_000L
+        val record = ActiveRegionAlertRecord(
+            regionKey = "kyiv_oblast",
+            regionKind = AlertRegionKind.OBLAST,
+            regionName = "Київська область",
+            oblastId = "kyiv_oblast",
+            active = true,
+            startedAtMillis = fiveHoursAgo,
+            sourceChannel = "ukrainealarmsignal",
+            receivedAtMillis = fiveHoursAgo
+        )
+        val flagged = AlertMessageParser.applyHealthFlags(
+            alerts = mapOf("kyiv_oblast" to record),
+            lastSyncMillis = baseNow - 300_000L,
+            nowMillis = baseNow,
+            staleThresholdSeconds = 180,
+            overdueAlertMinutes = 240
+        )
+        val updated = flagged["kyiv_oblast"]!!
+        assertTrue("Active alert must never silently clear on stale source", updated.active)
+        assertTrue(updated.isStale)
+        assertTrue(updated.isOverdue)
+    }
+
+    @Test
+    fun analyticsAndCsvExportEscapeQuotesAndIncludeExpectedColumns() {
+        val history = listOf(
+            AlertHistoryEntry(
+                id = "h1",
+                regionKey = "kyiv_city",
+                regionName = "м. Київ",
+                oblastId = "kyiv_city",
+                startedAtMillis = baseNow - 3_600_000L,
+                endedAtMillis = baseNow,
+                durationMillis = 3_600_000L,
+                sourceChannel = "ukrainealarmsignal",
+                messageText = "Тривога \"Київ\"\nдругий рядок",
+                manualOverride = true
+            )
+        )
+        val summary = AlertMessageParser.computeAlertAnalytics(history, nowMillis = baseNow)
+        assertEquals(1, summary.todayCount)
+        assertEquals(1, summary.weekCount)
+        assertEquals("h1", summary.longestAlerts.first().id)
+
+        val csv = AlertMessageParser.exportAlertHistoryCsv(history)
+        assertTrue(csv.startsWith("region,started_at,ended_at,duration_minutes,source_channel,manual_override,message_text"))
+        assertTrue(csv.contains("\"\"Київ\"\""))
+        assertTrue(csv.contains(",60,"))
+        assertTrue(csv.contains(",true,"))
+    }
+
+    @Test
+    fun alertSoundPlaysOnlyForUsersOwnDistrict() {
+        val buchaHome = com.example.data.model.HomeLocation(
+            raionId = "r_kyiv_bucha",
+            oblastId = "kyiv_oblast",
+            displayLabel = "Бучанський район"
+        )
+        val kyivCityHome = com.example.data.model.HomeLocation(
+            oblastId = "kyiv_city",
+            displayLabel = "м. Київ"
+        )
+        val unconfiguredHome = com.example.data.model.HomeLocation()
+
+        val buchaAlert = ActiveRegionAlertRecord(
+            regionKey = "r_kyiv_bucha",
+            regionKind = AlertRegionKind.RAION,
+            regionName = "Бучанський район",
+            oblastId = "kyiv_oblast",
+            raionId = "r_kyiv_bucha",
+            active = true,
+            startedAtMillis = baseNow,
+            sourceChannel = "ukrainealarmsignal"
+        )
+        val brovaryAlert = ActiveRegionAlertRecord(
+            regionKey = "r_kyiv_brovary",
+            regionKind = AlertRegionKind.RAION,
+            regionName = "Броварський район",
+            oblastId = "kyiv_oblast",
+            raionId = "r_kyiv_brovary",
+            active = true,
+            startedAtMillis = baseNow,
+            sourceChannel = "ukrainealarmsignal"
+        )
+        val kyivOblastWideAlert = ActiveRegionAlertRecord(
+            regionKey = "kyiv_oblast",
+            regionKind = AlertRegionKind.OBLAST,
+            regionName = "Київська область",
+            oblastId = "kyiv_oblast",
+            raionId = null,
+            active = true,
+            startedAtMillis = baseNow,
+            sourceChannel = "ukrainealarmsignal"
+        )
+        val kyivCityAlert = ActiveRegionAlertRecord(
+            regionKey = "kyiv_city",
+            regionKind = AlertRegionKind.CITY,
+            regionName = "м. Київ",
+            oblastId = "kyiv_city",
+            raionId = null,
+            active = true,
+            startedAtMillis = baseNow,
+            sourceChannel = "ukrainealarmsignal"
+        )
+
+        // Unconfigured home stays silent
+        assertFalse(AlertMessageParser.shouldPlayAlertSoundForRegion(buchaAlert, unconfiguredHome, true))
+        assertFalse(AlertMessageParser.shouldPlayAlertSoundForRegion(kyivCityAlert, unconfiguredHome, true))
+
+        // Bucha user hears Bucha and whole Kyiv oblast, NOT Brovary and NOT Kyiv city
+        assertTrue(AlertMessageParser.shouldPlayAlertSoundForRegion(buchaAlert, buchaHome, true))
+        assertTrue(AlertMessageParser.shouldPlayAlertSoundForRegion(kyivOblastWideAlert, buchaHome, true))
+        assertFalse(AlertMessageParser.shouldPlayAlertSoundForRegion(brovaryAlert, buchaHome, true))
+        assertFalse(AlertMessageParser.shouldPlayAlertSoundForRegion(kyivCityAlert, buchaHome, true))
+
+        // Kyiv city user hears Kyiv city ONLY, NOT Bucha, NOT Brovary, NOT Kyiv oblast
+        assertTrue(AlertMessageParser.shouldPlayAlertSoundForRegion(kyivCityAlert, kyivCityHome, true))
+        assertFalse(AlertMessageParser.shouldPlayAlertSoundForRegion(buchaAlert, kyivCityHome, true))
+        assertFalse(AlertMessageParser.shouldPlayAlertSoundForRegion(brovaryAlert, kyivCityHome, true))
+        assertFalse(AlertMessageParser.shouldPlayAlertSoundForRegion(kyivOblastWideAlert, kyivCityHome, true))
+
+        // Turning the switch off plays for all regions
+        assertTrue(AlertMessageParser.shouldPlayAlertSoundForRegion(brovaryAlert, kyivCityHome, false))
+    }
+}

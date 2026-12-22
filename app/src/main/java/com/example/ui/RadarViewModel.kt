@@ -247,6 +247,26 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     val unrecognizedWordsState: StateFlow<List<com.example.data.model.UnrecognizedWordItem>> =
         repository.unrecognizedWordsFlow.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    private val airAlertController = coordinator.airAlertController
+    val airAlertsState: StateFlow<Map<String, com.example.data.model.ActiveRegionAlertRecord>> =
+        airAlertController.alerts
+    val airAlertConfigState: StateFlow<com.example.data.model.AirAlertSystemConfig> =
+        airAlertController.config
+    val airAlertConfigHistoryState: StateFlow<List<com.example.data.model.AirAlertConfigHistoryEntry>> =
+        airAlertController.configHistory
+    val airAlertHistoryState: StateFlow<List<com.example.data.model.AlertHistoryEntry>> =
+        airAlertController.history
+    val alertReviewQueueState: StateFlow<List<com.example.data.model.AlertReviewItem>> =
+        airAlertController.reviewQueue
+    val unmatchedAlertRegionsState: StateFlow<List<String>> =
+        airAlertController.unmatchedRegions
+    val alertSyncHealthState: StateFlow<com.example.data.model.AlertSyncHealth> =
+        airAlertController.syncHealth
+    val alertAudioDiagnosticsState: StateFlow<List<com.example.data.model.AlertAudioDiagnosticLog>> =
+        airAlertController.soundPlayer.diagnostics
+    val isAlertSoundPlayingState: StateFlow<Boolean> =
+        airAlertController.soundPlayer.isPlaying
+
     companion object {
         const val CURRENT_CHANGELOG_VERSION = 3
     }
@@ -889,6 +909,12 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             authController.attemptAutoSignIn(getApplication())
         }
         viewModelScope.launch {
+            while (isActive) {
+                airAlertController.refreshHealthTick(System.currentTimeMillis())
+                delay(15_000L)
+            }
+        }
+        viewModelScope.launch {
             repository.settingsFlow
                 .map { it.alerts.backgroundMonitoringEnabled to it.refreshIntervalSeconds }
                 .distinctUntilChanged()
@@ -905,6 +931,15 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
                 .distinctUntilChanged()
                 .collectLatest { words ->
                     TargetGeoParser.setReactiveTriggerWords(words)
+                }
+        }
+        viewModelScope.launch {
+            combine(repository.settingsFlow, repository.watchlistFlow) { settings, watchlist ->
+                Triple(settings.homeLocation, watchlist.map { it.refId }.toSet(), settings.alerts)
+            }
+                .distinctUntilChanged()
+                .collectLatest { (home, watchedIds, alertSettings) ->
+                    airAlertController.updateSoundContext(home, watchedIds, alertSettings)
                 }
         }
         viewModelScope.launch {
@@ -2235,6 +2270,137 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         com.example.data.telegram.TargetRulesEngine.applyConfig(stamped)
         repository.saveAdminTargetConfig(stamped, entry)
         showBanner(summary)
+    }
+
+    fun enableAlertSoundOptIn() {
+        viewModelScope.launch {
+            repository.updateAlertSettings {
+                it.copy(soundOptInCompleted = true, soundAlertsEnabled = true)
+            }
+            airAlertController.soundPlayer.preloadAll(
+                airAlertConfigState.value.alertSoundUrl,
+                airAlertConfigState.value.clearSoundUrl
+            )
+            showBanner("Звук тривог увімкнено та предзавантажено")
+        }
+    }
+
+    fun toggleAlertSoundMute() {
+        viewModelScope.launch {
+            val nextEnabled = !uiState.value.settings.alerts.soundAlertsEnabled
+            repository.updateAlertSettings { it.copy(soundAlertsEnabled = nextEnabled) }
+            showBanner(if (nextEnabled) "Звук тривог увімкнено" else "Звук тривог вимкнено")
+        }
+    }
+
+    fun testAlertStartSound() {
+        val vol = uiState.value.settings.alerts.alertVolumePercent
+        airAlertController.testAlertStartSound(vol)
+        showBanner("Пробний сигнал: Тривога ($vol%)")
+    }
+
+    fun testAlertClearSound() {
+        val vol = uiState.value.settings.alerts.alertVolumePercent
+        airAlertController.testAlertClearSound(vol)
+        showBanner("Пробний сигнал: Відбій ($vol%)")
+    }
+
+    fun isSystemSoundMuted(): Boolean = airAlertController.soundPlayer.isSystemSoundMuted()
+
+    fun syncAirAlertsNow() {
+        viewModelScope.launch {
+            val isSuper = myRoleFlow.value == UserRoleKind.SUPERADMIN
+            val uid = authSessionFlow.value?.uid
+            val fallback = repository.getActiveLiveAlertsOnce()
+            airAlertController.syncFromAlertChannels(
+                isSuperadmin = isSuper,
+                uid = uid,
+                authorName = resolveAdminActorName(),
+                officialFallback = fallback
+            )
+        }
+    }
+
+    fun manualSetRegionAlert(
+        regionKey: String,
+        regionKind: com.example.data.model.AlertRegionKind,
+        regionName: String,
+        oblastId: String,
+        raionId: String?,
+        active: Boolean
+    ) {
+        if (myRoleFlow.value != UserRoleKind.SUPERADMIN) return
+        val uid = authSessionFlow.value?.uid ?: return
+        viewModelScope.launch {
+            val res = airAlertController.manualSetRegionAlert(
+                regionKey = regionKey,
+                regionKind = regionKind,
+                regionName = regionName,
+                oblastId = oblastId,
+                raionId = raionId,
+                active = active,
+                uid = uid,
+                authorName = resolveAdminActorName()
+            )
+            if (res.isSuccess) {
+                showBanner(if (active) "Тривогу увімкнено вручну: $regionName" else "Відбій встановлено вручну: $regionName")
+            } else {
+                showBanner("Помилка синхронізації тривоги: ${res.exceptionOrNull()?.localizedMessage ?: "невідома"}")
+            }
+        }
+    }
+
+    fun updateAirAlertConfig(
+        nextConfig: com.example.data.model.AirAlertSystemConfig,
+        summary: String
+    ) {
+        if (myRoleFlow.value != UserRoleKind.SUPERADMIN) return
+        val uid = authSessionFlow.value?.uid ?: return
+        viewModelScope.launch {
+            airAlertController.updateConfig(nextConfig, summary, uid, resolveAdminActorName())
+            showBanner("Налаштування тривог збережено: $summary")
+        }
+    }
+
+    fun rollbackAirAlertConfig(entry: com.example.data.model.AirAlertConfigHistoryEntry) {
+        if (myRoleFlow.value != UserRoleKind.SUPERADMIN) return
+        val uid = authSessionFlow.value?.uid ?: return
+        viewModelScope.launch {
+            airAlertController.rollbackConfig(entry, uid, resolveAdminActorName())
+            showBanner("Відкат налаштувань тривог до v${entry.version}")
+        }
+    }
+
+    fun addAlertRegionAlias(alias: String, targetRegionId: String) {
+        if (myRoleFlow.value != UserRoleKind.SUPERADMIN) return
+        val cleanAlias = alias.trim().lowercase(Locale("uk", "UA"))
+        val cleanTarget = targetRegionId.trim()
+        if (cleanAlias.isEmpty() || cleanTarget.isEmpty()) return
+        val current = airAlertConfigState.value
+        val next = current.copy(regionAliases = current.regionAliases + (cleanAlias to cleanTarget))
+        updateAirAlertConfig(next, "Додано відповідність «$cleanAlias» → $cleanTarget")
+        viewModelScope.launch {
+            airAlertController.removeUnmatchedRegion(alias)
+        }
+    }
+
+    fun resolveAlertReviewItem(id: String, status: com.example.data.model.AlertReviewStatus) {
+        if (myRoleFlow.value != UserRoleKind.SUPERADMIN) return
+        viewModelScope.launch {
+            airAlertController.resolveReviewItem(id, status)
+        }
+    }
+
+    fun exportAlertHistoryCsv(context: Context): java.io.File? {
+        return runCatching {
+            val csv = com.example.data.alerts.AlertMessageParser.exportAlertHistoryCsv(airAlertHistoryState.value)
+            val dir = java.io.File(context.cacheDir, "exports").apply { mkdirs() }
+            val file = java.io.File(dir, "abk_alerts_history.csv")
+            file.writeText(csv, Charsets.UTF_8)
+            file
+        }.onFailure {
+            showBanner("Помилка експорту CSV: ${it.localizedMessage}")
+        }.getOrNull()
     }
 
     private fun showBanner(message: String) {

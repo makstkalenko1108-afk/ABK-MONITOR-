@@ -448,5 +448,142 @@ service cloud.firestore {
         allow delete: if false;
       }
     }
+
+    function isValidAirAlert(data, regionId) {
+      return data.regionKey is string &&
+             data.regionKey == regionId &&
+             data.regionKind in ['OBLAST', 'RAION', 'HROMADA', 'CITY'] &&
+             data.regionName is string &&
+             data.regionName.size() >= 1 &&
+             data.regionName.size() <= 100 &&
+             data.oblastId is string &&
+             data.oblastId.size() >= 1 &&
+             data.oblastId.size() <= 64 &&
+             (!('raionId' in data) || (data.raionId is string && data.raionId.size() <= 64)) &&
+             data.active is bool &&
+             data.startedAtMillis is int &&
+             data.startedAtMillis >= 0 &&
+             (!('endedAtMillis' in data) || (data.endedAtMillis is int && data.endedAtMillis >= 0)) &&
+             data.sourceChannel is string &&
+             data.sourceChannel.size() >= 1 &&
+             data.sourceChannel.size() <= 64 &&
+             (!('messageText' in data) || (data.messageText is string && data.messageText.size() <= 500)) &&
+             (!('publishedAtMillis' in data) || (data.publishedAtMillis is int && data.publishedAtMillis >= 0)) &&
+             (!('receivedAtMillis' in data) || (data.receivedAtMillis is int && data.receivedAtMillis >= 0)) &&
+             (!('latencyMs' in data) || (data.latencyMs is int && data.latencyMs >= 0 && data.latencyMs <= 86400000)) &&
+             (!('manualOverride' in data) || data.manualOverride is bool) &&
+             (!('updatedByName' in data) || (data.updatedByName is string && data.updatedByName.size() <= 60)) &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    // Independent air-raid alert layer: readable by ALL viewers, writable ONLY by superadmin
+    match /alerts/{regionId} {
+      allow get: if isValidId(regionId);
+      allow list: if request.query.limit != null && request.query.limit <= 200;
+
+      allow create, update: if isSuperadmin() &&
+                               isValidId(regionId) &&
+                               incoming().keys().hasAll([
+                                 'regionKey', 'regionKind', 'regionName', 'oblastId',
+                                 'active', 'startedAtMillis', 'sourceChannel', 'updatedAt'
+                               ]) &&
+                               incoming().keys().hasOnly([
+                                 'regionKey', 'regionKind', 'regionName', 'oblastId', 'raionId',
+                                 'active', 'startedAtMillis', 'endedAtMillis', 'sourceChannel',
+                                 'messageText', 'publishedAtMillis', 'receivedAtMillis', 'latencyMs',
+                                 'manualOverride', 'updatedByName', 'updatedAt'
+                               ]) &&
+                               isValidAirAlert(incoming(), regionId);
+
+      allow delete: if isSuperadmin() && isValidId(regionId);
+    }
+
+    // Global air-raid alert config: readable by ALL viewers, writable ONLY by superadmin
+    match /alert_config/{configId} {
+      allow get: if configId == 'global';
+      allow list: if false;
+
+      allow create, update: if isSuperadmin() &&
+                               configId == 'global' &&
+                               incoming().keys().hasAll([
+                                 'configJson', 'fillColorHex', 'fillOpacity',
+                                 'staleThresholdSeconds', 'overdueAlertMinutes',
+                                 'dedupWindowSeconds', 'revision', 'updatedByUid', 'updatedAt'
+                               ]) &&
+                               incoming().keys().hasOnly([
+                                 'configJson', 'fillColorHex', 'fillOpacity',
+                                 'staleThresholdSeconds', 'overdueAlertMinutes',
+                                 'dedupWindowSeconds', 'revision', 'updatedByUid',
+                                 'updatedByName', 'updatedAt'
+                               ]) &&
+                               incoming().configJson is string &&
+                               incoming().configJson.size() >= 2 &&
+                               incoming().configJson.size() <= 40000 &&
+                               incoming().fillColorHex is string &&
+                               incoming().fillColorHex.matches('^#[0-9A-Fa-f]{6}$') &&
+                               incoming().fillOpacity is number &&
+                               incoming().fillOpacity >= 0.05 &&
+                               incoming().fillOpacity <= 0.75 &&
+                               incoming().staleThresholdSeconds is int &&
+                               incoming().staleThresholdSeconds >= 30 &&
+                               incoming().staleThresholdSeconds <= 3600 &&
+                               incoming().overdueAlertMinutes is int &&
+                               incoming().overdueAlertMinutes >= 15 &&
+                               incoming().overdueAlertMinutes <= 1440 &&
+                               incoming().dedupWindowSeconds is int &&
+                               incoming().dedupWindowSeconds >= 10 &&
+                               incoming().dedupWindowSeconds <= 600 &&
+                               incoming().revision is int &&
+                               incoming().revision >= 1 &&
+                               incoming().updatedByUid == request.auth.uid &&
+                               (!('updatedByName' in incoming()) || (incoming().updatedByName is string && incoming().updatedByName.size() <= 60)) &&
+                               incoming().updatedAt is timestamp &&
+                               incoming().updatedAt <= request.time;
+
+      allow delete: if false;
+    }
+
+    // Air-raid alert history: readable by ALL viewers, append/update ONLY by superadmin
+    match /alert_history/{entryId} {
+      allow get: if isValidId(entryId);
+      allow list: if request.query.limit != null && request.query.limit <= 200;
+
+      allow create, update: if isSuperadmin() &&
+                               isValidId(entryId) &&
+                               incoming().keys().hasAll([
+                                 'id', 'regionKey', 'regionName', 'oblastId',
+                                 'startedAtMillis', 'sourceChannel', 'updatedAt'
+                               ]) &&
+                               incoming().keys().hasOnly([
+                                 'id', 'regionKey', 'regionName', 'oblastId', 'raionId',
+                                 'startedAtMillis', 'endedAtMillis', 'durationMillis',
+                                 'sourceChannel', 'messageText', 'manualOverride', 'updatedAt'
+                               ]) &&
+                               incoming().id == entryId &&
+                               incoming().regionKey is string &&
+                               incoming().regionKey.size() >= 1 &&
+                               incoming().regionKey.size() <= 128 &&
+                               incoming().regionName is string &&
+                               incoming().regionName.size() >= 1 &&
+                               incoming().regionName.size() <= 100 &&
+                               incoming().oblastId is string &&
+                               incoming().oblastId.size() >= 1 &&
+                               incoming().oblastId.size() <= 64 &&
+                               (!('raionId' in incoming()) || (incoming().raionId is string && incoming().raionId.size() <= 64)) &&
+                               incoming().startedAtMillis is int &&
+                               incoming().startedAtMillis >= 0 &&
+                               (!('endedAtMillis' in incoming()) || (incoming().endedAtMillis is int && incoming().endedAtMillis >= 0)) &&
+                               (!('durationMillis' in incoming()) || (incoming().durationMillis is int && incoming().durationMillis >= 0)) &&
+                               incoming().sourceChannel is string &&
+                               incoming().sourceChannel.size() >= 1 &&
+                               incoming().sourceChannel.size() <= 64 &&
+                               (!('messageText' in incoming()) || (incoming().messageText is string && incoming().messageText.size() <= 500)) &&
+                               (!('manualOverride' in incoming()) || incoming().manualOverride is bool) &&
+                               incoming().updatedAt is timestamp &&
+                               incoming().updatedAt <= request.time;
+
+      allow delete: if false;
+    }
   }
 }

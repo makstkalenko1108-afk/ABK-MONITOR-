@@ -159,6 +159,68 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["locationLabel", "comment", "reportedByUid", "reportedByName", "status", "createdAtMillis", "createdAt"]
+    },
+    "AirAlertRecord": {
+      "title": "AirAlertRecord",
+      "description": "Independent air-raid alert state for an oblast, raion, hromada, or Kyiv city",
+      "type": "object",
+      "properties": {
+        "regionKey": { "type": "string" },
+        "regionKind": { "type": "string", "enum": ["OBLAST", "RAION", "HROMADA", "CITY"] },
+        "regionName": { "type": "string" },
+        "oblastId": { "type": "string" },
+        "raionId": { "type": "string" },
+        "active": { "type": "boolean" },
+        "startedAtMillis": { "type": "integer" },
+        "endedAtMillis": { "type": "integer" },
+        "sourceChannel": { "type": "string" },
+        "messageText": { "type": "string" },
+        "publishedAtMillis": { "type": "integer" },
+        "receivedAtMillis": { "type": "integer" },
+        "latencyMs": { "type": "integer" },
+        "manualOverride": { "type": "boolean" },
+        "updatedByName": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["regionKey", "regionKind", "regionName", "oblastId", "active", "startedAtMillis", "sourceChannel", "updatedAt"]
+    },
+    "AirAlertConfigDoc": {
+      "title": "AirAlertConfigDoc",
+      "description": "Global air-raid alert visual, stale threshold, template, and sound configuration managed by superadmin",
+      "type": "object",
+      "properties": {
+        "configJson": { "type": "string" },
+        "fillColorHex": { "type": "string" },
+        "fillOpacity": { "type": "number" },
+        "staleThresholdSeconds": { "type": "integer" },
+        "overdueAlertMinutes": { "type": "integer" },
+        "dedupWindowSeconds": { "type": "integer" },
+        "revision": { "type": "integer" },
+        "updatedByUid": { "type": "string" },
+        "updatedByName": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["configJson", "fillColorHex", "fillOpacity", "staleThresholdSeconds", "overdueAlertMinutes", "dedupWindowSeconds", "revision", "updatedByUid", "updatedAt"]
+    },
+    "AlertHistoryRecord": {
+      "title": "AlertHistoryRecord",
+      "description": "Immutable air-raid alert event history entry for analytics and CSV export",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "regionKey": { "type": "string" },
+        "regionName": { "type": "string" },
+        "oblastId": { "type": "string" },
+        "raionId": { "type": "string" },
+        "startedAtMillis": { "type": "integer" },
+        "endedAtMillis": { "type": "integer" },
+        "durationMillis": { "type": "integer" },
+        "sourceChannel": { "type": "string" },
+        "messageText": { "type": "string" },
+        "manualOverride": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "regionKey", "regionName", "oblastId", "startedAtMillis", "sourceChannel", "updatedAt"]
     }
   },
   "firestore": {
@@ -170,6 +232,9 @@
     "/chat_moderation/{senderId}": { "schema": { "$ref": "#/entities/ChatModerationStatus" }, "description": "Active mutes and bans managed by superadmin" },
     "/roles/{uid}": { "schema": { "$ref": "#/entities/UserRole" }, "description": "Server-managed superadmin role registry (console/Admin SDK write only)" },
     "/targets/{targetId}": { "schema": { "$ref": "#/entities/AdminTarget" }, "description": "Publicly readable superadmin targets synced live to all viewers" },
-    "/map_reports/{reportId}": { "schema": { "$ref": "#/entities/MapErrorReport" }, "description": "Community map error reports for superadmin review" }
+    "/map_reports/{reportId}": { "schema": { "$ref": "#/entities/MapErrorReport" }, "description": "Community map error reports for superadmin review" },
+    "/alerts/{regionId}": { "schema": { "$ref": "#/entities/AirAlertRecord" }, "description": "Real-time shared air-raid alert layer independent of targets" },
+    "/alert_config/{configId}": { "schema": { "$ref": "#/entities/AirAlertConfigDoc" }, "description": "Global alert parser, style, threshold, and audio configuration" },
+    "/alert_history/{entryId}": { "schema": { "$ref": "#/entities/AlertHistoryRecord" }, "description": "Alert history log for statistics and CSV export" }
   }
 }

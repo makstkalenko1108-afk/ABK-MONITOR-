@@ -176,6 +176,23 @@ fun AdminConsoleScreen(
     onUpdateVisualSettings: (Float, Int, Int, com.example.data.model.AnimationQuality) -> Unit = { _, _, _, _ -> },
     onRollbackAdminConfig: (String) -> Unit = {},
     onRunBenchmark: () -> com.example.data.model.BenchmarkSuiteResult = { com.example.data.telegram.TargetRulesEngine.runBenchmarkSuite() },
+    airAlertConfig: com.example.data.model.AirAlertSystemConfig = com.example.data.model.AirAlertSystemConfig(),
+    airAlerts: Map<String, com.example.data.model.ActiveRegionAlertRecord> = emptyMap(),
+    airAlertHistory: List<com.example.data.model.AlertHistoryEntry> = emptyList(),
+    airAlertConfigHistory: List<com.example.data.model.AirAlertConfigHistoryEntry> = emptyList(),
+    alertReviewQueue: List<com.example.data.model.AlertReviewItem> = emptyList(),
+    unmatchedAlertRegions: List<String> = emptyList(),
+    alertSyncHealth: com.example.data.model.AlertSyncHealth = com.example.data.model.AlertSyncHealth(),
+    alertAudioDiagnostics: List<com.example.data.model.AlertAudioDiagnosticLog> = emptyList(),
+    onSyncAirAlertsNow: () -> Unit = {},
+    onManualSetRegionAlert: (String, com.example.data.model.AlertRegionKind, String, String, String?, Boolean) -> Unit = { _, _, _, _, _, _ -> },
+    onUpdateAirAlertConfig: (com.example.data.model.AirAlertSystemConfig, String) -> Unit = { _, _ -> },
+    onRollbackAirAlertConfig: (com.example.data.model.AirAlertConfigHistoryEntry) -> Unit = {},
+    onAddAlertRegionAlias: (String, String) -> Unit = { _, _ -> },
+    onResolveAlertReviewItem: (String, com.example.data.model.AlertReviewStatus) -> Unit = { _, _ -> },
+    onTestAlertStartSound: () -> Unit = {},
+    onTestAlertClearSound: () -> Unit = {},
+    onExportAlertHistoryCsv: () -> java.io.File? = { null },
     modifier: Modifier = Modifier
 ) {
     if (uiState.currentUserRole != UserRoleKind.SUPERADMIN) {
@@ -390,6 +407,14 @@ fun AdminConsoleScreen(
                         accent = RadarGreen,
                         onClick = { activeTab = 6 },
                         testTag = "admin_tab_benchmark"
+                    )
+                    AdminTabChip(
+                        label = "Тривоги (${alertSyncHealth.activeOblastsCount})",
+                        icon = Icons.Default.Warning,
+                        selected = activeTab == 7,
+                        accent = if (alertSyncHealth.activeOblastsCount > 0) ThreatBallisticRed else RadarCyan,
+                        onClick = { activeTab = 7 },
+                        testTag = "admin_tab_alerts"
                     )
                     AdminTabChip(
                         label = "Налаштування",
@@ -1050,6 +1075,25 @@ fun AdminConsoleScreen(
             )
             6 -> AdminBenchmarkPanel(
                 onRunBenchmark = onRunBenchmark
+            )
+            7 -> AdminAlertsPanel(
+                config = airAlertConfig,
+                alerts = airAlerts,
+                history = airAlertHistory,
+                configHistory = airAlertConfigHistory,
+                reviewQueue = alertReviewQueue,
+                unmatchedRegions = unmatchedAlertRegions,
+                syncHealth = alertSyncHealth,
+                audioDiagnostics = alertAudioDiagnostics,
+                onSyncNow = onSyncAirAlertsNow,
+                onManualSetAlert = onManualSetRegionAlert,
+                onUpdateConfig = onUpdateAirAlertConfig,
+                onRollbackConfig = onRollbackAirAlertConfig,
+                onAddAlias = onAddAlertRegionAlias,
+                onResolveReviewItem = onResolveAlertReviewItem,
+                onTestAlertStartSound = onTestAlertStartSound,
+                onTestAlertClearSound = onTestAlertClearSound,
+                onExportCsvFile = onExportAlertHistoryCsv
             )
         }
     }

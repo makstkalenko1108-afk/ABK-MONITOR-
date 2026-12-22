@@ -302,6 +302,10 @@ fun RadarMapCanvas(
     iconSetVariant: IconSetVariant = IconSetVariant.REALISTIC_WHITE,
     targetSpeedsByType: Map<String, Int> = emptyMap(),
     onMapTilerStatusChanged: (MapTilerStatus) -> Unit = {},
+    airAlerts: Map<String, com.example.data.model.ActiveRegionAlertRecord> = emptyMap(),
+    alertFillColorHex: String = "#E11D48",
+    alertFillOpacity: Float = 0.24f,
+    isAlertSourceStale: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -1346,101 +1350,81 @@ fun RadarMapCanvas(
                     else -> 1.0f
                 }
 
-                // 5. Oblast Alert Fills (always include kyiv_city as unified city polygon since city districts are excluded)
-                if ((!layers.showRaionBorders && layers.showAlertFills) || selectedOblastId != null || layers.showAlertFills) {
+                val independentAlertColor = parseHexAlertColor(alertFillColorHex)
+                val independentBaseAlpha = alertFillOpacity.coerceIn(0.08f, 0.65f)
+                val activeAlertsList = airAlerts.values.filter { it.active }
+                val activeOblastWideIds = activeAlertsList.filter { it.raionId == null }.map { it.oblastId }.toSet()
+                val activeRaionAlertIds = activeAlertsList.mapNotNull { it.raionId }.toSet()
+                val hasActiveAirAlerts = activeAlertsList.isNotEmpty()
+                val staleHatchColor = Color(0xFFF59E0B).copy(alpha = if (isLight) 0.42f else 0.34f)
+
+                // 5. Independent Oblast Alert Fills (kyiv_city is ALWAYS unified; targets do NOT activate alert fill!)
+                if (layers.showAlertFills || selectedOblastId != null || hasActiveAirAlerts) {
                     geo.oblasts.forEach { po ->
                         if (!vp.overlaps(po.bounds)) return@forEach
-                        val renderOblastAlert = !layers.showRaionBorders || po.oblast.id == "kyiv_city"
-                        val status = regionStatuses[po.oblast.id]
-                        val isSelected = po.oblast.id == selectedOblastId
+                        val obId = po.oblast.id
+                        val isSelected = obId == selectedOblastId
+                        val isOblastWideAlert = obId in activeOblastWideIds
+                        val renderOblastAlert = !layers.showRaionBorders || obId == "kyiv_city" || isOblastWideAlert
                         val baseFill = when {
-                            renderOblastAlert && layers.showAlertFills && status?.alertState == RegionAlertState.CRITICAL ->
-                                when {
-                                    isVirazh -> VirazhAlertFill
-                                    isLight -> LightMapAlertFill
-                                    else -> MapLandAlertFill
-                                }
-                            renderOblastAlert && layers.showAlertFills && status?.alertState == RegionAlertState.WARNING ->
-                                when {
-                                    isVirazh -> VirazhWarningFill
-                                    isLight -> LightMapWarningFill
-                                    else -> MapLandWarningFill
-                                }
-                            renderOblastAlert && layers.showAlertFills && status?.alertState == RegionAlertState.WATCH ->
-                                when {
-                                    isVirazh -> VirazhWatchFill
-                                    isLight -> LightMapWatchFill
-                                    else -> MapLandWatchFill
-                                }
+                            layers.showAlertFills && renderOblastAlert && isOblastWideAlert ->
+                                independentAlertColor.copy(alpha = independentBaseAlpha)
                             isSelected -> RadarAmber.copy(alpha = 0.22f)
                             else -> Color.Transparent
                         }
                         if (baseFill != Color.Transparent) {
                             val finalColor = if (isSelected) baseFill else baseFill.copy(alpha = baseFill.alpha * fillAlphaScale)
                             drawPath(path = po.path, color = finalColor)
+                            if (layers.showAlertFills && isOblastWideAlert && isAlertSourceStale && !isSelected) {
+                                drawStaleAlertHatching(po.path, po.bounds, staleHatchColor, invScale)
+                            }
                         }
                     }
                 }
 
-                // 6. Per-Raion Alert Fills & Raion Grid (Kyiv City internal districts are NEVER rendered on map)
+                // 6. Independent Per-Raion Alert Fills & Raion Grid (Kyiv City internal districts are NEVER rendered on map)
                 if (layers.showRaionBorders) {
                     geo.raions.forEach { pr ->
                         if (pr.raion.oblastId == "kyiv_city") return@forEach
                         if (!vp.overlaps(pr.bounds)) return@forEach
-                        val status = raionStatuses[pr.raion.id]
                         val isSelected = pr.raion.id == selectedRaionId
                         val isWatchlisted = watchlistKeys.contains("raion:${pr.raion.id}")
-                        val state = status?.alertState ?: RegionAlertState.CLEAR
-                        val hasDirectTargets = (status?.activeTargetsCount ?: 0) > 0
+                        val isRaionAlertActive = pr.raion.id in activeRaionAlertIds
+                        val isParentOblastAlert = pr.raion.oblastId in activeOblastWideIds
+                        val showAlertOnRaion = layers.showAlertFills && (isRaionAlertActive || isParentOblastAlert)
 
-                        if (layers.showAlertFills || isSelected) {
+                        if (showAlertOnRaion || isSelected) {
                             val baseRFill = when {
                                 isSelected -> RadarAmber.copy(alpha = 0.24f)
-                                layers.showAlertFills && state == RegionAlertState.CRITICAL ->
-                                    when {
-                                        isVirazh -> VirazhAlertFill
-                                        isLight -> LightMapAlertFill
-                                        else -> MapLandAlertFill
-                                    }
-                                layers.showAlertFills && state == RegionAlertState.WARNING ->
-                                    when {
-                                        isVirazh -> VirazhWarningFill
-                                        isLight -> LightMapWarningFill
-                                        else -> MapLandWarningFill
-                                    }
-                                layers.showAlertFills && state == RegionAlertState.WATCH ->
-                                    when {
-                                        isVirazh -> VirazhWatchFill
-                                        isLight -> LightMapWatchFill
-                                        else -> MapLandWatchFill
-                                    }
-                                else -> Color.Transparent
+                                isRaionAlertActive -> independentAlertColor.copy(alpha = independentBaseAlpha)
+                                else -> Color.Transparent // parent oblast fill already covers it cleanly without double-alpha
                             }
                             if (baseRFill != Color.Transparent) {
                                 val finalColor = if (isSelected) baseRFill else baseRFill.copy(alpha = baseRFill.alpha * fillAlphaScale)
                                 drawPath(path = pr.path, color = finalColor)
+                                if (isRaionAlertActive && isAlertSourceStale && !isSelected) {
+                                    drawStaleAlertHatching(pr.path, pr.bounds, staleHatchColor, invScale)
+                                }
                             }
                         }
 
-                        val isAlerted = layers.showAlertFills && state != RegionAlertState.CLEAR
                         val isHomeRaion = homeLocation.raionId == pr.raion.id
                         val neutralAlpha = if (z < 1.30f) 0.58f else 0.74f
                         val baseRaionStroke = themeRaionStroke
                         val strokeColor = when {
                             isSelected -> RadarAmber
-                            isHomeRaion && (!layers.showAlertFills || state == RegionAlertState.CLEAR) -> RadarGreen
+                            isHomeRaion && !showAlertOnRaion -> RadarGreen
                             isWatchlisted -> RadarCyan
-                            layers.showAlertFills && state == RegionAlertState.CRITICAL && hasDirectTargets -> MapRaionAlertBorder
-                            layers.showAlertFills && state == RegionAlertState.CRITICAL -> Color(0xBD9D283A)
-                            layers.showAlertFills && state == RegionAlertState.WARNING -> MapRaionWarningBorder.copy(alpha = 0.85f)
-                            layers.showAlertFills && state == RegionAlertState.WATCH -> RadarCyan.copy(alpha = 0.45f)
+                            showAlertOnRaion && isAlertSourceStale -> Color(0xDDF59E0B)
+                            isRaionAlertActive && layers.showAlertFills -> independentAlertColor.copy(alpha = 0.92f)
+                            isParentOblastAlert && layers.showAlertFills -> independentAlertColor.copy(alpha = 0.45f)
                             else -> baseRaionStroke.copy(alpha = neutralAlpha)
                         }
                         val strokeW = when {
                             isSelected || isHomeRaion -> 2.3f
                             isWatchlisted -> 1.8f
-                            layers.showAlertFills && state == RegionAlertState.CRITICAL && hasDirectTargets -> 1.85f
-                            isAlerted -> 1.15f
+                            isRaionAlertActive && layers.showAlertFills -> 1.9f
+                            isParentOblastAlert && layers.showAlertFills -> 1.0f
                             else -> 0.88f
                         }
                         drawPath(
@@ -1451,24 +1435,22 @@ fun RadarMapCanvas(
                     }
                 }
 
-                // Extra rivers, highways, and heatmap clutter omitted to keep ONLY country & raion borders.
-
                 // 8. Oblast Borders (unified kyiv_city outline without internal district slices)
                 if (layers.showOblastBorders || (layers.showNationalBorder && geo.hasOsmOblastPolygons)) {
                     val orderedOblasts = geo.oblasts.sortedBy { if (it.oblast.id == "kyiv_city") 1 else 0 }
                     orderedOblasts.forEach { po ->
                         if (!vp.overlaps(po.bounds)) return@forEach
-                        val status = regionStatuses[po.oblast.id]
                         val isSelected = po.oblast.id == selectedOblastId
                         val isWatchlisted = watchlistKeys.contains("oblast:${po.oblast.id}")
+                        val isObAlert = layers.showAlertFills && po.oblast.id in activeOblastWideIds
                         val strokeColor = when {
                             isSelected -> RadarAmber
                             isWatchlisted -> RadarCyan
-                            layers.showAlertFills && status?.alertState == RegionAlertState.CRITICAL -> Color(0xCCAA2D40)
-                            layers.showAlertFills && status?.alertState == RegionAlertState.WARNING -> Color(0xCCE0B22E)
+                            isObAlert && isAlertSourceStale -> Color(0xDDF59E0B)
+                            isObAlert -> independentAlertColor.copy(alpha = 0.92f)
                             else -> themeOblastStroke
                         }
-                        val strokeWidth = if (isSelected) 2.6f else if (isWatchlisted) 2.0f else 1.45f
+                        val strokeWidth = if (isSelected) 2.6f else if (isObAlert) 2.2f else if (isWatchlisted) 2.0f else 1.45f
                         drawPath(
                             path = po.path,
                             color = strokeColor,

@@ -133,6 +133,16 @@ class RadarSettingsStore(private val context: Context) {
         val ADMIN_CONFIG_HISTORY_JSON = stringPreferencesKey("admin_config_history_json")
         val UNRECOGNIZED_WORDS_JSON = stringPreferencesKey("unrecognized_words_json")
         val ONLY_MY_REGIONS_FILTER = booleanPreferencesKey("only_my_regions_filter")
+        val ALERT_SOUND_OPT_IN = booleanPreferencesKey("alert_sound_opt_in_v1")
+        val ALERT_SOUND_SELECTED_ONLY = booleanPreferencesKey("alert_sound_selected_only_v1")
+        val AIR_ALERT_CONFIG_JSON = stringPreferencesKey("air_alert_config_json")
+        val AIR_ALERT_CONFIG_HISTORY_JSON = stringPreferencesKey("air_alert_config_history_json")
+        val AIR_ALERT_ACTIVE_MAP_JSON = stringPreferencesKey("air_alert_active_map_json")
+        val AIR_ALERT_HISTORY_JSON = stringPreferencesKey("air_alert_history_json")
+        val AIR_ALERT_REVIEW_QUEUE_JSON = stringPreferencesKey("air_alert_review_queue_json")
+        val AIR_ALERT_UNMATCHED_JSON = stringPreferencesKey("air_alert_unmatched_json")
+        val AIR_ALERT_LAST_SYNC_MS = longPreferencesKey("air_alert_last_sync_ms")
+        val MIGRATED_ALERT_FILLS_ON_V9 = booleanPreferencesKey("migrated_alert_fills_on_v9")
     }
 
     val settingsFlow: Flow<RadarSettings> = context.radarDataStore.data.map { prefs ->
@@ -245,7 +255,11 @@ class RadarSettingsStore(private val context: Context) {
                 showHighways = false,
                 showApproachCorridors = false,
                 showTrajectoryVectors = prefs[Keys.LAYER_VECTORS] ?: true,
-                showAlertFills = prefs[Keys.LAYER_ALERT_FILLS] ?: false,
+                showAlertFills = if (prefs[Keys.MIGRATED_ALERT_FILLS_ON_V9] == true) {
+                    prefs[Keys.LAYER_ALERT_FILLS] ?: true
+                } else {
+                    true
+                },
                 showPredictionCones = prefs[Keys.LAYER_PREDICTION_CONES] ?: true,
                 isLightMapTheme = isLightAppTheme,
                 isVirazhMode = false,
@@ -271,7 +285,9 @@ class RadarSettingsStore(private val context: Context) {
                 quietHoursEnabled = prefs[Keys.ALERT_QUIET_HOURS_ENABLED] ?: false,
                 quietHoursStartHour = (prefs[Keys.ALERT_QUIET_START_HOUR] ?: 23).coerceIn(0, 23),
                 quietHoursEndHour = (prefs[Keys.ALERT_QUIET_END_HOUR] ?: 7).coerceIn(0, 23),
-                quietHoursAllowCritical = prefs[Keys.ALERT_QUIET_ALLOW_CRITICAL] ?: true
+                quietHoursAllowCritical = prefs[Keys.ALERT_QUIET_ALLOW_CRITICAL] ?: true,
+                soundOptInCompleted = prefs[Keys.ALERT_SOUND_OPT_IN] ?: false,
+                alertSoundSelectedRegionsOnly = prefs[Keys.ALERT_SOUND_SELECTED_ONLY] ?: true
             )
         )
     }
@@ -704,7 +720,9 @@ class RadarSettingsStore(private val context: Context) {
                 quietHoursEnabled = prefs[Keys.ALERT_QUIET_HOURS_ENABLED] ?: false,
                 quietHoursStartHour = (prefs[Keys.ALERT_QUIET_START_HOUR] ?: 23).coerceIn(0, 23),
                 quietHoursEndHour = (prefs[Keys.ALERT_QUIET_END_HOUR] ?: 7).coerceIn(0, 23),
-                quietHoursAllowCritical = prefs[Keys.ALERT_QUIET_ALLOW_CRITICAL] ?: true
+                quietHoursAllowCritical = prefs[Keys.ALERT_QUIET_ALLOW_CRITICAL] ?: true,
+                soundOptInCompleted = prefs[Keys.ALERT_SOUND_OPT_IN] ?: false,
+                alertSoundSelectedRegionsOnly = prefs[Keys.ALERT_SOUND_SELECTED_ONLY] ?: true
             )
             val next = transform(current)
             val resolvedScope = if (next.scopeMode != current.scopeMode) {
@@ -718,7 +736,7 @@ class RadarSettingsStore(private val context: Context) {
             prefs[Keys.ALERT_VOICE_ENABLED] = next.voiceAlertsEnabled
             prefs[Keys.ALERT_BG_MONITOR_ENABLED] = next.backgroundMonitoringEnabled
             prefs[Keys.ALERT_SOUND_PROFILE] = next.soundProfile.name
-            prefs[Keys.ALERT_VOLUME_PCT] = next.alertVolumePercent.coerceIn(20, 100)
+            prefs[Keys.ALERT_VOLUME_PCT] = next.alertVolumePercent.coerceIn(0, 100)
             prefs[Keys.ALERT_NOTIF_ENABLED] = next.notificationsEnabled
             prefs[Keys.ALERT_SCOPE_MODE] = resolvedScope.name
             prefs[Keys.ALERT_WATCHLIST_ONLY] = resolvedScope == AlertScopeMode.WATCHLIST_ONLY
@@ -730,6 +748,8 @@ class RadarSettingsStore(private val context: Context) {
             prefs[Keys.ALERT_QUIET_START_HOUR] = next.quietHoursStartHour.coerceIn(0, 23)
             prefs[Keys.ALERT_QUIET_END_HOUR] = next.quietHoursEndHour.coerceIn(0, 23)
             prefs[Keys.ALERT_QUIET_ALLOW_CRITICAL] = next.quietHoursAllowCritical
+            prefs[Keys.ALERT_SOUND_OPT_IN] = next.soundOptInCompleted
+            prefs[Keys.ALERT_SOUND_SELECTED_ONLY] = next.alertSoundSelectedRegionsOnly
         }
     }
 
@@ -788,5 +808,103 @@ class RadarSettingsStore(private val context: Context) {
             prefs[Keys.ONLY_MY_REGIONS_FILTER] = enabled
         }
     }
-}
 
+    val airAlertConfigFlow: Flow<com.example.data.model.AirAlertSystemConfig> =
+        context.radarDataStore.data.map { prefs ->
+            prefs[Keys.AIR_ALERT_CONFIG_JSON]?.let { raw ->
+                runCatching { json.decodeFromString<com.example.data.model.AirAlertSystemConfig>(raw) }.getOrNull()
+            } ?: com.example.data.model.AirAlertSystemConfig()
+        }
+
+    val airAlertConfigHistoryFlow: Flow<List<com.example.data.model.AirAlertConfigHistoryEntry>> =
+        context.radarDataStore.data.map { prefs ->
+            prefs[Keys.AIR_ALERT_CONFIG_HISTORY_JSON]?.let { raw ->
+                runCatching { json.decodeFromString<List<com.example.data.model.AirAlertConfigHistoryEntry>>(raw) }.getOrNull()
+            } ?: emptyList()
+        }
+
+    val activeAirAlertsFlow: Flow<Map<String, com.example.data.model.ActiveRegionAlertRecord>> =
+        context.radarDataStore.data.map { prefs ->
+            prefs[Keys.AIR_ALERT_ACTIVE_MAP_JSON]?.let { raw ->
+                runCatching {
+                    json.decodeFromString<Map<String, com.example.data.model.ActiveRegionAlertRecord>>(raw)
+                }.getOrNull()
+            } ?: emptyMap()
+        }
+
+    val alertHistoryFlow: Flow<List<com.example.data.model.AlertHistoryEntry>> =
+        context.radarDataStore.data.map { prefs ->
+            prefs[Keys.AIR_ALERT_HISTORY_JSON]?.let { raw ->
+                runCatching { json.decodeFromString<List<com.example.data.model.AlertHistoryEntry>>(raw) }.getOrNull()
+            } ?: emptyList()
+        }
+
+    val alertReviewQueueFlow: Flow<List<com.example.data.model.AlertReviewItem>> =
+        context.radarDataStore.data.map { prefs ->
+            prefs[Keys.AIR_ALERT_REVIEW_QUEUE_JSON]?.let { raw ->
+                runCatching { json.decodeFromString<List<com.example.data.model.AlertReviewItem>>(raw) }.getOrNull()
+            } ?: emptyList()
+        }
+
+    val unmatchedAlertRegionsFlow: Flow<List<String>> =
+        context.radarDataStore.data.map { prefs ->
+            prefs[Keys.AIR_ALERT_UNMATCHED_JSON]?.let { raw ->
+                runCatching { json.decodeFromString<List<String>>(raw) }.getOrNull()
+            } ?: emptyList()
+        }
+
+    val airAlertLastSyncMillisFlow: Flow<Long> =
+        context.radarDataStore.data.map { prefs -> prefs[Keys.AIR_ALERT_LAST_SYNC_MS] ?: 0L }
+
+    suspend fun saveAirAlertConfig(
+        config: com.example.data.model.AirAlertSystemConfig,
+        historyEntry: com.example.data.model.AirAlertConfigHistoryEntry? = null
+    ) {
+        context.radarDataStore.edit { prefs ->
+            prefs[Keys.AIR_ALERT_CONFIG_JSON] = json.encodeToString(config)
+            if (historyEntry != null) {
+                val existing = prefs[Keys.AIR_ALERT_CONFIG_HISTORY_JSON]?.let { raw ->
+                    runCatching { json.decodeFromString<List<com.example.data.model.AirAlertConfigHistoryEntry>>(raw) }.getOrNull()
+                } ?: emptyList()
+                prefs[Keys.AIR_ALERT_CONFIG_HISTORY_JSON] = json.encodeToString((listOf(historyEntry) + existing).take(30))
+            }
+        }
+    }
+
+    suspend fun saveActiveAirAlerts(
+        alerts: Map<String, com.example.data.model.ActiveRegionAlertRecord>,
+        lastSyncMillis: Long
+    ) {
+        context.radarDataStore.edit { prefs ->
+            prefs[Keys.AIR_ALERT_ACTIVE_MAP_JSON] = json.encodeToString(alerts)
+            if (lastSyncMillis > 0L) prefs[Keys.AIR_ALERT_LAST_SYNC_MS] = lastSyncMillis
+        }
+    }
+
+    suspend fun saveAlertHistory(entries: List<com.example.data.model.AlertHistoryEntry>) {
+        context.radarDataStore.edit { prefs ->
+            prefs[Keys.AIR_ALERT_HISTORY_JSON] = json.encodeToString(entries.take(300))
+        }
+    }
+
+    suspend fun saveAlertReviewQueue(items: List<com.example.data.model.AlertReviewItem>) {
+        context.radarDataStore.edit { prefs ->
+            prefs[Keys.AIR_ALERT_REVIEW_QUEUE_JSON] = json.encodeToString(items.take(80))
+        }
+    }
+
+    suspend fun saveUnmatchedAlertRegions(items: List<String>) {
+        context.radarDataStore.edit { prefs ->
+            prefs[Keys.AIR_ALERT_UNMATCHED_JSON] = json.encodeToString(items.distinct().take(80))
+        }
+    }
+
+    suspend fun markAlertFillsMigrationV9Done() {
+        context.radarDataStore.edit { prefs ->
+            prefs[Keys.MIGRATED_ALERT_FILLS_ON_V9] = true
+            if (prefs[Keys.LAYER_ALERT_FILLS] == null) {
+                prefs[Keys.LAYER_ALERT_FILLS] = true
+            }
+        }
+    }
+}

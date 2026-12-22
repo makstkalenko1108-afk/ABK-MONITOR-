@@ -315,3 +315,78 @@ test("Map reports & user settings: strictly scoped to owner or superadmin", asyn
     })
   );
 });
+
+test("Air alerts, config & history: public read; ONLY superadmin writes; validates fields", async () => {
+  await seedRole(SUPERADMIN_UID, "superadmin");
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const viewerDb = testEnv.authenticatedContext(VIEWER_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(SUPERADMIN_UID).firestore();
+
+  const alertPayload = {
+    regionKey: "kyiv_city",
+    regionKind: "CITY",
+    regionName: "м. Київ",
+    oblastId: "kyiv_city",
+    active: true,
+    startedAtMillis: Date.now() - 5000,
+    sourceChannel: "ukrainealarmsignal",
+    messageText: "Повітряна тривога в м. Київ",
+    publishedAtMillis: Date.now() - 6000,
+    receivedAtMillis: Date.now() - 5000,
+    latencyMs: 1000,
+    manualOverride: false,
+    updatedByName: "узшник",
+    updatedAt: pastTimestamp(),
+  };
+
+  // Non-admins denied write
+  await assertFails(unauthDb.collection("alerts").doc("kyiv_city").set(alertPayload));
+  await assertFails(viewerDb.collection("alerts").doc("kyiv_city").set(alertPayload));
+
+  // Superadmin writes & viewer reads live
+  await assertSucceeds(adminDb.collection("alerts").doc("kyiv_city").set(alertPayload));
+  const readAlert = await assertSucceeds(unauthDb.collection("alerts").doc("kyiv_city").get());
+  if (!readAlert.exists || readAlert.data().active !== true) {
+    throw new Error("Viewer could not read active alert");
+  }
+  await assertSucceeds(unauthDb.collection("alerts").limit(200).get());
+  await assertFails(unauthDb.collection("alerts").get());
+
+  // Alert config: only 'global', superadmin writes, validates color hex & opacity
+  const cfgPayload = {
+    configJson: JSON.stringify({ fillColorHex: "#E11D48", fillOpacity: 0.24 }),
+    fillColorHex: "#E11D48",
+    fillOpacity: 0.24,
+    staleThresholdSeconds: 180,
+    overdueAlertMinutes: 240,
+    dedupWindowSeconds: 90,
+    revision: 1,
+    updatedByUid: SUPERADMIN_UID,
+    updatedByName: "узшник",
+    updatedAt: pastTimestamp(),
+  };
+  await assertFails(viewerDb.collection("alert_config").doc("global").set(cfgPayload));
+  await assertFails(adminDb.collection("alert_config").doc("other").set(cfgPayload));
+  await assertFails(adminDb.collection("alert_config").doc("global").set({ ...cfgPayload, fillColorHex: "red" }));
+  await assertSucceeds(adminDb.collection("alert_config").doc("global").set(cfgPayload));
+  await assertSucceeds(unauthDb.collection("alert_config").doc("global").get());
+
+  // Alert history: superadmin creates, public reads with limit, delete forbidden
+  const histPayload = {
+    id: "hist_1",
+    regionKey: "kyiv_city",
+    regionName: "м. Київ",
+    oblastId: "kyiv_city",
+    startedAtMillis: Date.now() - 600000,
+    endedAtMillis: Date.now() - 1000,
+    durationMillis: 599000,
+    sourceChannel: "ukrainealarmsignal",
+    messageText: "Відбій тривоги в м. Київ",
+    manualOverride: false,
+    updatedAt: pastTimestamp(),
+  };
+  await assertFails(viewerDb.collection("alert_history").doc("hist_1").set(histPayload));
+  await assertSucceeds(adminDb.collection("alert_history").doc("hist_1").set(histPayload));
+  await assertSucceeds(unauthDb.collection("alert_history").limit(200).get());
+  await assertFails(adminDb.collection("alert_history").doc("hist_1").delete());
+});

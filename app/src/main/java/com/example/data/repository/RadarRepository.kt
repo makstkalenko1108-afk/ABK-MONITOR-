@@ -921,6 +921,37 @@ class RadarRepository(context: Context) {
         settingsStore.setUnrecognizedWords(items)
     suspend fun setOnlyMyRegionsFilter(enabled: Boolean) =
         settingsStore.setOnlyMyRegionsFilter(enabled)
+
+    val airAlertConfigFlow = settingsStore.airAlertConfigFlow
+    val airAlertConfigHistoryFlow = settingsStore.airAlertConfigHistoryFlow
+    val activeAirAlertsFlow = settingsStore.activeAirAlertsFlow
+    val alertHistoryFlow = settingsStore.alertHistoryFlow
+    val alertReviewQueueFlow = settingsStore.alertReviewQueueFlow
+    val unmatchedAlertRegionsFlow = settingsStore.unmatchedAlertRegionsFlow
+    val airAlertLastSyncMillisFlow = settingsStore.airAlertLastSyncMillisFlow
+
+    suspend fun saveAirAlertConfig(
+        config: com.example.data.model.AirAlertSystemConfig,
+        historyEntry: com.example.data.model.AirAlertConfigHistoryEntry? = null
+    ) = settingsStore.saveAirAlertConfig(config, historyEntry)
+
+    suspend fun saveActiveAirAlerts(
+        alerts: Map<String, com.example.data.model.ActiveRegionAlertRecord>,
+        lastSyncMillis: Long
+    ) = settingsStore.saveActiveAirAlerts(alerts, lastSyncMillis)
+
+    suspend fun saveAlertHistory(entries: List<com.example.data.model.AlertHistoryEntry>) =
+        settingsStore.saveAlertHistory(entries)
+
+    suspend fun saveAlertReviewQueue(items: List<com.example.data.model.AlertReviewItem>) =
+        settingsStore.saveAlertReviewQueue(items)
+
+    suspend fun saveUnmatchedAlertRegions(items: List<String>) =
+        settingsStore.saveUnmatchedAlertRegions(items)
+
+    suspend fun markAlertFillsMigrationV9Done() =
+        settingsStore.markAlertFillsMigrationV9Done()
+
     suspend fun updateHomeLocation(home: com.example.data.model.HomeLocation, autoScope: Boolean = true) =
         settingsStore.updateHomeLocation(home, autoScope)
     suspend fun updateLayers(transform: (MapLayersConfig) -> MapLayersConfig) = settingsStore.updateLayers(transform)

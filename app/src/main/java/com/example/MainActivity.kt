@@ -163,6 +163,14 @@ fun SkyRadarApp(
     initialDeepLinkZoom: Float? = null
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val airAlerts by viewModel.airAlertsState.collectAsStateWithLifecycle()
+    val airAlertConfig by viewModel.airAlertConfigState.collectAsStateWithLifecycle()
+    val airAlertConfigHistory by viewModel.airAlertConfigHistoryState.collectAsStateWithLifecycle()
+    val airAlertHistory by viewModel.airAlertHistoryState.collectAsStateWithLifecycle()
+    val alertReviewQueue by viewModel.alertReviewQueueState.collectAsStateWithLifecycle()
+    val unmatchedAlertRegions by viewModel.unmatchedAlertRegionsState.collectAsStateWithLifecycle()
+    val alertSyncHealth by viewModel.alertSyncHealthState.collectAsStateWithLifecycle()
+    val alertAudioDiagnostics by viewModel.alertAudioDiagnosticsState.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -496,7 +504,15 @@ fun SkyRadarApp(
                                 onBuildShareViewUri = { viewModel.buildShareViewUri() },
                                 onToggleLightAppTheme = { viewModel.setLightAppTheme(it) },
                                 onToggleColorblindMode = { viewModel.setColorblindMode(it) },
-                                onCompleteOnboarding = { viewModel.completeOnboarding() }
+                                onCompleteOnboarding = { viewModel.completeOnboarding() },
+                                airAlerts = airAlerts,
+                                airAlertConfig = airAlertConfig,
+                                alertSyncHealth = alertSyncHealth,
+                                isSystemSoundMuted = viewModel.isSystemSoundMuted(),
+                                onEnableAlertSoundOptIn = { viewModel.enableAlertSoundOptIn() },
+                                onManualSetRegionAlert = { key, kind, name, obId, rId, active ->
+                                    viewModel.manualSetRegionAlert(key, kind, name, obId, rId, active)
+                                }
                             )
                         }
                         composable<RouteFeed> {
@@ -591,7 +607,12 @@ fun SkyRadarApp(
                                 onSetColorblindMode = { viewModel.setColorblindMode(it) },
                                 onSetMapTilerApiKey = { viewModel.setMapTilerApiKey(it) },
                                 onSetAnimationQuality = { viewModel.setAnimationQuality(it) },
-                                onSetIconSetVariant = { viewModel.setIconSetVariant(it) }
+                                onSetIconSetVariant = { viewModel.setIconSetVariant(it) },
+                                onEnableAlertSoundOptIn = { viewModel.enableAlertSoundOptIn() },
+                                onToggleAlertSoundMute = { viewModel.toggleAlertSoundMute() },
+                                onTestAlertStartSound = { viewModel.testAlertStartSound() },
+                                onTestAlertClearSound = { viewModel.testAlertClearSound() },
+                                isSystemSoundMuted = viewModel.isSystemSoundMuted()
                             )
                         }
                         composable<RouteAnalytics> {
@@ -677,7 +698,34 @@ fun SkyRadarApp(
                                     onUpdateTypePhysics = { t, s, r, ttl -> viewModel.updateTypePhysics(t, s, r, ttl) },
                                     onUpdateVisualSettings = { sc, lt, et, aq -> viewModel.updateAdminVisualSettings(sc, lt, et, aq) },
                                     onRollbackAdminConfig = { id -> viewModel.rollbackAdminConfig(id) },
-                                    onRunBenchmark = { viewModel.runRealWorldBenchmark() }
+                                    onRunBenchmark = { viewModel.runRealWorldBenchmark() },
+                                    airAlertConfig = airAlertConfig,
+                                    airAlerts = airAlerts,
+                                    airAlertHistory = airAlertHistory,
+                                    airAlertConfigHistory = airAlertConfigHistory,
+                                    alertReviewQueue = alertReviewQueue,
+                                    unmatchedAlertRegions = unmatchedAlertRegions,
+                                    alertSyncHealth = alertSyncHealth,
+                                    alertAudioDiagnostics = alertAudioDiagnostics,
+                                    onSyncAirAlertsNow = { viewModel.syncAirAlertsNow() },
+                                    onManualSetRegionAlert = { key, kind, name, obId, rId, active ->
+                                        viewModel.manualSetRegionAlert(key, kind, name, obId, rId, active)
+                                    },
+                                    onUpdateAirAlertConfig = { cfg, summary ->
+                                        viewModel.updateAirAlertConfig(cfg, summary)
+                                    },
+                                    onRollbackAirAlertConfig = { entry ->
+                                        viewModel.rollbackAirAlertConfig(entry)
+                                    },
+                                    onAddAlertRegionAlias = { alias, targetId ->
+                                        viewModel.addAlertRegionAlias(alias, targetId)
+                                    },
+                                    onResolveAlertReviewItem = { id, status ->
+                                        viewModel.resolveAlertReviewItem(id, status)
+                                    },
+                                    onTestAlertStartSound = { viewModel.testAlertStartSound() },
+                                    onTestAlertClearSound = { viewModel.testAlertClearSound() },
+                                    onExportAlertHistoryCsv = { viewModel.exportAlertHistoryCsv(context) }
                                 )
                             }
                         }

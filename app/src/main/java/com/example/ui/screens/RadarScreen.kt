@@ -257,6 +257,12 @@ fun RadarScreen(
     onToggleLightAppTheme: (Boolean) -> Unit = {},
     onToggleColorblindMode: (Boolean) -> Unit = {},
     onCompleteOnboarding: () -> Unit = {},
+    airAlerts: Map<String, com.example.data.model.ActiveRegionAlertRecord> = emptyMap(),
+    airAlertConfig: com.example.data.model.AirAlertSystemConfig = com.example.data.model.AirAlertSystemConfig(),
+    alertSyncHealth: com.example.data.model.AlertSyncHealth = com.example.data.model.AlertSyncHealth(),
+    isSystemSoundMuted: Boolean = false,
+    onEnableAlertSoundOptIn: () -> Unit = {},
+    onManualSetRegionAlert: (String, com.example.data.model.AlertRegionKind, String, String, String?, Boolean) -> Unit = { _, _, _, _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val isLightTheme = LocalIsLightTheme.current
@@ -412,7 +418,11 @@ fun RadarScreen(
             animationQuality = uiState.settings.animationQuality,
             iconSetVariant = uiState.settings.iconSetVariant,
             targetSpeedsByType = uiState.settings.targetSpeedsByType,
-            onMapTilerStatusChanged = { st -> mapTilerStatus = st }
+            onMapTilerStatusChanged = { st -> mapTilerStatus = st },
+            airAlerts = airAlerts,
+            alertFillColorHex = airAlertConfig.fillColorHex,
+            alertFillOpacity = airAlertConfig.fillOpacity,
+            isAlertSourceStale = alertSyncHealth.isStale
         )
 
         // Subtle loading indicator pill while initial sync completes (never blank screen)
@@ -575,8 +585,8 @@ fun RadarScreen(
                             }
                             val telemetryLabel = buildString {
                                 append("Цілей: ${uiState.totalTargetUnits}")
-                                if (uiState.settings.layers.showAlertFills && uiState.activeAlertRaionsCount > 0) {
-                                    append(" • Тр:${uiState.activeAlertRaionsCount}")
+                                if (uiState.settings.layers.showAlertFills && alertSyncHealth.activeOblastsCount > 0) {
+                                    append(" • Обл.тр.: ${alertSyncHealth.activeOblastsCount}")
                                 } else if (home.isConfigured && uiState.nextThreatToHomeEtaMinutes != null) {
                                     append(" • ~${uiState.nextThreatToHomeEtaMinutes}хв")
                                 }
@@ -745,17 +755,23 @@ fun RadarScreen(
                                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
+                                        val homeAlertRec = remember(home, airAlerts) {
+                                            home.raionId?.let { airAlerts[it] }
+                                                ?: home.oblastId?.let { airAlerts[it] }
+                                        }
+                                        val isHomeAirAlertActive = homeAlertRec?.active == true
                                         Text(
                                             text = when {
                                                 !home.isConfigured -> "Обрати"
+                                                isHomeAirAlertActive -> "ТРИВОГА"
                                                 uiState.nextThreatToHomeEtaMinutes != null -> "~${uiState.nextThreatToHomeEtaMinutes} хв"
-                                                uiState.homeSectorAlertState == RegionAlertState.CRITICAL -> "ТРИВОГА"
+                                                uiState.homeSectorAlertState == RegionAlertState.CRITICAL -> "ЗАГРОЗА"
                                                 uiState.homeSectorAlertState == RegionAlertState.WARNING -> "ЗАГРОЗА"
                                                 else -> "Чисто"
                                             },
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.Bold,
-                                            color = homeColor
+                                            color = if (isHomeAirAlertActive) ThreatBallisticRed else homeColor
                                         )
                                         Spacer(modifier = Modifier.width(2.dp))
                                         Icon(
@@ -902,6 +918,170 @@ fun RadarScreen(
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            // First-visit sound opt-in banner (persistent until user enables)
+            if (!uiState.settings.alerts.soundOptInCompleted) {
+                Surface(
+                    color = ThreatBallisticRed.copy(alpha = 0.20f),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, ThreatBallisticRed.copy(alpha = 0.85f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("radar_sound_opt_in_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                                contentDescription = "Увімкнути звук",
+                                tint = ThreatBallisticRed,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Увімкніть звук, щоб чути тривогу та відбій",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = onEnableAlertSoundOptIn,
+                            colors = ButtonDefaults.buttonColors(containerColor = ThreatBallisticRed, contentColor = TextPrimary),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("radar_enable_sound_button")
+                        ) {
+                            Text("Увімкнути звук", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+
+            // Stale alert source warning pill
+            if (uiState.settings.layers.showAlertFills && alertSyncHealth.isStale) {
+                val lastStr = if (alertSyncHealth.lastUpdateMillis > 0L) " • ост. ${formatTimeHm(alertSyncHealth.lastUpdateMillis)}" else ""
+                Surface(
+                    color = ThreatUavAmber.copy(alpha = 0.22f),
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, ThreatUavAmber.copy(alpha = 0.85f)),
+                    modifier = Modifier.testTag("alert_source_stale_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Warning,
+                            contentDescription = "Немає зв'язку з джерелом тривог",
+                            tint = ThreatUavAmber,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "Немає зв'язку з джерелом тривог$lastStr",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = ThreatUavAmber,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            // Prompt to pick user's district when sound is enabled but no district is selected yet
+            if (uiState.settings.alerts.soundOptInCompleted &&
+                uiState.settings.alerts.alertSoundSelectedRegionsOnly &&
+                !home.isConfigured
+            ) {
+                Surface(
+                    color = glassPanelBg,
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, RadarCyan.copy(alpha = 0.72f)),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { showHomePicker = true }
+                        .testTag("alert_pick_home_district_chip")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MyLocation,
+                            contentDescription = "Обрати район",
+                            tint = RadarCyan,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "Оберіть ваш район для звуку тривоги",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = RadarCyan,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            // Muted warning while an alert is active strictly in the user's district
+            val hasAlertInUserDistrict = remember(airAlerts, home, uiState.settings.alerts.alertSoundSelectedRegionsOnly) {
+                airAlerts.values.any { rec ->
+                    rec.active && com.example.data.alerts.AlertMessageParser.shouldPlayAlertSoundForRegion(
+                        record = rec,
+                        home = home,
+                        selectedRegionsOnly = uiState.settings.alerts.alertSoundSelectedRegionsOnly
+                    )
+                }
+            }
+            val appSoundMuted = !uiState.settings.alerts.soundAlertsEnabled
+            if (hasAlertInUserDistrict && uiState.settings.alerts.soundOptInCompleted && (appSoundMuted || isSystemSoundMuted)) {
+                Surface(
+                    color = glassPanelBg,
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, ThreatUavAmber.copy(alpha = 0.72f)),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { if (appSoundMuted) onToggleQuickMute() }
+                        .testTag("alert_muted_warning_chip")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.VolumeOff,
+                            contentDescription = "Звук вимкнено",
+                            tint = ThreatUavAmber,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = if (appSoundMuted) "Тривога у вашому районі — звук вимкнено" else "Тривога у вашому районі — телефон без звуку",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ThreatUavAmber,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1645,6 +1825,23 @@ fun RadarScreen(
                             city = uiState.selectedCity,
                             targetsInCity = uiState.allTargets.filter { it.cityId == uiState.selectedCity.id },
                             raionStatus = uiState.raionStatuses[uiState.selectedCity.raionId],
+                            airAlertRecord = airAlerts[uiState.selectedCity.raionId]
+                                ?: airAlerts[uiState.selectedCity.oblastId],
+                            isSuperadmin = isSuperadmin,
+                            onManualSetAlert = { active ->
+                                val isKyiv = uiState.selectedCity.oblastId == "kyiv_city"
+                                val key = if (isKyiv) "kyiv_city" else uiState.selectedCity.raionId
+                                val kind = if (isKyiv) com.example.data.model.AlertRegionKind.CITY else com.example.data.model.AlertRegionKind.RAION
+                                val name = if (isKyiv) "м. Київ" else uiState.selectedCity.nameUk
+                                onManualSetRegionAlert(
+                                    key,
+                                    kind,
+                                    name,
+                                    uiState.selectedCity.oblastId,
+                                    if (isKyiv) null else uiState.selectedCity.raionId,
+                                    active
+                                )
+                            },
                             isHomeCity = home.cityId == uiState.selectedCity.id,
                             isWatchlisted = uiState.watchlistKeys.contains("city:${uiState.selectedCity.id}"),
                             onSetAsHome = { onSetHomeCity(uiState.selectedCity) },
@@ -1656,6 +1853,19 @@ fun RadarScreen(
                         uiState.selectedRaion != null -> RaionDetailCard(
                             raion = uiState.selectedRaion,
                             status = uiState.raionStatuses[uiState.selectedRaion.id],
+                            airAlertRecord = airAlerts[uiState.selectedRaion.id]
+                                ?: airAlerts[uiState.selectedRaion.oblastId],
+                            isSuperadmin = isSuperadmin,
+                            onManualSetAlert = { active ->
+                                onManualSetRegionAlert(
+                                    uiState.selectedRaion.id,
+                                    com.example.data.model.AlertRegionKind.RAION,
+                                    uiState.selectedRaion.nameUk,
+                                    uiState.selectedRaion.oblastId,
+                                    uiState.selectedRaion.id,
+                                    active
+                                )
+                            },
                             isHomeRaion = home.raionId == uiState.selectedRaion.id && home.cityId == null,
                             isWatchlisted = uiState.watchlistKeys.contains("raion:${uiState.selectedRaion.id}"),
                             onSetAsHome = { onSetHomeRaion(uiState.selectedRaion) },
@@ -1667,6 +1877,23 @@ fun RadarScreen(
                         uiState.selectedOblast != null -> OblastDetailCard(
                             oblast = uiState.selectedOblast,
                             status = uiState.regionStatuses[uiState.selectedOblast.id],
+                            airAlertRecord = airAlerts[uiState.selectedOblast.id],
+                            isSuperadmin = isSuperadmin,
+                            onManualSetAlert = { active ->
+                                val kind = if (uiState.selectedOblast.id == "kyiv_city") {
+                                    com.example.data.model.AlertRegionKind.CITY
+                                } else {
+                                    com.example.data.model.AlertRegionKind.OBLAST
+                                }
+                                onManualSetRegionAlert(
+                                    uiState.selectedOblast.id,
+                                    kind,
+                                    uiState.selectedOblast.nameUk,
+                                    uiState.selectedOblast.id,
+                                    null,
+                                    active
+                                )
+                            },
                             isHomeOblast = home.oblastId == uiState.selectedOblast.id && home.raionId == null && home.cityId == null,
                             isWatchlisted = uiState.watchlistKeys.contains("oblast:${uiState.selectedOblast.id}"),
                             onSetAsHome = { onSetHomeOblast(uiState.selectedOblast) },

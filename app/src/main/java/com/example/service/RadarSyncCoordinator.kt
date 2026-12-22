@@ -51,6 +51,7 @@ class RadarSyncCoordinator private constructor(private val appContext: Context) 
 
     val repository = RadarRepository(appContext)
     val alertEngine = RadarAlertEngine(appContext)
+    val airAlertController = com.example.alerts.AirAlertController(appContext, repository)
 
     private val syncMutex = Mutex()
     private val alertEvalMutex = Mutex()
@@ -96,6 +97,15 @@ class RadarSyncCoordinator private constructor(private val appContext: Context) 
 
             // Immediately evaluate alerts right after sync so background service fires alerts instantly
             evaluateAlertsFromLatestDb()
+            runCatching {
+                val officialFallback = repository.getActiveLiveAlertsOnce()
+                airAlertController.syncFromAlertChannels(
+                    isSuperadmin = false,
+                    uid = null,
+                    authorName = "bg_sync",
+                    officialFallback = officialFallback
+                )
+            }
             summary
         }
     }
@@ -105,6 +115,11 @@ class RadarSyncCoordinator private constructor(private val appContext: Context) 
             val settings = repository.settingsFlow.first()
             val channels = repository.channelsFlow.first()
             val watchlist = repository.watchlistFlow.first()
+            airAlertController.updateSoundContext(
+                homeLocation = settings.homeLocation,
+                watchlistRegionIds = watchlist.map { it.refId }.toSet(),
+                alertSettings = settings.alerts
+            )
             val cachedPosts = repository.cachedPostsFlow.first()
             val liveAlerts = repository.getActiveLiveAlertsOnce()
             val manualTargets = repository.getManualTargetsOnce()

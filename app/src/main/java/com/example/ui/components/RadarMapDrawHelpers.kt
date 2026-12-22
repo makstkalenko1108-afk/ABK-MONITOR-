@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
@@ -1837,3 +1838,37 @@ internal fun computeFormationWingmenOffsets(
         )
     }
 }
+
+internal fun parseHexAlertColor(hex: String, fallback: Color = Color(0xFFE11D48)): Color {
+    return runCatching {
+        val clean = hex.trim().removePrefix("#")
+        if (clean.length == 6) {
+            Color(android.graphics.Color.parseColor("#$clean"))
+        } else {
+            fallback
+        }
+    }.getOrDefault(fallback)
+}
+
+internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawStaleAlertHatching(
+    path: Path,
+    bounds: Rect,
+    stripeColor: Color,
+    invScale: Float
+) {
+    val step = 11f * invScale
+    val width = (1.6f * invScale).coerceAtLeast(0.0005f)
+    clipPath(path) {
+        var x = bounds.left - bounds.height
+        while (x < bounds.right + bounds.height) {
+            drawLine(
+                color = stripeColor,
+                start = Offset(x, bounds.bottom),
+                end = Offset(x + bounds.height, bounds.top),
+                strokeWidth = width
+            )
+            x += step
+        }
+    }
+}
+
