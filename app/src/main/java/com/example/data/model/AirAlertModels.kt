@@ -26,7 +26,13 @@ val DEFAULT_ALERT_START_TEMPLATES: List<String> = listOf(
     "оголошено тривогу",
     "объявлена тревога",
     "загроза артобстрілу",
-    "вуличні бої"
+    "вуличні бої",
+    "жовта тривога",
+    "жовтий рівень",
+    "жёлтая тревога",
+    "жёлтый уровень",
+    "дронова небезпека",
+    "підвищена небезпека"
 )
 
 val DEFAULT_ALERT_CLEAR_TEMPLATES: List<String> = listOf(
@@ -75,6 +81,7 @@ data class AirAlertSystemConfig(
     val clearTemplates: List<String> = DEFAULT_ALERT_CLEAR_TEMPLATES,
     val regionAliases: Map<String, String> = DEFAULT_REGION_ALIASES,
     val fillColorHex: String = "#E11D48",
+    val yellowFillColorHex: String = "#F59E0B",
     val fillOpacity: Float = 0.24f,
     val staleThresholdSeconds: Int = 180,
     val overdueAlertMinutes: Int = 240,
@@ -105,6 +112,12 @@ enum class AlertRegionKind {
 }
 
 @Serializable
+enum class AirAlertLevel {
+    YELLOW,
+    RED
+}
+
+@Serializable
 data class ActiveRegionAlertRecord(
     val regionKey: String,
     val regionKind: AlertRegionKind,
@@ -112,6 +125,7 @@ data class ActiveRegionAlertRecord(
     val oblastId: String,
     val raionId: String? = null,
     val active: Boolean,
+    val alertLevel: AirAlertLevel = AirAlertLevel.RED,
     val startedAtMillis: Long,
     val endedAtMillis: Long? = null,
     val sourceChannel: String,

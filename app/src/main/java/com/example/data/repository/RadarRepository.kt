@@ -138,28 +138,17 @@ class RadarRepository(context: Context) {
             channelDao.setEnabled("chyste_nebo_kyiv", true)
             sourcePrefs.edit().putBoolean("chyste_nebo_kyiv_v1", true).apply()
         }
-        if (!sourcePrefs.getBoolean("ukraine_alarm_signal_only_v1", false)) {
-            channelDao.setEnabled("ukrainealarmsignal", true)
+        if (!sourcePrefs.getBoolean("api_only_alerts_v1", false)) {
+            channelDao.setEnabled("ukrainealarmsignal", false)
             channelDao.setEnabled("air_alert_ua", false)
             channelDao.setEnabled("povitryana_tryvoga_ua", false)
             channelDao.setEnabled("etryvoga", false)
-            DefaultChannelsCatalog.builtInChannels
-                .firstOrNull { it.username == "ukrainealarmsignal" }
-                ?.let { channelDao.upsert(it) }
-            sourcePrefs.edit().putBoolean("ukraine_alarm_signal_only_v1", true).apply()
-        }
-        val needsRebuild = !sourcePrefs.getBoolean("persisted_alerts_rebuilt_v2", false)
-        if (needsRebuild || persistedAlertDao.countAll() == 0) {
-            if (needsRebuild) {
-                persistedAlertDao.clearAll()
-            }
-            val cachedAuth = postDao.getByChannelChronological("ukrainealarmsignal")
-            if (cachedAuth.isNotEmpty()) {
-                foldPersistedRegionAlerts(cachedAuth, System.currentTimeMillis())
-            }
-            if (needsRebuild) {
-                sourcePrefs.edit().putBoolean("persisted_alerts_rebuilt_v2", true).apply()
-            }
+            persistedAlertDao.clearAll()
+            sourcePrefs.edit()
+                .putBoolean("ukraine_alarm_signal_only_v1", true)
+                .putBoolean("persisted_alerts_rebuilt_v2", true)
+                .putBoolean("api_only_alerts_v1", true)
+                .apply()
         }
     }
 
@@ -208,19 +197,14 @@ class RadarRepository(context: Context) {
         if (allNewPosts.isNotEmpty()) {
             postDao.insertAll(allNewPosts)
         }
-        val authPosts = allNewPosts.filter { it.channelUsername.equals("ukrainealarmsignal", ignoreCase = true) }
-        if (authPosts.isNotEmpty()) {
-            foldPersistedRegionAlerts(authPosts, now)
-        }
-        // Keep last 36h of cached posts while active region alerts persist until explicit all-clear
+        // Keep last 36h of cached posts; air-raid alert states come strictly from official API
         postDao.pruneOlderThan(now - 36 * 60 * 60_000L)
-        val activeAlertsCount = persistedAlertDao.getActiveOnce().size
 
         SyncSummary(
             totalChannels = enabled.size,
             onlineChannels = onlineCount,
             fetchedPosts = allNewPosts.size,
-            liveAlertsCount = activeAlertsCount
+            liveAlertsCount = 0
         )
     }
 

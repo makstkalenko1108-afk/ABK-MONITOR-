@@ -36,10 +36,10 @@ object TrackingConfig {
     const val CROSS_CHANNEL_DEDUP_WINDOW_MS: Long = 3 * 60_000L
     const val CROSS_CHANNEL_DEDUP_RADIUS_KM: Double = 6.0
     const val CROSS_CHANNEL_DISPUTE_WINDOW_MS: Long = 4 * 60_000L
-    const val CROSS_CHANNEL_DISPUTE_RADIUS_KM: Double = 28.0
-    const val LOCALIZATION_TOLERANCE_KM: Double = 16.0
-    const val FAST_LOCALIZATION_TOLERANCE_KM: Double = 32.0
-    const val COURSE_MAX_DEVIATION_DEG: Float = 115f
+    const val CROSS_CHANNEL_DISPUTE_RADIUS_KM: Double = 12.0
+    const val LOCALIZATION_TOLERANCE_KM: Double = 11.0
+    const val FAST_LOCALIZATION_TOLERANCE_KM: Double = 22.0
+    const val COURSE_MAX_DEVIATION_DEG: Float = 85f
     const val DEFAULT_UAV_MAX_SPEED_KMH: Double = 230.0
     const val REACTIVE_UAV_MAX_SPEED_KMH: Double = 460.0
     const val RECON_DRONE_MAX_SPEED_KMH: Double = 180.0
@@ -365,12 +365,25 @@ object TargetGeoParser {
         "чергова", "очередная", "багато", "много", "кілька", "несколько", "зараз", "сейчас", "наразі",
         "летить", "летять", "летит", "прямує", "прямують", "рухається", "рухаються",
         "обережно", "осторожно", "терміново", "срочно", "важливо", "важно", "далі", "далее",
-        "бік", "небо", "небі", "небе"
+        "бік", "небо", "небі", "небе",
+        "мир", "ріг", "бір", "ліс", "сад", "гай", "луч", "поле", "дуб", "став",
+        "гора", "яр", "верх", "низ", "білий", "чорний", "стара", "старі", "старий",
+        "красний", "зелений", "синій", "ріка", "вода", "міст", "дорога", "траса",
+        "лінія", "край", "світ", "шлях", "день", "ніч", "ранок", "вечір", "літо",
+        "зима", "осінь", "весна", "степ", "воля", "слава", "надія", "віра", "любов",
+        "дружба", "перемога", "победа", "свобода", "правда", "зоря", "заря", "іскра",
+        "искра", "весела", "веселий", "тихий", "тиха", "мала", "малий", "великий",
+        "велика", "довгий", "довга", "сухий", "суха", "чистий", "чиста", "новое",
+        "старое", "перший", "другий", "третій"
     )
 
     private val aliasIndex: Map<String, List<CityBoundary>> by lazy {
-        val map = LinkedHashMap<String, MutableList<CityBoundary>>(CityGazetteerData.cities.size * 3)
-        for (city in CityGazetteerData.cities) {
+        val map = LinkedHashMap<String, MutableList<CityBoundary>>(CityGazetteerData.cities.size * 2)
+        // Curated cities/towns strictly outrank bulk GeoNames village entries, then by administrative tier
+        val sortedCities = CityGazetteerData.cities.sortedBy {
+            (if (it.id.startsWith("gn_")) 100 else 0) + it.tier.ordinal
+        }
+        for (city in sortedCities) {
             for (rawAlias in city.aliases) {
                 val key = normalizePhraseKey(rawAlias)
                 if (key.length >= 2) {
@@ -1210,7 +1223,8 @@ object TargetGeoParser {
         needsReviewCandidates: List<ParsedTelegramMessage> = emptyList(),
         reviewDecisions: Map<String, ReviewDecisionRecord> = emptyMap(),
         adminTrackMutations: List<AdminTrackMutation> = emptyList(),
-        softDeletedTrackIds: Set<String> = emptySet()
+        softDeletedTrackIds: Set<String> = emptySet(),
+        enableTelegramAlertParsing: Boolean = true
     ): FusionResult {
         val targetCutoff = nowMillis - retentionMinutes * 60_000L
         val alertWindowCutoff = nowMillis - maxOf(retentionMinutes, 360) * 60_000L
@@ -1285,48 +1299,52 @@ object TargetGeoParser {
 
         val latestClearByOblast = mutableMapOf<String, Long>()
         val latestClearByRaion = mutableMapOf<String, Long>()
-        for (msg in recentForAlerts) {
-            if (msg.threatType == ThreatType.ALL_CLEAR && isAuthoritativeAlertSource(msg)) {
-                if (msg.mentionedRaionIds.isNotEmpty()) {
-                    msg.mentionedRaionIds.forEach { rid ->
-                        val prev = latestClearByRaion[rid] ?: 0L
-                        if (msg.timestampMillis > prev) latestClearByRaion[rid] = msg.timestampMillis
-                    }
-                } else {
-                    msg.mentionedOblastIds.forEach { oid ->
-                        val prev = latestClearByOblast[oid] ?: 0L
-                        if (msg.timestampMillis > prev) latestClearByOblast[oid] = msg.timestampMillis
+        if (enableTelegramAlertParsing) {
+            for (msg in recentForAlerts) {
+                if (msg.threatType == ThreatType.ALL_CLEAR && isAuthoritativeAlertSource(msg)) {
+                    if (msg.mentionedRaionIds.isNotEmpty()) {
+                        msg.mentionedRaionIds.forEach { rid ->
+                            val prev = latestClearByRaion[rid] ?: 0L
+                            if (msg.timestampMillis > prev) latestClearByRaion[rid] = msg.timestampMillis
+                        }
+                    } else {
+                        msg.mentionedOblastIds.forEach { oid ->
+                            val prev = latestClearByOblast[oid] ?: 0L
+                            if (msg.timestampMillis > prev) latestClearByOblast[oid] = msg.timestampMillis
+                        }
                     }
                 }
             }
         }
 
-        // 1. Telegram air-raid alert declarations (city-wide Kyiv applies to all 10 Kyiv districts)
+        // 1. Telegram air-raid alert declarations (skipped when API-only alert mode is enabled)
         val telegramActiveAlertRaions = mutableMapOf<String, Pair<ThreatType, Long>>()
-        for (msg in recentForAlerts) {
-            if ((msg.threatType != ThreatType.AIR_ALERT && !msg.isAirAlertNotice) || !isAuthoritativeAlertSource(msg)) continue
-            val alertThreat = if (msg.threatType == ThreatType.INFO || msg.threatType == ThreatType.ALL_CLEAR) {
-                ThreatType.AIR_ALERT
-            } else {
-                msg.threatType
-            }
-            val affectedRaions = if (msg.mentionedRaionIds.isNotEmpty()) {
-                msg.mentionedRaionIds
-            } else {
-                msg.mentionedOblastIds.flatMap { oid ->
-                    RaionBoundariesData.raions.filter { it.oblastId == oid }.map { it.id }
+        if (enableTelegramAlertParsing) {
+            for (msg in recentForAlerts) {
+                if ((msg.threatType != ThreatType.AIR_ALERT && !msg.isAirAlertNotice) || !isAuthoritativeAlertSource(msg)) continue
+                val alertThreat = if (msg.threatType == ThreatType.INFO || msg.threatType == ThreatType.ALL_CLEAR) {
+                    ThreatType.AIR_ALERT
+                } else {
+                    msg.threatType
                 }
-            }
-            for (rid in affectedRaions) {
-                val raion = RaionBoundariesData.findRaionById(rid) ?: continue
-                val newestClear = maxOf(
-                    latestClearByRaion[rid] ?: 0L,
-                    latestClearByOblast[raion.oblastId] ?: 0L
-                )
-                if (newestClear < msg.timestampMillis) {
-                    val prev = telegramActiveAlertRaions[rid]
-                    if (prev == null || msg.timestampMillis > prev.second) {
-                        telegramActiveAlertRaions[rid] = alertThreat to msg.timestampMillis
+                val affectedRaions = if (msg.mentionedRaionIds.isNotEmpty()) {
+                    msg.mentionedRaionIds
+                } else {
+                    msg.mentionedOblastIds.flatMap { oid ->
+                        RaionBoundariesData.raions.filter { it.oblastId == oid }.map { it.id }
+                    }
+                }
+                for (rid in affectedRaions) {
+                    val raion = RaionBoundariesData.findRaionById(rid) ?: continue
+                    val newestClear = maxOf(
+                        latestClearByRaion[rid] ?: 0L,
+                        latestClearByOblast[raion.oblastId] ?: 0L
+                    )
+                    if (newestClear < msg.timestampMillis) {
+                        val prev = telegramActiveAlertRaions[rid]
+                        if (prev == null || msg.timestampMillis > prev.second) {
+                            telegramActiveAlertRaions[rid] = alertThreat to msg.timestampMillis
+                        }
                     }
                 }
             }
@@ -1581,7 +1599,7 @@ object TargetGeoParser {
                 }
             }
 
-            // Cross-channel exact duplicate folding (<= 3 min & <= 6 km): corroborate without spawning new marker
+            // Cross-channel exact duplicate folding (<= 3 min & <= 6 km or exact same cityId): corroborate without spawning new marker
             if (!strictNewCue) {
                 val crossChannelEcho = tracks
                     .filter { !it.isDowned }
@@ -1597,7 +1615,15 @@ object TargetGeoParser {
                         if (!typeCompatible) return@mapNotNull null
                         val latestCoord = latest.coordinate ?: return@mapNotNull null
                         val distKm = GeoMath.distanceKm(latestCoord, coord)
-                        if (distKm <= TrackingConfig.CROSS_CHANNEL_DEDUP_RADIUS_KM) tr to distKm else null
+                        val sameExactCity = msg.cityId != null && latest.cityId == msg.cityId
+                        val sameOblastCoarse = msg.cityId == null && msg.raionId == null &&
+                            latest.cityId == null && latest.raionId == null &&
+                            msg.oblastId != null && latest.oblastId == msg.oblastId
+                        if (sameExactCity || sameOblastCoarse || distKm <= TrackingConfig.CROSS_CHANNEL_DEDUP_RADIUS_KM) {
+                            tr to distKm
+                        } else {
+                            null
+                        }
                     }
                     .minByOrNull { it.second }
                     ?.first
@@ -1668,10 +1694,10 @@ object TargetGeoParser {
                             }
                             anglePenalty = angleDiff * 0.22
                         }
-                        if (msg.headingDegrees != null && trackHeading != null && distKm >= 8.0 && !msg.isFallingNotice) {
+                        if (msg.headingDegrees != null && trackHeading != null && distKm >= 6.0 && !msg.isFallingNotice) {
                             val headingDiff = GeoMath.angularDifferenceDegrees(trackHeading, msg.headingDegrees)
-                            if (headingDiff > 125f) return@mapNotNull null
-                            anglePenalty += headingDiff * 0.08
+                            if (headingDiff > 95f) return@mapNotNull null
+                            anglePenalty += headingDiff * 0.12
                         }
 
                         val sameChannel = latest.channelUsername.equals(msg.channelUsername, ignoreCase = true)
@@ -1702,7 +1728,26 @@ object TargetGeoParser {
                 continue
             }
 
-            // Cross-channel conflicting reports check (within 28 km & 4 minutes across different channels)
+            // Coarse oblast-only fallback dedup: fold unresolved oblast-center reports of the same threat type
+            if (!strictNewCue && msg.cityId == null && msg.raionId == null && msg.oblastId != null && msg.threatType != ThreatType.INFO) {
+                val coarseOblastMatch = tracks
+                    .filter { !it.isDowned }
+                    .firstOrNull { tr ->
+                        val latest = tr.observations.last()
+                        val dt = msg.timestampMillis - latest.timestampMillis
+                        dt in 0L..(10 * 60_000L) &&
+                            latest.cityId == null && latest.raionId == null &&
+                            latest.oblastId == msg.oblastId &&
+                            tr.primaryThreatType() == msg.threatType
+                    }
+                if (coarseOblastMatch != null) {
+                    coarseOblastMatch.observations.add(msg)
+                    registerMessageIds(coarseOblastMatch.messageIds, msg.id)
+                    continue
+                }
+            }
+
+            // Cross-channel conflicting reports check (tight 12 km & 4 min window so distinct wave targets stay separate)
             val crossChannelConflict = if (!strictNewCue) {
                 tracks
                     .filter { !it.isDowned }
@@ -1713,8 +1758,15 @@ object TargetGeoParser {
                         if (latest.channelUsername.equals(msg.channelUsername, ignoreCase = true)) return@mapNotNull null
                         val latestCoord = latest.coordinate ?: return@mapNotNull null
                         val distKm = GeoMath.distanceKm(latestCoord, coord)
+                        val sameCityOrClose = (latest.cityId != null && latest.cityId == msg.cityId) || distKm <= 10.0
+                        val sameThreatOrVeryClose = latest.threatType == msg.threatType || distKm <= 6.0
+                        val trackHdg = tr.latestHeadingDegrees()
+                        val compatibleHeading = trackHdg == null || msg.headingDegrees == null ||
+                            GeoMath.angularDifferenceDegrees(trackHdg, msg.headingDegrees) <= 95f
                         if (distKm <= TrackingConfig.CROSS_CHANNEL_DISPUTE_RADIUS_KM &&
-                            (latest.oblastId == msg.oblastId || distKm <= 20.0)
+                            sameCityOrClose &&
+                            sameThreatOrVeryClose &&
+                            compatibleHeading
                         ) {
                             tr to distKm
                         } else {

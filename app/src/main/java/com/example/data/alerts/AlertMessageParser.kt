@@ -3,6 +3,7 @@ package com.example.data.alerts
 import com.example.data.geo.OblastPolygonsData
 import com.example.data.geo.RaionBoundariesData
 import com.example.data.model.ActiveRegionAlertRecord
+import com.example.data.model.AirAlertLevel
 import com.example.data.model.AirAlertSystemConfig
 import com.example.data.model.AlertAnalyticsSummary
 import com.example.data.model.AlertHistoryEntry
@@ -22,6 +23,7 @@ data class ParsedAlertEvent(
     val oblastId: String,
     val raionId: String?,
     val isStart: Boolean,
+    val alertLevel: AirAlertLevel = AirAlertLevel.RED,
     val sourceChannel: String,
     val channelPriority: Int,
     val rawText: String,
@@ -111,7 +113,8 @@ object AlertMessageParser {
 
         // 2. Detect start vs all-clear intent (templates + emoji + casing)
         val hasClearEmoji = cleaned.contains("🟢") || cleaned.contains("✅")
-        val hasStartEmoji = cleaned.contains("🔴") || cleaned.contains("🚨")
+        val hasYellowEmoji = cleaned.contains("🟡") || cleaned.contains("⚠")
+        val hasStartEmoji = cleaned.contains("🔴") || cleaned.contains("🚨") || hasYellowEmoji
 
         val matchesClear = config.clearTemplates.any { lower.contains(it.lowercase(Locale("uk", "UA"))) } ||
             lower.contains("відбій") || lower.contains("отбой")
@@ -124,15 +127,29 @@ object AlertMessageParser {
             matchesStart && !matchesClear -> true
             matchesClear && matchesStart -> {
                 val clearIdx = listOf("відбій", "отбой").mapNotNull { lower.indexOf(it).takeIf { i -> i >= 0 } }.minOrNull() ?: Int.MAX_VALUE
-                val startIdx = listOf("повітряна тривога", "воздушная тревога", "оголошено тривогу").mapNotNull { lower.indexOf(it).takeIf { i -> i >= 0 } }.minOrNull() ?: Int.MAX_VALUE
+                val startIdx = listOf("повітряна тривога", "воздушная тревога", "оголошено тривогу", "жовта тривога", "жовтий рівень").mapNotNull { lower.indexOf(it).takeIf { i -> i >= 0 } }.minOrNull() ?: Int.MAX_VALUE
                 if (clearIdx == startIdx) {
                     return AlertParseOutcome.Ambiguous("Суперечливі фрази початку та відбою", cleaned)
                 }
                 startIdx < clearIdx
             }
             hasClearEmoji && !hasStartEmoji -> false
-            hasStartEmoji && !hasClearEmoji && (lower.contains("тривог") || lower.contains("тревог")) -> true
+            hasStartEmoji && !hasClearEmoji && (lower.contains("тривог") || lower.contains("тревог") || lower.contains("небезпек")) -> true
             else -> return AlertParseOutcome.IgnoredNoise("no_alert_intent")
+        }
+
+        val mentionsYellow = hasYellowEmoji ||
+            lower.contains("жовт") || lower.contains("жёлт") ||
+            lower.contains("підвищена небезпека") || lower.contains("дронова небезпека") ||
+            lower.contains("загроза бпла") || lower.contains("загроза дронів")
+        val mentionsSevere = cleaned.contains("🔴") || cleaned.contains("🚨") ||
+            lower.contains("червон") || lower.contains("красн") ||
+            lower.contains("ракет") || lower.contains("баліст") || lower.contains("баллист") ||
+            lower.contains("кинджал") || lower.contains("іскандер") || lower.contains("артобстріл")
+        val parsedAlertLevel = if (isStartIntent && mentionsYellow && !mentionsSevere) {
+            AirAlertLevel.YELLOW
+        } else {
+            AirAlertLevel.RED
         }
 
         // 3. Extract matching regions (supports multiple regions per post!)
@@ -155,6 +172,7 @@ object AlertMessageParser {
                     oblastId = oblastId,
                     raionId = raionId,
                     isStart = isStartIntent,
+                    alertLevel = parsedAlertLevel,
                     sourceChannel = channelUsername,
                     channelPriority = channelPriority,
                     rawText = cleaned,
@@ -318,8 +336,16 @@ object AlertMessageParser {
                 result.add(ev)
             } else {
                 val existing = result[dupIdx]
+                val mergedLevel = if (ev.isStart && (existing.alertLevel == AirAlertLevel.RED || ev.alertLevel == AirAlertLevel.RED)) {
+                    AirAlertLevel.RED
+                } else existing.alertLevel
                 if (ev.channelPriority > existing.channelPriority) {
-                    result[dupIdx] = ev.copy(publishedAtMillis = minOf(existing.publishedAtMillis, ev.publishedAtMillis))
+                    result[dupIdx] = ev.copy(
+                        publishedAtMillis = minOf(existing.publishedAtMillis, ev.publishedAtMillis),
+                        alertLevel = mergedLevel
+                    )
+                } else if (mergedLevel != existing.alertLevel) {
+                    result[dupIdx] = existing.copy(alertLevel = mergedLevel)
                 }
             }
         }

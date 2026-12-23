@@ -95,17 +95,16 @@ class RadarSyncCoordinator private constructor(private val appContext: Context) 
                 )
             }
 
-            // Immediately evaluate alerts right after sync so background service fires alerts instantly
-            evaluateAlertsFromLatestDb()
+            // Air-raid alerts come strictly from the API (alerts.in.ua v1 primary / Ubilling UkraineAlarm fallback)
             runCatching {
-                val officialFallback = repository.getActiveLiveAlertsOnce()
-                airAlertController.syncFromAlertChannels(
+                airAlertController.syncFromApi(
                     isSuperadmin = false,
                     uid = null,
-                    authorName = "bg_sync",
-                    officialFallback = officialFallback
+                    authorName = "bg_sync"
                 )
             }
+            // Immediately evaluate alerts right after sync so background service fires alerts instantly
+            evaluateAlertsFromLatestDb()
             summary
         }
     }
@@ -121,7 +120,22 @@ class RadarSyncCoordinator private constructor(private val appContext: Context) 
                 alertSettings = settings.alerts
             )
             val cachedPosts = repository.cachedPostsFlow.first()
-            val liveAlerts = repository.getActiveLiveAlertsOnce()
+            val liveAlerts = airAlertController.alerts.value.values
+                .filter { it.active }
+                .map { rec ->
+                    com.example.data.model.LiveRegionAlert(
+                        raionId = rec.raionId,
+                        oblastId = rec.oblastId,
+                        regionName = rec.regionName,
+                        startedAtMillis = rec.startedAtMillis,
+                        threatType = if (rec.alertLevel == com.example.data.model.AirAlertLevel.YELLOW) {
+                            ThreatType.UAV
+                        } else {
+                            ThreatType.AIR_ALERT
+                        },
+                        alertLevel = rec.alertLevel
+                    )
+                }
             val manualTargets = repository.getManualTargetsOnce()
             val resolvedDisputes = repository.getResolvedDisputesOnce()
             val reviewDecisions = repository.reviewDecisionsFlow.first()
@@ -138,14 +152,15 @@ class RadarSyncCoordinator private constructor(private val appContext: Context) 
                 nowMillis = now,
                 retentionMinutes = settings.targetRetentionMinutes,
                 liveAlerts = liveAlerts,
-                alertAuthoritativeChannels = setOf("ukrainealarmsignal"),
+                alertAuthoritativeChannels = emptySet(),
                 manualTargets = manualTargets,
                 resolvedDisputes = resolvedDisputes,
                 homeLocation = settings.homeLocation,
                 needsReviewCandidates = filterResult.needsReviewCandidates,
                 reviewDecisions = reviewDecisions,
                 adminTrackMutations = adminMutations,
-                softDeletedTrackIds = softDeletedIds
+                softDeletedTrackIds = softDeletedIds,
+                enableTelegramAlertParsing = false
             )
 
             withContext(Dispatchers.IO) {

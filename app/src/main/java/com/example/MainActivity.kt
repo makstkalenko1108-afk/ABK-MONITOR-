@@ -708,8 +708,8 @@ fun SkyRadarApp(
                                     alertSyncHealth = alertSyncHealth,
                                     alertAudioDiagnostics = alertAudioDiagnostics,
                                     onSyncAirAlertsNow = { viewModel.syncAirAlertsNow() },
-                                    onManualSetRegionAlert = { key, kind, name, obId, rId, active ->
-                                        viewModel.manualSetRegionAlert(key, kind, name, obId, rId, active)
+                                    onManualSetRegionAlert = { key, kind, name, obId, rId, active, level ->
+                                        viewModel.manualSetRegionAlert(key, kind, name, obId, rId, active, level)
                                     },
                                     onUpdateAirAlertConfig = { cfg, summary ->
                                         viewModel.updateAirAlertConfig(cfg, summary)

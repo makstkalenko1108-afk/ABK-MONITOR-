@@ -2,10 +2,12 @@ package com.example.alerts
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
 import android.media.MediaPlayer
+import android.os.Build
 import android.util.Log
 import com.example.R
 import com.example.data.model.AlertAudioDiagnosticLog
@@ -51,13 +53,13 @@ private data class QueuedSoundRequest(
 
 /**
  * Low-latency preloaded air-raid alert audio player with:
- * - Two bundled formats from the owner's normalized recording (-16.2 / -16.1 LUFS):
+ * - Two studio-normalized bundled formats (civil-defense rotary siren 9.2s & harmonic all-clear chime 4.8s):
  *   1) Primary: res/raw/alert_start.ogg & alert_clear.ogg (Ogg Vorbis 48 kHz)
  *   2) Fallback: assets/audio/alert_start.m4a & alert_clear.m4a (AAC-LC 128 kbps 48 kHz)
  * - Optional admin-configured custom URL cache override (no app release required)
  * - Last-resort synthesized emergency tone + diagnostic log if both files fail
- * - Strict priority single-channel queue (ALERT_START > ALERT_CLEAR > TARGET_EVENT)
- *   guaranteeing ZERO overlap and ZERO duplicate firing per eventKey.
+ * - Transient AudioFocus ducking (API 24+) and strict priority single-channel queue
+ *   (ALERT_START > ALERT_CLEAR > TARGET_EVENT) guaranteeing ZERO overlap and ZERO duplicate firing per eventKey.
  */
 class AlertSoundQueuePlayer(private val context: Context) {
 
@@ -226,10 +228,16 @@ class AlertSoundQueuePlayer(private val context: Context) {
                 "WARN",
                 "Аудіофайл недоступний — використано запасний синтезований сигнал"
             )
-            playEmergencySynthTone(req.kind, gain)
+            val focusToken = acquireAlertAudioFocus()
+            try {
+                playEmergencySynthTone(req.kind, gain)
+            } finally {
+                abandonAlertAudioFocus(focusToken)
+            }
             return
         }
 
+        val focusToken = acquireAlertAudioFocus()
         activePlayer = player
         try {
             player.setVolume(gain, gain)
@@ -262,6 +270,7 @@ class AlertSoundQueuePlayer(private val context: Context) {
         } finally {
             activePlayer = null
             runCatching { player.release() }
+            abandonAlertAudioFocus(focusToken)
             // Immediately re-preload next instance so subsequent alert starts instantaneously
             scope.launch {
                 val refreshed = createPreparedPlayer(req.kind, req.customUrl)
@@ -280,13 +289,50 @@ class AlertSoundQueuePlayer(private val context: Context) {
         }
     }
 
+    private fun acquireAlertAudioFocus(): Any? {
+        val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return null
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val focusAttrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(focusAttrs)
+                    .setWillPauseWhenDucked(false)
+                    .build()
+                am.requestAudioFocus(req)
+                req
+            } else {
+                @Suppress("DEPRECATION")
+                val listener = AudioManager.OnAudioFocusChangeListener { }
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(listener, AudioManager.STREAM_ALARM, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                listener
+            }
+        }.getOrNull()
+    }
+
+    private fun abandonAlertAudioFocus(token: Any?) {
+        if (token == null) return
+        val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && token is AudioFocusRequest) {
+                am.abandonAudioFocusRequest(token)
+            } else if (token is AudioManager.OnAudioFocusChangeListener) {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(token)
+            }
+        }
+    }
+
     private suspend fun createPreparedPlayer(
         kind: AlertSoundKind,
         customUrl: String
     ): Pair<MediaPlayer?, String> = withContext(Dispatchers.IO) {
         val attrs = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_ALARM)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()
 
         // 1. Optional admin-replaced remote audio URL (cached to internal files dir)

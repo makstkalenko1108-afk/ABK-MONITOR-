@@ -66,7 +66,6 @@ import com.example.data.model.ActiveRegionAlertRecord
 import com.example.data.model.AirAlertConfigHistoryEntry
 import com.example.data.model.AirAlertSystemConfig
 import com.example.data.model.AlertAudioDiagnosticLog
-import com.example.data.model.AlertChannelConfig
 import com.example.data.model.AlertHistoryEntry
 import com.example.data.model.AlertRegionKind
 import com.example.data.model.AlertReviewItem
@@ -101,7 +100,7 @@ fun AdminAlertsPanel(
     syncHealth: AlertSyncHealth,
     audioDiagnostics: List<AlertAudioDiagnosticLog>,
     onSyncNow: () -> Unit,
-    onManualSetAlert: (String, AlertRegionKind, String, String, String?, Boolean) -> Unit,
+    onManualSetAlert: (String, AlertRegionKind, String, String, String?, Boolean, com.example.data.model.AirAlertLevel) -> Unit,
     onUpdateConfig: (AirAlertSystemConfig, String) -> Unit,
     onRollbackConfig: (AirAlertConfigHistoryEntry) -> Unit,
     onAddAlias: (String, String) -> Unit,
@@ -112,10 +111,6 @@ fun AdminAlertsPanel(
 ) {
     val context = LocalContext.current
     val analytics = remember(history) { AlertMessageParser.computeAlertAnalytics(history) }
-
-    var newChannelUsername by remember { mutableStateOf("") }
-    var newChannelTitle by remember { mutableStateOf("") }
-    var newChannelPriority by remember { mutableStateOf("80") }
 
     var newAliasWord by remember { mutableStateOf("") }
     var newAliasTargetId by remember { mutableStateOf("kyiv_city") }
@@ -134,6 +129,9 @@ fun AdminAlertsPanel(
 
     val colorPresets = remember {
         listOf("#E11D48" to "Червоний", "#DC2626" to "Алий", "#EA580C" to "Оранж.", "#BE123C" to "Рубін")
+    }
+    val yellowPresets = remember {
+        listOf("#F59E0B" to "Янтар", "#EAB308" to "Жовтий", "#FACC15" to "Світло-жовт.", "#D97706" to "Охра")
     }
 
     LazyColumn(
@@ -214,6 +212,7 @@ fun AdminAlertsPanel(
                 quickRegions.forEach { (key, kind, label) ->
                     val rec = alerts[key]
                     val isActive = rec?.active == true
+                    val isYellow = isActive && rec.alertLevel == com.example.data.model.AirAlertLevel.YELLOW
                     val oblastId = if (kind == AlertRegionKind.RAION) "kyiv_oblast" else key
                     val raionId = if (kind == AlertRegionKind.RAION) key else null
                     Row(
@@ -226,22 +225,46 @@ fun AdminAlertsPanel(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(label, style = MaterialTheme.typography.bodySmall, color = TextPrimary, fontWeight = FontWeight.SemiBold)
                             Text(
-                                text = if (isActive) "ТРИВОГА • ${rec?.sourceChannel.orEmpty()}" else "Чисто",
+                                text = when {
+                                    isYellow -> "ЖОВТА • ${rec.sourceChannel}"
+                                    isActive -> "ЧЕРВОНА • ${rec.sourceChannel}"
+                                    else -> "Чисто"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (isActive) ThreatBallisticRed else RadarGreen
+                                color = when {
+                                    isYellow -> ThreatUavAmber
+                                    isActive -> ThreatBallisticRed
+                                    else -> RadarGreen
+                                }
                             )
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             OutlinedButton(
-                                onClick = { onManualSetAlert(key, kind, label, oblastId, raionId, true) },
+                                onClick = {
+                                    onManualSetAlert(key, kind, label, oblastId, raionId, true, com.example.data.model.AirAlertLevel.YELLOW)
+                                },
+                                border = BorderStroke(1.dp, ThreatUavAmber.copy(alpha = 0.7f)),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("admin_manual_yellow_$key")
+                            ) { Text("Жовта", color = ThreatUavAmber, style = MaterialTheme.typography.labelSmall) }
+                            OutlinedButton(
+                                onClick = {
+                                    onManualSetAlert(key, kind, label, oblastId, raionId, true, com.example.data.model.AirAlertLevel.RED)
+                                },
                                 border = BorderStroke(1.dp, ThreatBallisticRed.copy(alpha = 0.65f)),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
                                     .testTag("admin_manual_start_$key")
-                            ) { Text("Трив.", color = ThreatBallisticRed, style = MaterialTheme.typography.labelSmall) }
+                            ) { Text("Черв.", color = ThreatBallisticRed, style = MaterialTheme.typography.labelSmall) }
                             OutlinedButton(
-                                onClick = { onManualSetAlert(key, kind, label, oblastId, raionId, false) },
+                                onClick = {
+                                    onManualSetAlert(key, kind, label, oblastId, raionId, false, com.example.data.model.AirAlertLevel.RED)
+                                },
                                 border = BorderStroke(1.dp, RadarGreen.copy(alpha = 0.65f)),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
                                     .testTag("admin_manual_clear_$key")
@@ -252,92 +275,37 @@ fun AdminAlertsPanel(
             }
         }
 
-        // 3. Telegram Alert Channels & Priorities
+        // 3. API-only Alert Source Status (Telegram alert scraping disabled)
         item {
-            AlertAdminCard("Telegram-канали тривог та пріоритет") {
-                config.channels.sortedByDescending { it.priority }.forEach { ch ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("@${ch.username} • ${ch.title}", style = MaterialTheme.typography.bodySmall, color = TextPrimary)
-                            Text("Пріоритет: ${ch.priority}", style = MaterialTheme.typography.labelSmall, color = RadarCyan)
-                        }
-                        Switch(
-                            checked = ch.enabled,
-                            onCheckedChange = { enabled ->
-                                val next = config.channels.map { if (it.username == ch.username) it.copy(enabled = enabled) else it }
-                                onUpdateConfig(config.copy(channels = next), "Канал @${ch.username}: ${if (enabled) "увімк." else "вимк."}")
-                            }
-                        )
-                        IconButton(
-                            onClick = {
-                                val next = config.channels.filterNot { it.username == ch.username }
-                                onUpdateConfig(config.copy(channels = next), "Видалено канал тривог @${ch.username}")
-                            },
-                            modifier = Modifier.minimumInteractiveComponentSize()
-                        ) {
-                            Icon(Icons.Default.DeleteOutline, contentDescription = "Видалити канал", tint = ThreatBallisticRed)
-                        }
-                    }
-                }
-                HorizontalDivider(color = RadarBorderSubtle.copy(alpha = 0.4f), modifier = Modifier.padding(vertical = 6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    OutlinedTextField(
-                        value = newChannelUsername,
-                        onValueChange = { newChannelUsername = it.removePrefix("@").trim() },
-                        label = { Text("@username") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = newChannelPriority,
-                        onValueChange = { newChannelPriority = it.filter(Char::isDigit).take(3) },
-                        label = { Text("Пріор.") },
-                        singleLine = true,
-                        modifier = Modifier.width(78.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.height(6.dp))
-                OutlinedTextField(
-                    value = newChannelTitle,
-                    onValueChange = { newChannelTitle = it },
-                    label = { Text("Назва каналу") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Button(
-                    onClick = {
-                        val u = newChannelUsername.trim()
-                        if (u.isNotEmpty()) {
-                            val pr = newChannelPriority.toIntOrNull()?.coerceIn(1, 999) ?: 50
-                            val t = newChannelTitle.trim().ifBlank { u }
-                            val updated = config.channels.filterNot { it.username.equals(u, ignoreCase = true) } +
-                                AlertChannelConfig(u, t, pr, enabled = true)
-                            onUpdateConfig(config.copy(channels = updated), "Додано канал тривог @$u (пріоритет $pr)")
-                            newChannelUsername = ""
-                            newChannelTitle = ""
-                        }
-                    },
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("admin_alerts_add_channel_btn")
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Додати канал")
-                }
-                Spacer(modifier = Modifier.height(6.dp))
+            val hasToken = remember {
+                val raw = com.example.BuildConfig.ALERTS_IN_UA_TOKEN.trim()
+                raw.isNotBlank() && !raw.contains("DEFAULT_VALUE") && !raw.contains("YOUR_")
+            }
+            AlertAdminCard("Джерело тривог: лише API") {
                 Text(
-                    text = "Серверні токени Telegram зберігаються виключно на бекенді — клієнтський APK не містить жодних токенів.",
+                    text = if (hasToken) {
+                        "Основне джерело: alerts.in.ua v1 API (токен налаштовано у Secrets)"
+                    } else {
+                        "Основне джерело: UkraineAlarm API (Ubilling, без ключа). Для прямого доступу додайте ALERTS_IN_UA_TOKEN у Secrets."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (hasToken) RadarGreen else ThreatUavAmber,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Telegram-канали більше не використовуються для вмикання або вимикання зон тривоги — статуси районів та областей надходять виключно з API (підтримка жовтої та червоної тривог).",
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary
                 )
+                if (!syncHealth.lastError.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Попередження API: ${syncHealth.lastError}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ThreatUavAmber
+                    )
+                }
             }
         }
 
@@ -400,7 +368,7 @@ fun AdminAlertsPanel(
         // 5. Color, Opacity, Thresholds & Sound URLs
         item {
             AlertAdminCard("Вигляд заливки, пороги та власні звуки") {
-                Text("Колір тривоги на мапі", style = MaterialTheme.typography.labelMedium, color = TextPrimary)
+                Text("Колір червоної тривоги (ракетна)", style = MaterialTheme.typography.labelMedium, color = TextPrimary)
                 Spacer(modifier = Modifier.height(4.dp))
                 Row(
                     modifier = Modifier
@@ -412,7 +380,26 @@ fun AdminAlertsPanel(
                         FilterChip(
                             selected = config.fillColorHex.equals(hex, ignoreCase = true),
                             onClick = {
-                                onUpdateConfig(config.copy(fillColorHex = hex), "Колір тривоги: $label ($hex)")
+                                onUpdateConfig(config.copy(fillColorHex = hex), "Колір червоної тривоги: $label ($hex)")
+                            },
+                            label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text("Колір жовтої тривоги (дрони)", style = MaterialTheme.typography.labelMedium, color = TextPrimary)
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    yellowPresets.forEach { (hex, label) ->
+                        FilterChip(
+                            selected = config.yellowFillColorHex.equals(hex, ignoreCase = true),
+                            onClick = {
+                                onUpdateConfig(config.copy(yellowFillColorHex = hex), "Колір жовтої тривоги: $label ($hex)")
                             },
                             label = { Text(label, style = MaterialTheme.typography.labelSmall) }
                         )

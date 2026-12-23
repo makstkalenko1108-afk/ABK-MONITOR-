@@ -1433,6 +1433,86 @@ class TargetGeoParserTest {
         assertTrue(clamped.exitedBorder)
         assertTrue(UkrainianHighwaysData.isInsideUkraineBounds(clamped.coord))
     }
+
+    @Test
+    fun expandedGeoNamesGazetteerLoadsFastAndResolvesRealVillages() {
+        assertTrue(
+            "Expected >= 25,000 real Ukrainian settlements, got ${CityGazetteerData.cities.size}",
+            CityGazetteerData.cities.size >= 25_000
+        )
+        val dniproVillage = TargetGeoParser.parseMessage(
+            id = "gn_v1",
+            channelUsername = "kpszsu",
+            channelTitle = "ПС ЗСУ",
+            regionHint = "dnipro",
+            rawText = "БпЛА над Кисличувата",
+            timestampMillis = 1_700_000_000_000L
+        )
+        assertEquals("dnipro", dniproVillage.oblastId)
+        assertNotNull(dniproVillage.cityId)
+        assertNotNull(dniproVillage.coordinate)
+    }
+
+    @Test
+    fun massAttackKeepsNearbyWaveTracksSeparateAndRespectsApiOnlyAlerts() {
+        val now = 1_700_000_000_000L
+        val uavBrovary = TargetGeoParser.parseMessage(
+            id = "ma_1",
+            channelUsername = "kpszsu",
+            channelTitle = "ПС ЗСУ",
+            regionHint = "kyiv_oblast",
+            rawText = "БпЛА над Броварами, курс на захід",
+            timestampMillis = now - 30_000L
+        )
+        val uavBoryspil = TargetGeoParser.parseMessage(
+            id = "ma_2",
+            channelUsername = "vanek_nikolaev",
+            channelTitle = "Vanek",
+            regionHint = "kyiv_oblast",
+            rawText = "БпЛА над Борисполем, курс на схід",
+            timestampMillis = now - 20_000L
+        )
+        val tgAlert = TargetGeoParser.parseMessage(
+            id = "tg_alert_only",
+            channelUsername = "ukrainealarmsignal",
+            channelTitle = "UkraineAlarmSignal",
+            regionHint = null,
+            rawText = "🔴 Повітряна тривога в Одеській області",
+            timestampMillis = now - 10_000L
+        )
+        val apiAlert = com.example.data.model.LiveRegionAlert(
+            raionId = null,
+            oblastId = "sumy",
+            regionName = "Сумська область",
+            startedAtMillis = now - 600_000L,
+            threatType = ThreatType.AIR_ALERT
+        )
+        val tgClearSumy = TargetGeoParser.parseMessage(
+            id = "tg_clear_sumy",
+            channelUsername = "ukrainealarmsignal",
+            channelTitle = "UkraineAlarmSignal",
+            regionHint = null,
+            rawText = "🟢 Відбій повітряної тривоги: Сумська область",
+            timestampMillis = now - 5_000L
+        )
+
+        val fusion = TargetGeoParser.fuseTargets(
+            messages = listOf(uavBrovary, uavBoryspil, tgAlert, tgClearSumy),
+            channelWeights = mapOf("kpszsu" to 1.8f, "vanek_nikolaev" to 1.6f, "ukrainealarmsignal" to 2.5f),
+            nowMillis = now,
+            retentionMinutes = 35,
+            liveAlerts = listOf(apiAlert),
+            alertAuthoritativeChannels = emptySet(),
+            enableTelegramAlertParsing = false
+        )
+
+        // Brovary and Boryspil (~21 km apart, opposite headings) must stay 2 separate tracks
+        assertEquals(2, fusion.targets.size)
+        // Telegram alert must NOT turn Odesa ON when enableTelegramAlertParsing = false
+        assertEquals(RegionAlertState.CLEAR, fusion.oblastStatuses["odesa"]?.alertState)
+        // Telegram ALL_CLEAR must NOT clear API-provided Sumy alert
+        assertEquals(RegionAlertState.CRITICAL, fusion.oblastStatuses["sumy"]?.alertState)
+    }
 }
 
 

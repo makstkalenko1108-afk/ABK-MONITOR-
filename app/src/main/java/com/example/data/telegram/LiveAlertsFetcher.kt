@@ -5,6 +5,7 @@ import com.example.data.geo.OblastBoundary
 import com.example.data.geo.OblastPolygonsData
 import com.example.data.geo.RaionBoundariesData
 import com.example.data.geo.RaionBoundary
+import com.example.data.model.AirAlertLevel
 import com.example.data.model.LiveRegionAlert
 import com.example.data.model.ThreatType
 import kotlinx.coroutines.Dispatchers
@@ -78,8 +79,38 @@ class LiveAlertsFetcher(
                 val startedIso = str("started_at").ifBlank { str("updated_at") }
                 val startedAt = parseTimestamp(startedIso) ?: nowMillis
                 val alertType = str("alert_type").lowercase(Locale.ROOT)
+                val notes = str("notes").lowercase(Locale.ROOT)
+                val rawLevel = str("alert_level").ifBlank { str("level") }.lowercase(Locale.ROOT)
+                val levelsArr = (item["active_alert_levels"] as? JsonArray)
+                    ?: (item["activeAlertLevels"] as? JsonArray)
+                val levelTokens = levelsArr?.mapNotNull { el ->
+                    runCatching {
+                        when (el) {
+                            is JsonObject -> el["alertLevel"]?.jsonPrimitive?.contentOrNull
+                                ?: el["level"]?.jsonPrimitive?.contentOrNull
+                            else -> el.jsonPrimitive.contentOrNull
+                        }
+                    }.getOrNull()?.lowercase(Locale.ROOT)
+                }.orEmpty()
+                val threatsArr = item["threats"] as? JsonArray
+                val threatTokens = threatsArr?.mapNotNull { el ->
+                    runCatching {
+                        when (el) {
+                            is JsonObject -> el["threat_type"]?.jsonPrimitive?.contentOrNull
+                                ?: el["type"]?.jsonPrimitive?.contentOrNull
+                            else -> el.jsonPrimitive.contentOrNull
+                        }
+                    }.getOrNull()?.lowercase(Locale.ROOT)
+                }.orEmpty()
+                val resolvedLevel = resolveAlertLevel(
+                    rawLevel = rawLevel,
+                    levelTokens = levelTokens,
+                    threatTokens = threatTokens,
+                    notes = notes
+                )
                 val threat = when {
                     alertType.contains("artillery") || alertType.contains("urban") -> ThreatType.CAB_GLIDE_BOMB
+                    resolvedLevel == AirAlertLevel.YELLOW -> ThreatType.UAV
                     else -> ThreatType.AIR_ALERT
                 }
 
@@ -99,7 +130,8 @@ class LiveAlertsFetcher(
                         oblastId = "kyiv_city",
                         regionName = "м. Київ",
                         startedAtMillis = startedAt,
-                        threatType = threat
+                        threatType = threat,
+                        alertLevel = resolvedLevel
                     )
                     locationType == "oblast" -> {
                         val ob = matchOblast(lowerTitle) ?: matchOblast(lowerOblast)
@@ -109,7 +141,8 @@ class LiveAlertsFetcher(
                                 oblastId = it.id,
                                 regionName = it.nameUk,
                                 startedAtMillis = startedAt,
-                                threatType = threat
+                                threatType = threat,
+                                alertLevel = resolvedLevel
                             )
                         }
                     }
@@ -123,7 +156,8 @@ class LiveAlertsFetcher(
                                 oblastId = it.oblastId,
                                 regionName = it.nameUk,
                                 startedAtMillis = startedAt,
-                                threatType = threat
+                                threatType = threat,
+                                alertLevel = resolvedLevel
                             )
                         }
                     }
@@ -140,7 +174,8 @@ class LiveAlertsFetcher(
                                 oblastId = matched.oblastId,
                                 regionName = matched.nameUk,
                                 startedAtMillis = startedAt,
-                                threatType = threat
+                                threatType = threat,
+                                alertLevel = resolvedLevel
                             )
                         } else if (lowerTitle.contains("севастоп") || lowerTitle.contains("крим") || lowerTitle.contains("крым")) {
                             LiveRegionAlert(
@@ -148,7 +183,8 @@ class LiveAlertsFetcher(
                                 oblastId = "crimea",
                                 regionName = title,
                                 startedAtMillis = startedAt,
-                                threatType = threat
+                                threatType = threat,
+                                alertLevel = resolvedLevel
                             )
                         } else null
                     }
@@ -160,7 +196,8 @@ class LiveAlertsFetcher(
                                 oblastId = it.id,
                                 regionName = it.nameUk,
                                 startedAtMillis = startedAt,
-                                threatType = threat
+                                threatType = threat,
+                                alertLevel = resolvedLevel
                             )
                         }
                     }
@@ -169,12 +206,57 @@ class LiveAlertsFetcher(
                 if (alert != null) {
                     val key = alert.raionId ?: alert.oblastId ?: continue
                     val existing = dedup[key]
-                    if (existing == null || alert.startedAtMillis < existing.startedAtMillis) {
+                    if (existing == null) {
                         dedup[key] = alert
+                    } else {
+                        val mergedLevel = if (existing.alertLevel == AirAlertLevel.RED || alert.alertLevel == AirAlertLevel.RED) {
+                            AirAlertLevel.RED
+                        } else AirAlertLevel.YELLOW
+                        val mergedThreat = if (mergedLevel == AirAlertLevel.RED && existing.threatType == ThreatType.UAV) {
+                            alert.threatType
+                        } else existing.threatType
+                        val earlierStart = minOf(existing.startedAtMillis, alert.startedAtMillis)
+                        dedup[key] = existing.copy(
+                            startedAtMillis = earlierStart,
+                            alertLevel = mergedLevel,
+                            threatType = mergedThreat
+                        )
                     }
                 }
             }
             return dedup.values.toList()
+        }
+
+        private fun resolveAlertLevel(
+            rawLevel: String,
+            levelTokens: List<String>,
+            threatTokens: List<String>,
+            notes: String
+        ): AirAlertLevel {
+            when (rawLevel) {
+                "yellow", "y", "2" -> return AirAlertLevel.YELLOW
+                "red", "r", "3" -> return AirAlertLevel.RED
+            }
+            if (levelTokens.isNotEmpty()) {
+                if (levelTokens.any { it.contains("red") || it == "r" }) return AirAlertLevel.RED
+                if (levelTokens.any { it.contains("yellow") || it == "y" }) return AirAlertLevel.YELLOW
+            }
+            if (threatTokens.isNotEmpty()) {
+                val hasSevere = threatTokens.any {
+                    it.contains("missile") || it.contains("ballist") || it.contains("artillery") ||
+                        it.contains("rocket") || it.contains("nuclear") || it.contains("chemical")
+                }
+                val hasUav = threatTokens.any { it.contains("uav") || it.contains("drone") || it.contains("shahed") }
+                if (!hasSevere && hasUav) return AirAlertLevel.YELLOW
+            }
+            if (notes.isNotBlank()) {
+                val mentionsYellow = notes.contains("жовт") || notes.contains("жёлт") ||
+                    notes.contains("дронов") || notes.contains("бпла") || notes.contains("підвищен")
+                val mentionsSevere = notes.contains("червон") || notes.contains("красн") ||
+                    notes.contains("ракет") || notes.contains("баліст") || notes.contains("баллист")
+                if (mentionsYellow && !mentionsSevere) return AirAlertLevel.YELLOW
+            }
+            return AirAlertLevel.RED
         }
 
         private fun matchRaion(lowerName: String, oblastHintId: String? = null): RaionBoundary? {
@@ -368,10 +450,25 @@ class LiveAlertsFetcher(
             val startIso = firstAlert?.optString("startDate") ?: item.optString("lastUpdate")
             val startedAt = parseTimestamp(startIso) ?: now
             val alertTypeStr = firstAlert?.optString("alertType", "").orEmpty().lowercase(Locale.ROOT)
-            val threat = if (alertTypeStr.contains("artillery") || alertTypeStr.contains("urban")) {
-                ThreatType.CAB_GLIDE_BOMB
-            } else {
-                ThreatType.AIR_ALERT
+            val rawLvl = item.optString("alertLevel", "")
+                .ifBlank { firstAlert?.optString("alertLevel", "").orEmpty() }
+                .lowercase(Locale.ROOT)
+            val levelArr = item.optJSONArray("activeAlertLevels")
+            val levelTokens = buildList {
+                if (levelArr != null) {
+                    for (j in 0 until levelArr.length()) {
+                        val obj = levelArr.optJSONObject(j)
+                        val lv = obj?.optString("alertLevel", "")
+                            ?: levelArr.optString(j, "")
+                        if (lv.isNotBlank()) add(lv.lowercase(Locale.ROOT))
+                    }
+                }
+            }
+            val alertLevel = resolveAlertLevel(rawLvl, levelTokens, emptyList(), "")
+            val threat = when {
+                alertTypeStr.contains("artillery") || alertTypeStr.contains("urban") -> ThreatType.CAB_GLIDE_BOMB
+                alertLevel == AirAlertLevel.YELLOW -> ThreatType.UAV
+                else -> ThreatType.AIR_ALERT
             }
 
             val lowerName = regionName.lowercase(Locale.ROOT)
@@ -388,7 +485,8 @@ class LiveAlertsFetcher(
                             oblastId = matchedRaion.oblastId,
                             regionName = regionName,
                             startedAtMillis = startedAt,
-                            threatType = threat
+                            threatType = threat,
+                            alertLevel = alertLevel
                         )
                     )
                 }
@@ -401,7 +499,8 @@ class LiveAlertsFetcher(
                             oblastId = matchedOblast.id,
                             regionName = regionName,
                             startedAtMillis = startedAt,
-                            threatType = threat
+                            threatType = threat,
+                            alertLevel = alertLevel
                         )
                     )
                 }

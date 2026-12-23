@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.example.R
 import com.example.data.model.ActiveRegionAlertRecord
+import com.example.data.model.AirAlertLevel
 import com.example.data.model.AirAlertSystemConfig
 import com.example.data.model.AlertHistoryEntry
 import com.example.data.model.AlertRegionKind
@@ -73,6 +74,8 @@ class CloudAlertsRepository(
                     val obId = doc.getString("oblastId").orEmpty().ifBlank { return@forEach }
                     val rId = doc.getString("raionId")?.takeIf { it.isNotBlank() }
                     val active = doc.getBoolean("active") ?: false
+                    val levelRaw = doc.getString("alertLevel").orEmpty()
+                    val alertLevel = AirAlertLevel.entries.firstOrNull { it.name == levelRaw } ?: AirAlertLevel.RED
                     val startedMs = (doc.get("startedAtMillis") as? Number)?.toLong() ?: 0L
                     val endedMs = (doc.get("endedAtMillis") as? Number)?.toLong()
                     val source = doc.getString("sourceChannel").orEmpty().ifBlank { "telegram" }
@@ -89,6 +92,7 @@ class CloudAlertsRepository(
                         oblastId = obId,
                         raionId = rId,
                         active = active,
+                        alertLevel = alertLevel,
                         startedAtMillis = startedMs,
                         endedAtMillis = endedMs,
                         sourceChannel = source,
@@ -186,6 +190,7 @@ class CloudAlertsRepository(
             "oblastId" to record.oblastId.take(64),
             "raionId" to record.raionId?.take(64),
             "active" to record.active,
+            "alertLevel" to record.alertLevel.name,
             "startedAtMillis" to record.startedAtMillis.coerceAtLeast(0L),
             "endedAtMillis" to record.endedAtMillis?.coerceAtLeast(0L),
             "sourceChannel" to record.sourceChannel.take(64).ifBlank { "telegram" },

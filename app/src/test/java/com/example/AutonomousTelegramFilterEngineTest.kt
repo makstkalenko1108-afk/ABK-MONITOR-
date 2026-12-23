@@ -176,7 +176,7 @@ class AutonomousTelegramFilterEngineTest {
         val etryvogaChannel = com.example.data.telegram.DefaultChannelsCatalog.builtInChannels
             .firstOrNull { it.username == "ukrainealarmsignal" }
         assertNotNull("Expected @UkraineAlarmSignal in built-in catalog", etryvogaChannel)
-        assertTrue(etryvogaChannel!!.isEnabled)
+        org.junit.Assert.assertFalse("Telegram alert channel disabled in API-only alert mode", etryvogaChannel!!.isEnabled)
         assertTrue(AutonomousTelegramFilterEngine.popularChannelUsernames.contains("ukrainealarmsignal"))
 
         val multiLineAlert = """

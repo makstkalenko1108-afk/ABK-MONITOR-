@@ -304,6 +304,7 @@ fun RadarMapCanvas(
     onMapTilerStatusChanged: (MapTilerStatus) -> Unit = {},
     airAlerts: Map<String, com.example.data.model.ActiveRegionAlertRecord> = emptyMap(),
     alertFillColorHex: String = "#E11D48",
+    yellowAlertFillColorHex: String = "#F59E0B",
     alertFillOpacity: Float = 0.24f,
     isAlertSourceStale: Boolean = false,
     modifier: Modifier = Modifier
@@ -494,7 +495,7 @@ fun RadarMapCanvas(
             }
 
             val cityLabels = CityGazetteerData.cities
-                .filter { it.oblastId != "kyiv_city" || it.id == "kyiv" }
+                .filter { (it.oblastId != "kyiv_city" || it.id == "kyiv") && !it.id.startsWith("gn_") }
                 .sortedBy { it.tier.ordinal }
                 .map { c ->
                     PreparedCityLabel(
@@ -1351,31 +1352,50 @@ fun RadarMapCanvas(
                 }
 
                 val independentAlertColor = parseHexAlertColor(alertFillColorHex)
+                val yellowAlertColor = parseHexAlertColor(yellowAlertFillColorHex)
                 val independentBaseAlpha = alertFillOpacity.coerceIn(0.08f, 0.65f)
                 val activeAlertsList = airAlerts.values.filter { it.active }
-                val activeOblastWideIds = activeAlertsList.filter { it.raionId == null }.map { it.oblastId }.toSet()
-                val activeRaionAlertIds = activeAlertsList.mapNotNull { it.raionId }.toSet()
+                val oblastWideLevels = HashMap<String, com.example.data.model.AirAlertLevel>()
+                val raionLevels = HashMap<String, com.example.data.model.AirAlertLevel>()
+                activeAlertsList.forEach { rec ->
+                    if (rec.raionId == null) {
+                        val cur = oblastWideLevels[rec.oblastId]
+                        if (cur == null || rec.alertLevel == com.example.data.model.AirAlertLevel.RED) {
+                            oblastWideLevels[rec.oblastId] = rec.alertLevel
+                        }
+                    } else {
+                        val cur = raionLevels[rec.raionId]
+                        if (cur == null || rec.alertLevel == com.example.data.model.AirAlertLevel.RED) {
+                            raionLevels[rec.raionId] = rec.alertLevel
+                        }
+                    }
+                }
+                fun alertColorFor(level: com.example.data.model.AirAlertLevel?): Color {
+                    return if (level == com.example.data.model.AirAlertLevel.YELLOW) yellowAlertColor else independentAlertColor
+                }
                 val hasActiveAirAlerts = activeAlertsList.isNotEmpty()
                 val staleHatchColor = Color(0xFFF59E0B).copy(alpha = if (isLight) 0.42f else 0.34f)
 
-                // 5. Independent Oblast Alert Fills (kyiv_city is ALWAYS unified; targets do NOT activate alert fill!)
-                if (layers.showAlertFills || selectedOblastId != null || hasActiveAirAlerts) {
+                // 5. Independent Oblast Alert Fills (always ON; kyiv_city is unified; targets do NOT activate alert fill!)
+                run {
                     geo.oblasts.forEach { po ->
                         if (!vp.overlaps(po.bounds)) return@forEach
                         val obId = po.oblast.id
                         val isSelected = obId == selectedOblastId
-                        val isOblastWideAlert = obId in activeOblastWideIds
+                        val obLevel = oblastWideLevels[obId]
+                        val isOblastWideAlert = obLevel != null
                         val renderOblastAlert = !layers.showRaionBorders || obId == "kyiv_city" || isOblastWideAlert
+                        val obAlertColor = alertColorFor(obLevel)
                         val baseFill = when {
-                            layers.showAlertFills && renderOblastAlert && isOblastWideAlert ->
-                                independentAlertColor.copy(alpha = independentBaseAlpha)
+                            renderOblastAlert && isOblastWideAlert ->
+                                obAlertColor.copy(alpha = if (obLevel == com.example.data.model.AirAlertLevel.YELLOW) (independentBaseAlpha * 0.92f).coerceIn(0.10f, 0.55f) else independentBaseAlpha)
                             isSelected -> RadarAmber.copy(alpha = 0.22f)
                             else -> Color.Transparent
                         }
                         if (baseFill != Color.Transparent) {
                             val finalColor = if (isSelected) baseFill else baseFill.copy(alpha = baseFill.alpha * fillAlphaScale)
                             drawPath(path = po.path, color = finalColor)
-                            if (layers.showAlertFills && isOblastWideAlert && isAlertSourceStale && !isSelected) {
+                            if (isOblastWideAlert && isAlertSourceStale && !isSelected) {
                                 drawStaleAlertHatching(po.path, po.bounds, staleHatchColor, invScale)
                             }
                         }
@@ -1389,14 +1409,23 @@ fun RadarMapCanvas(
                         if (!vp.overlaps(pr.bounds)) return@forEach
                         val isSelected = pr.raion.id == selectedRaionId
                         val isWatchlisted = watchlistKeys.contains("raion:${pr.raion.id}")
-                        val isRaionAlertActive = pr.raion.id in activeRaionAlertIds
-                        val isParentOblastAlert = pr.raion.oblastId in activeOblastWideIds
-                        val showAlertOnRaion = layers.showAlertFills && (isRaionAlertActive || isParentOblastAlert)
+                        val rLevel = raionLevels[pr.raion.id]
+                        val pLevel = oblastWideLevels[pr.raion.oblastId]
+                        val isRaionAlertActive = rLevel != null
+                        val isParentOblastAlert = pLevel != null
+                        val effectiveRaionLevel = when {
+                            rLevel == com.example.data.model.AirAlertLevel.RED || pLevel == com.example.data.model.AirAlertLevel.RED -> com.example.data.model.AirAlertLevel.RED
+                            rLevel != null -> rLevel
+                            else -> pLevel
+                        }
+                        val showAlertOnRaion = isRaionAlertActive || isParentOblastAlert
+                        val rAlertColor = alertColorFor(effectiveRaionLevel)
 
                         if (showAlertOnRaion || isSelected) {
                             val baseRFill = when {
                                 isSelected -> RadarAmber.copy(alpha = 0.24f)
-                                isRaionAlertActive -> independentAlertColor.copy(alpha = independentBaseAlpha)
+                                isRaionAlertActive && (pLevel == null || effectiveRaionLevel != pLevel) ->
+                                    rAlertColor.copy(alpha = if (effectiveRaionLevel == com.example.data.model.AirAlertLevel.YELLOW) (independentBaseAlpha * 0.92f).coerceIn(0.10f, 0.55f) else independentBaseAlpha)
                                 else -> Color.Transparent // parent oblast fill already covers it cleanly without double-alpha
                             }
                             if (baseRFill != Color.Transparent) {
@@ -1416,15 +1445,15 @@ fun RadarMapCanvas(
                             isHomeRaion && !showAlertOnRaion -> RadarGreen
                             isWatchlisted -> RadarCyan
                             showAlertOnRaion && isAlertSourceStale -> Color(0xDDF59E0B)
-                            isRaionAlertActive && layers.showAlertFills -> independentAlertColor.copy(alpha = 0.92f)
-                            isParentOblastAlert && layers.showAlertFills -> independentAlertColor.copy(alpha = 0.45f)
+                            isRaionAlertActive -> rAlertColor.copy(alpha = 0.92f)
+                            isParentOblastAlert -> alertColorFor(pLevel).copy(alpha = 0.45f)
                             else -> baseRaionStroke.copy(alpha = neutralAlpha)
                         }
                         val strokeW = when {
                             isSelected || isHomeRaion -> 2.3f
                             isWatchlisted -> 1.8f
-                            isRaionAlertActive && layers.showAlertFills -> 1.9f
-                            isParentOblastAlert && layers.showAlertFills -> 1.0f
+                            isRaionAlertActive -> 1.9f
+                            isParentOblastAlert -> 1.0f
                             else -> 0.88f
                         }
                         drawPath(
@@ -1442,12 +1471,13 @@ fun RadarMapCanvas(
                         if (!vp.overlaps(po.bounds)) return@forEach
                         val isSelected = po.oblast.id == selectedOblastId
                         val isWatchlisted = watchlistKeys.contains("oblast:${po.oblast.id}")
-                        val isObAlert = layers.showAlertFills && po.oblast.id in activeOblastWideIds
+                        val obLevel = oblastWideLevels[po.oblast.id]
+                        val isObAlert = obLevel != null
                         val strokeColor = when {
                             isSelected -> RadarAmber
                             isWatchlisted -> RadarCyan
                             isObAlert && isAlertSourceStale -> Color(0xDDF59E0B)
-                            isObAlert -> independentAlertColor.copy(alpha = 0.92f)
+                            isObAlert -> alertColorFor(obLevel).copy(alpha = 0.92f)
                             else -> themeOblastStroke
                         }
                         val strokeWidth = if (isSelected) 2.6f else if (isObAlert) 2.2f else if (isWatchlisted) 2.0f else 1.45f
@@ -1576,7 +1606,7 @@ fun RadarMapCanvas(
                         val centerScreen = proj.toScreen(po.center)
                         if (!isInsideCanvas(centerScreen, size)) return@forEach
                         val status = regionStatuses[po.oblast.id]
-                        val labelColor = when (if (layers.showAlertFills) status?.alertState else null) {
+                        val labelColor = when (status?.alertState) {
                             RegionAlertState.CRITICAL -> if (isLight) Color(0xFF9F1239) else Color(0xFFFFC1CB).copy(alpha = 0.62f)
                             RegionAlertState.WARNING -> if (isLight) Color(0xFF92400E) else Color(0xFFFDE68A).copy(alpha = 0.60f)
                             RegionAlertState.WATCH -> if (isLight) Color(0xFF0369A1) else RadarCyan.copy(alpha = 0.54f)
@@ -1608,8 +1638,8 @@ fun RadarMapCanvas(
 
                     val nameColor = when {
                         pr.raion.id == selectedRaionId -> RadarAmber
-                        layers.showAlertFills && status?.alertState == RegionAlertState.CRITICAL -> if (isLight) Color(0xFF881337) else Color(0xFFD5A6AE)
-                        layers.showAlertFills && status?.alertState == RegionAlertState.WARNING -> if (isLight) Color(0xFF78350F) else Color(0xFFEBD999)
+                        status?.alertState == RegionAlertState.CRITICAL -> if (isLight) Color(0xFF881337) else Color(0xFFD5A6AE)
+                        status?.alertState == RegionAlertState.WARNING -> if (isLight) Color(0xFF78350F) else Color(0xFFEBD999)
                         isVirazh -> Color(0x996EE7B7)
                         isLight -> LightMapTextMuted.copy(alpha = 0.88f)
                         else -> TextMuted.copy(alpha = 0.85f)

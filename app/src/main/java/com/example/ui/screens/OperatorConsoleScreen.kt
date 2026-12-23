@@ -185,7 +185,7 @@ fun AdminConsoleScreen(
     alertSyncHealth: com.example.data.model.AlertSyncHealth = com.example.data.model.AlertSyncHealth(),
     alertAudioDiagnostics: List<com.example.data.model.AlertAudioDiagnosticLog> = emptyList(),
     onSyncAirAlertsNow: () -> Unit = {},
-    onManualSetRegionAlert: (String, com.example.data.model.AlertRegionKind, String, String, String?, Boolean) -> Unit = { _, _, _, _, _, _ -> },
+    onManualSetRegionAlert: (String, com.example.data.model.AlertRegionKind, String, String, String?, Boolean, com.example.data.model.AirAlertLevel) -> Unit = { _, _, _, _, _, _, _ -> },
     onUpdateAirAlertConfig: (com.example.data.model.AirAlertSystemConfig, String) -> Unit = { _, _ -> },
     onRollbackAirAlertConfig: (com.example.data.model.AirAlertConfigHistoryEntry) -> Unit = {},
     onAddAlertRegionAlias: (String, String) -> Unit = { _, _ -> },

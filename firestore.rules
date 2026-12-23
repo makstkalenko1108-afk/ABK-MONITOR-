@@ -461,6 +461,7 @@ service cloud.firestore {
              data.oblastId.size() <= 64 &&
              (!('raionId' in data) || (data.raionId is string && data.raionId.size() <= 64)) &&
              data.active is bool &&
+             (!('alertLevel' in data) || (data.alertLevel is string && data.alertLevel in ['YELLOW', 'RED'])) &&
              data.startedAtMillis is int &&
              data.startedAtMillis >= 0 &&
              (!('endedAtMillis' in data) || (data.endedAtMillis is int && data.endedAtMillis >= 0)) &&
@@ -490,7 +491,7 @@ service cloud.firestore {
                                ]) &&
                                incoming().keys().hasOnly([
                                  'regionKey', 'regionKind', 'regionName', 'oblastId', 'raionId',
-                                 'active', 'startedAtMillis', 'endedAtMillis', 'sourceChannel',
+                                 'active', 'alertLevel', 'startedAtMillis', 'endedAtMillis', 'sourceChannel',
                                  'messageText', 'publishedAtMillis', 'receivedAtMillis', 'latencyMs',
                                  'manualOverride', 'updatedByName', 'updatedAt'
                                ]) &&

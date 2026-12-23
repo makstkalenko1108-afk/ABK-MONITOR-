@@ -343,11 +343,12 @@ test("Air alerts, config & history: public read; ONLY superadmin writes; validat
   await assertFails(unauthDb.collection("alerts").doc("kyiv_city").set(alertPayload));
   await assertFails(viewerDb.collection("alerts").doc("kyiv_city").set(alertPayload));
 
-  // Superadmin writes & viewer reads live
-  await assertSucceeds(adminDb.collection("alerts").doc("kyiv_city").set(alertPayload));
+  // Superadmin writes & viewer reads live (with optional YELLOW/RED alertLevel)
+  await assertSucceeds(adminDb.collection("alerts").doc("kyiv_city").set({ ...alertPayload, alertLevel: "YELLOW" }));
+  await assertFails(adminDb.collection("alerts").doc("kyiv_city").set({ ...alertPayload, alertLevel: "PURPLE" }));
   const readAlert = await assertSucceeds(unauthDb.collection("alerts").doc("kyiv_city").get());
-  if (!readAlert.exists || readAlert.data().active !== true) {
-    throw new Error("Viewer could not read active alert");
+  if (!readAlert.exists || readAlert.data().active !== true || readAlert.data().alertLevel !== "YELLOW") {
+    throw new Error("Viewer could not read active YELLOW alert");
   }
   await assertSucceeds(unauthDb.collection("alerts").limit(200).get());
   await assertFails(unauthDb.collection("alerts").get());

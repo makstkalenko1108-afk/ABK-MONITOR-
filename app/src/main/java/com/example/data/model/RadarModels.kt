@@ -318,7 +318,8 @@ data class LiveRegionAlert(
     val oblastId: String? = null,
     val regionName: String,
     val startedAtMillis: Long = System.currentTimeMillis(),
-    val threatType: ThreatType = ThreatType.AIR_ALERT
+    val threatType: ThreatType = ThreatType.AIR_ALERT,
+    val alertLevel: AirAlertLevel = AirAlertLevel.RED
 )
 
 data class RadarTarget(

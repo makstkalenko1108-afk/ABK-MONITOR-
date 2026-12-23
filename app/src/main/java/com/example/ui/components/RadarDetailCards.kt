@@ -1406,7 +1406,9 @@ private fun IndependentAlertInfoBlock(
     testTagPrefix: String
 ) {
     val isActive = record?.active ?: fallbackActive
+    val isYellow = isActive && record?.alertLevel == com.example.data.model.AirAlertLevel.YELLOW
     val accent = when {
+        isYellow -> ThreatUavAmber
         isActive -> ThreatBallisticRed
         record?.isStale == true -> ThreatUavAmber
         else -> RadarGreen
@@ -1440,7 +1442,8 @@ private fun IndependentAlertInfoBlock(
                     )
                     Text(
                         text = when {
-                            isActive -> "ПОВІТРЯНА ТРИВОГА"
+                            isYellow -> "ЖОВТА ТРИВОГА • Дрони"
+                            isActive -> "ЧЕРВОНА ТРИВОГА • Ракетна"
                             record?.endedAtMillis != null -> "ВІДБІЙ ТРИВОГИ"
                             else -> "ТРИВОГИ НЕМАЄ"
                         },

@@ -46,7 +46,11 @@ object AutonomousTelegramFilterEngine {
     private val promoTokens = listOf(
         "збір на", "сбор на", "монобанк", "банку", "донат", "реквізит",
         "реквизит", "номер картк", "розіграш", "розыгрыш", "промокод",
-        "реклам", "ваканс", "купити", "знижк", "кешбек", "казино", "ставк"
+        "реклам", "ваканс", "купити", "знижк", "кешбек", "казино", "ставк",
+        "дякуємо ппо", "спасибо пво", "віримо в зсу", "верим в всу",
+        "тримаймося", "бережіть себе", "берегите себя",
+        "графік відключень", "график отключений", "свет отключили", "світло вимкнули",
+        "не знімайте", "не снимайте"
     )
 
     private val retrospectiveSummaryTokens = listOf(
@@ -179,7 +183,7 @@ object AutonomousTelegramFilterEngine {
     private val forwardedTokens = listOf(
         "forwarded from", "переслано от", "переслано від", "архів за", "архив за", "учора о ", "вчора о "
     )
-    private const val MAX_LIVE_TARGET_POST_AGE_MS = 45 * 60_000L
+    private const val MAX_LIVE_TARGET_POST_AGE_MS = 25 * 60_000L
 
     fun processBatch(
         posts: List<CachedPostEntity>,
@@ -230,7 +234,7 @@ object AutonomousTelegramFilterEngine {
             val isTakedown = isLiveTakedownText(previewLower)
             val isTacticalSignal = isLiveTacticalSignalText(previewLower)
             val recentSameChannel = latestActiveThreatByChannel[chKey]?.takeIf { prev ->
-                (post.timestampMillis - prev.timestampMillis) in 0L..360_000L
+                (post.timestampMillis - prev.timestampMillis) in 0L..180_000L
             }
 
             // Logical non-reply continuation: e.g. "Київ РБпЛА" followed shortly by "Троєщина", "Падає" or "Збили"

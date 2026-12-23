@@ -255,11 +255,7 @@ class RadarSettingsStore(private val context: Context) {
                 showHighways = false,
                 showApproachCorridors = false,
                 showTrajectoryVectors = prefs[Keys.LAYER_VECTORS] ?: true,
-                showAlertFills = if (prefs[Keys.MIGRATED_ALERT_FILLS_ON_V9] == true) {
-                    prefs[Keys.LAYER_ALERT_FILLS] ?: true
-                } else {
-                    true
-                },
+                showAlertFills = true,
                 showPredictionCones = prefs[Keys.LAYER_PREDICTION_CONES] ?: true,
                 isLightMapTheme = isLightAppTheme,
                 isVirazhMode = false,
@@ -618,7 +614,7 @@ class RadarSettingsStore(private val context: Context) {
                 showHighways = prefs[Keys.LAYER_HIGHWAYS] ?: false,
                 showApproachCorridors = prefs[Keys.LAYER_APPROACH_CORRIDORS] ?: false,
                 showTrajectoryVectors = prefs[Keys.LAYER_VECTORS] ?: true,
-                showAlertFills = prefs[Keys.LAYER_ALERT_FILLS] ?: false,
+                showAlertFills = true,
                 showPredictionCones = prefs[Keys.LAYER_PREDICTION_CONES] ?: true,
                 isLightMapTheme = isLight,
                 isVirazhMode = false,
@@ -640,7 +636,7 @@ class RadarSettingsStore(private val context: Context) {
             prefs[Keys.LAYER_HIGHWAYS] = next.showHighways
             prefs[Keys.LAYER_APPROACH_CORRIDORS] = next.showApproachCorridors
             prefs[Keys.LAYER_VECTORS] = next.showTrajectoryVectors
-            prefs[Keys.LAYER_ALERT_FILLS] = next.showAlertFills
+            prefs[Keys.LAYER_ALERT_FILLS] = true
             prefs[Keys.MIGRATED_NO_ALERT_FILLS_V4] = true
             prefs[Keys.LAYER_PREDICTION_CONES] = next.showPredictionCones
             prefs[Keys.LAYER_LIGHT_MAP_THEME] = next.isLightMapTheme
@@ -661,7 +657,7 @@ class RadarSettingsStore(private val context: Context) {
     suspend fun ensureOsmCartoDefaultMigration() {
         context.radarDataStore.edit { prefs ->
             if (prefs[Keys.MIGRATED_GREEN_FAST_V5] != true) {
-                prefs[Keys.LAYER_ALERT_FILLS] = false
+                prefs[Keys.LAYER_ALERT_FILLS] = true
                 prefs[Keys.REFRESH_INTERVAL] = 6
                 prefs[Keys.MIGRATED_OSM_CARTO_V2] = true
                 prefs[Keys.MIGRATED_VIRAZH_V3] = true

@@ -321,4 +321,86 @@ class AirAlertSyncEngineTest {
         val badParsed = com.example.data.telegram.LiveAlertsFetcher.parseAlertsInUaJson("""{"unexpected":1}""", baseNow)
         assertEquals(null, badParsed)
     }
+
+    @Test
+    fun yellowAndRedAlertLevelsAreParsedAndRedTakesPrecedence() {
+        val mixedJson = """
+            {
+              "alerts": [
+                {
+                  "id": 10,
+                  "location_title": "Броварський район",
+                  "location_type": "raion",
+                  "started_at": "2026-12-23T06:00:00.000Z",
+                  "alert_type": "air_raid",
+                  "alert_level": "yellow",
+                  "location_oblast": "Київська область",
+                  "location_raion": "Броварський район"
+                },
+                {
+                  "id": 11,
+                  "location_title": "м. Київ",
+                  "location_type": "city",
+                  "started_at": "2026-12-23T06:01:00.000Z",
+                  "alert_type": "air_raid",
+                  "alert_level": "yellow",
+                  "location_oblast": "м. Київ"
+                },
+                {
+                  "id": 12,
+                  "location_title": "м. Київ",
+                  "location_type": "city",
+                  "started_at": "2026-12-23T06:02:00.000Z",
+                  "alert_type": "air_raid",
+                  "alert_level": "red",
+                  "location_oblast": "м. Київ"
+                },
+                {
+                  "id": 13,
+                  "location_title": "Фастівський район",
+                  "location_type": "raion",
+                  "started_at": "2026-12-23T06:03:00.000Z",
+                  "alert_type": "air_raid",
+                  "location_oblast": "Київська область",
+                  "location_raion": "Фастівський район",
+                  "threats": [{"threat_type": "uav"}]
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val apiList = com.example.data.telegram.LiveAlertsFetcher.parseAlertsInUaJson(mixedJson, baseNow)!!
+        assertEquals(
+            com.example.data.model.AirAlertLevel.YELLOW,
+            apiList.first { it.raionId == "r_kyiv_brovary" }.alertLevel
+        )
+        assertEquals(
+            com.example.data.model.AirAlertLevel.RED,
+            apiList.first { it.oblastId == "kyiv_city" }.alertLevel
+        )
+        assertEquals(
+            com.example.data.model.AirAlertLevel.YELLOW,
+            apiList.first { it.raionId == "r_kyiv_fastiv" }.alertLevel
+        )
+
+        val tgYellow = AlertMessageParser.parseAlertMessage(
+            rawText = "🟡 Жовта тривога: дронова небезпека у Бучанському районі",
+            channelUsername = "ukrainealarmsignal",
+            publishedAtMillis = baseNow - 5000L,
+            receivedAtMillis = baseNow
+        ) as AlertParseOutcome.Events
+        assertEquals(com.example.data.model.AirAlertLevel.YELLOW, tgYellow.events.first().alertLevel)
+
+        val tgRed = AlertMessageParser.parseAlertMessage(
+            rawText = "🔴 Повітряна тривога: ракетна небезпека у Бучанському районі",
+            channelUsername = "air_alert_ua",
+            publishedAtMillis = baseNow - 2000L,
+            receivedAtMillis = baseNow
+        ) as AlertParseOutcome.Events
+        assertEquals(com.example.data.model.AirAlertLevel.RED, tgRed.events.first().alertLevel)
+
+        val deduped = AlertMessageParser.deduplicateAlertEvents(tgYellow.events + tgRed.events, windowSeconds = 90)
+        assertEquals(1, deduped.size)
+        assertEquals(com.example.data.model.AirAlertLevel.RED, deduped.first().alertLevel)
+    }
 }

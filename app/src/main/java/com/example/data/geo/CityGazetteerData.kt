@@ -465,7 +465,7 @@ object CityGazetteerData {
                     .map { it.trim() }
                     .filter { it.length >= 2 }
                     .distinct()
-                val vertices = if (tier == CityTier.VILLAGE) 10 else 14
+                val vertices = if (tier == CityTier.VILLAGE) 6 else 12
 
                 loaded.add(
                     CityBoundary(
@@ -493,23 +493,32 @@ object CityGazetteerData {
 
     val cities: List<CityBoundary> by lazy {
         val rawAll = majorCities + VillagesAndTownsData.settlements + loadFromTsv()
-        val deduped = mutableListOf<CityBoundary>()
-        val seenIds = mutableSetOf<String>()
+        val deduped = ArrayList<CityBoundary>(rawAll.size)
+        val seenIds = HashSet<String>(rawAll.size * 2)
+        val indexByRegionName = HashMap<String, MutableList<Int>>(rawAll.size * 2)
 
         for (entry in rawAll) {
             if (!seenIds.add(entry.id)) continue
-            val existingIdx = deduped.indexOfFirst { prev ->
-                prev.oblastId == entry.oblastId &&
-                    prev.nameUk.equals(entry.nameUk, ignoreCase = true) &&
-                    GeoMath.distanceKm(prev.center, entry.center) < 8.0
+            val key = "${entry.oblastId}|${entry.nameUk.lowercase()}"
+            val bucket = indexByRegionName[key]
+            var matchedIdx = -1
+            if (bucket != null) {
+                for (idx in bucket) {
+                    if (GeoMath.distanceKm(deduped[idx].center, entry.center) < 8.0) {
+                        matchedIdx = idx
+                        break
+                    }
+                }
             }
-            if (existingIdx >= 0) {
-                val prev = deduped[existingIdx]
-                deduped[existingIdx] = prev.copy(
+            if (matchedIdx >= 0) {
+                val prev = deduped[matchedIdx]
+                deduped[matchedIdx] = prev.copy(
                     aliases = (prev.aliases + entry.aliases).distinct()
                 )
             } else {
+                val newIdx = deduped.size
                 deduped.add(entry)
+                indexByRegionName.getOrPut(key) { ArrayList(2) }.add(newIdx)
             }
         }
         deduped

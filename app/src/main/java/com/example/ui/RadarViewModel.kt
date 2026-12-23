@@ -527,12 +527,29 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    private val apiLiveAlertsFlow: Flow<List<LiveRegionAlert>> = airAlertController.alerts.map { map ->
+        map.values.filter { it.active }.map { rec ->
+            LiveRegionAlert(
+                raionId = rec.raionId,
+                oblastId = rec.oblastId,
+                regionName = rec.regionName,
+                startedAtMillis = rec.startedAtMillis,
+                threatType = if (rec.alertLevel == com.example.data.model.AirAlertLevel.YELLOW) {
+                    ThreatType.UAV
+                } else {
+                    ThreatType.AIR_ALERT
+                },
+                alertLevel = rec.alertLevel
+            )
+        }
+    }
+
     private val sourcesBundleFlow = combine(
         repository.settingsFlow,
         repository.channelsFlow,
         repository.watchlistFlow,
         repository.cachedPostsFlow,
-        repository.liveAlertsFlow
+        apiLiveAlertsFlow
     ) { settings, channels, watchlist, cachedPosts, liveAlerts ->
         SourcesBundle(settings, channels, watchlist, cachedPosts, liveAlerts)
     }
@@ -592,14 +609,15 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             nowMillis = now,
             retentionMinutes = settings.targetRetentionMinutes,
             liveAlerts = src.liveAlerts,
-            alertAuthoritativeChannels = setOf("ukrainealarmsignal"),
+            alertAuthoritativeChannels = emptySet(),
             manualTargets = op.manualTargets,
             resolvedDisputes = resolvedDisputes,
             homeLocation = settings.homeLocation,
             needsReviewCandidates = filterResult.needsReviewCandidates,
             reviewDecisions = op.reviewDecisions,
             adminTrackMutations = op.trackMutations,
-            softDeletedTrackIds = op.softDeletedIds
+            softDeletedTrackIds = op.softDeletedIds,
+            enableTelegramAlertParsing = false
         )
 
         val mergedDisputes = (op.disputes + fusion.disputedMessages)
@@ -905,6 +923,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     init {
         viewModelScope.launch {
             repository.ensureInitialized()
+            syncAirAlertsNow()
             refreshNow(silent = true)
             authController.attemptAutoSignIn(getApplication())
         }
@@ -2311,12 +2330,10 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val isSuper = myRoleFlow.value == UserRoleKind.SUPERADMIN
             val uid = authSessionFlow.value?.uid
-            val fallback = repository.getActiveLiveAlertsOnce()
-            airAlertController.syncFromAlertChannels(
+            airAlertController.syncFromApi(
                 isSuperadmin = isSuper,
                 uid = uid,
-                authorName = resolveAdminActorName(),
-                officialFallback = fallback
+                authorName = resolveAdminActorName()
             )
         }
     }
@@ -2327,7 +2344,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         regionName: String,
         oblastId: String,
         raionId: String?,
-        active: Boolean
+        active: Boolean,
+        alertLevel: com.example.data.model.AirAlertLevel = com.example.data.model.AirAlertLevel.RED
     ) {
         if (myRoleFlow.value != UserRoleKind.SUPERADMIN) return
         val uid = authSessionFlow.value?.uid ?: return
@@ -2340,10 +2358,12 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
                 raionId = raionId,
                 active = active,
                 uid = uid,
-                authorName = resolveAdminActorName()
+                authorName = resolveAdminActorName(),
+                alertLevel = alertLevel
             )
             if (res.isSuccess) {
-                showBanner(if (active) "Тривогу увімкнено вручну: $regionName" else "Відбій встановлено вручну: $regionName")
+                val lvl = if (alertLevel == com.example.data.model.AirAlertLevel.YELLOW) "Жовту тривогу" else "Червону тривогу"
+                showBanner(if (active) "$lvl увімкнено вручну: $regionName" else "Відбій встановлено вручну: $regionName")
             } else {
                 showBanner("Помилка синхронізації тривоги: ${res.exceptionOrNull()?.localizedMessage ?: "невідома"}")
             }

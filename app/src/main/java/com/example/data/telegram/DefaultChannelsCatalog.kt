@@ -33,7 +33,7 @@ object DefaultChannelsCatalog {
 
     val builtInChannels: List<TelegramChannelEntity> = listOf(
         // === ОСНОВНИЙ ДЖЕРЕЛЬНИЙ КАНАЛ ТРИВОГ ТА РАДАРУ ===
-        ch("ukrainealarmsignal", "UkraineAlarmSignal (@UkraineAlarmSignal)", ChannelCategory.NATIONAL, null, 2.5f, enabled = true),
+        ch("ukrainealarmsignal", "UkraineAlarmSignal (@UkraineAlarmSignal)", ChannelCategory.NATIONAL, null, 2.5f, enabled = false),
         ch("abk_monitor", "ABK_MONITOR", ChannelCategory.NATIONAL, null, 2.0f),
 
         // === НАЦІОНАЛЬНІ ТА СТРАТЕГІЧНІ РАДАРИ ===

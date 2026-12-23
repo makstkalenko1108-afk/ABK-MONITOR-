@@ -421,6 +421,7 @@ fun RadarScreen(
             onMapTilerStatusChanged = { st -> mapTilerStatus = st },
             airAlerts = airAlerts,
             alertFillColorHex = airAlertConfig.fillColorHex,
+            yellowAlertFillColorHex = airAlertConfig.yellowFillColorHex,
             alertFillOpacity = airAlertConfig.fillOpacity,
             isAlertSourceStale = alertSyncHealth.isStale
         )
@@ -760,9 +761,12 @@ fun RadarScreen(
                                                 ?: home.oblastId?.let { airAlerts[it] }
                                         }
                                         val isHomeAirAlertActive = homeAlertRec?.active == true
+                                        val isHomeYellowAlert = isHomeAirAlertActive &&
+                                            homeAlertRec?.alertLevel == com.example.data.model.AirAlertLevel.YELLOW
                                         Text(
                                             text = when {
                                                 !home.isConfigured -> "Обрати"
+                                                isHomeYellowAlert -> "ЖОВТА"
                                                 isHomeAirAlertActive -> "ТРИВОГА"
                                                 uiState.nextThreatToHomeEtaMinutes != null -> "~${uiState.nextThreatToHomeEtaMinutes} хв"
                                                 uiState.homeSectorAlertState == RegionAlertState.CRITICAL -> "ЗАГРОЗА"
@@ -771,7 +775,11 @@ fun RadarScreen(
                                             },
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.Bold,
-                                            color = if (isHomeAirAlertActive) ThreatBallisticRed else homeColor
+                                            color = when {
+                                                isHomeYellowAlert -> ThreatUavAmber
+                                                isHomeAirAlertActive -> ThreatBallisticRed
+                                                else -> homeColor
+                                            }
                                         )
                                         Spacer(modifier = Modifier.width(2.dp))
                                         Icon(
@@ -976,7 +984,7 @@ fun RadarScreen(
             }
 
             // Stale alert source warning pill
-            if (uiState.settings.layers.showAlertFills && alertSyncHealth.isStale) {
+            if (alertSyncHealth.isStale) {
                 val lastStr = if (alertSyncHealth.lastUpdateMillis > 0L) " • ост. ${formatTimeHm(alertSyncHealth.lastUpdateMillis)}" else ""
                 Surface(
                     color = ThreatUavAmber.copy(alpha = 0.22f),
@@ -2047,8 +2055,32 @@ fun RadarScreen(
                 LayerSwitchRow("Часті коридори підльоту", layers.showApproachCorridors) { checked ->
                     onUpdateLayers { it.copy(showApproachCorridors = checked) }
                 }
-                LayerSwitchRow("Підсвітка зон тривоги на мапі", layers.showAlertFills) { checked ->
-                    onUpdateLayers { it.copy(showAlertFills = checked) }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp)
+                        .testTag("layer_alert_fills_locked"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Шар тривог на мапі (завжди увімкнено)",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = cs.onSurface,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Жовті та червоні зони тривог не можна вимкнути",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cs.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = true,
+                        onCheckedChange = null,
+                        enabled = false
+                    )
                 }
                 LayerSwitchRow("Маршрути (при натисканні) та БР", layers.showTrajectoryVectors) { checked ->
                     onUpdateLayers { it.copy(showTrajectoryVectors = checked) }
