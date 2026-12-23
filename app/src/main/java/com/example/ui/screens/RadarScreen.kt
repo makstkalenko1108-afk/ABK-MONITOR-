@@ -1362,19 +1362,21 @@ fun RadarScreen(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            if (uiState.settings.layers.showOsmBaseMap && uiState.settings.mapTilerApiKey.isNotBlank()) {
+            val layersNow = uiState.settings.layers
+            if (layersNow.showSatelliteBase || layersNow.showOsmBaseMap) {
+                val attributionText = when {
+                    layersNow.showSatelliteBase -> "Esri World Imagery"
+                    uiState.settings.mapTilerApiKey.isNotBlank() && mapTilerStatus == MapTilerStatus.ACTIVE -> OsmTileEngine.MAPTILER_ATTRIBUTION
+                    else -> "© CARTO © OpenStreetMap"
+                }
                 Surface(
                     color = glassPanelBg,
                     shape = RoundedCornerShape(8.dp),
                     border = BorderStroke(1.dp, glassBorder),
-                    modifier = Modifier.testTag("maptiler_attribution_badge")
+                    modifier = Modifier.testTag("map_attribution_badge")
                 ) {
                     Text(
-                        text = if (mapTilerStatus == MapTilerStatus.ERROR_FALLBACK) {
-                            "${OsmTileEngine.MAPTILER_ATTRIBUTION} • резервна карта"
-                        } else {
-                            OsmTileEngine.MAPTILER_ATTRIBUTION
-                        },
+                        text = attributionText,
                         style = MaterialTheme.typography.labelSmall,
                         color = onPanelSecondary,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
@@ -2014,10 +2016,10 @@ fun RadarScreen(
                 LayerSwitchRow("Світла тема (день)", isLightTheme) { checked ->
                     onToggleLightAppTheme(checked)
                 }
-                LayerSwitchRow("Супутникова підкладка (Esri)", layers.showSatelliteBase) { checked ->
+                LayerSwitchRow("Темна супутникова карта (без ключа)", layers.showSatelliteBase) { checked ->
                     onUpdateLayers { it.copy(showSatelliteBase = checked) }
                 }
-                LayerSwitchRow("Карта вулиць і будинків (до z=20)", layers.showOsmBaseMap) { checked ->
+                LayerSwitchRow("Карта вулиць і будинків (без ключа)", layers.showOsmBaseMap) { checked ->
                     onUpdateLayers { it.copy(showOsmBaseMap = checked) }
                 }
                 LayerSwitchRow("Режим для дальтоніків (Okabe-Ito)", colorblindMode) { checked ->

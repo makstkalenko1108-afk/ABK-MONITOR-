@@ -7,6 +7,7 @@ import com.example.data.geo.LatLon
 import com.example.data.geo.OblastPolygonsData
 import com.example.data.geo.RaionBoundariesData
 import com.example.data.geo.UkrainianHighwaysData
+import com.example.data.geo.UkrainianInfrastructureData
 import com.example.data.model.DisputeResolutionStatus
 import com.example.data.model.DisputedMessageItem
 import com.example.data.model.HomeLocation
@@ -585,6 +586,7 @@ object TargetGeoParser {
         }
         if (hasOblast) return true
         if (UkrainianHighwaysData.findHighwayInText(lower) != null) return true
+        if (UkrainianInfrastructureData.findInfrastructureInText(lower).isNotEmpty()) return true
         return findMentionedCities(lower, emptySet()).isNotEmpty()
     }
 
@@ -676,19 +678,36 @@ object TargetGeoParser {
         )
         val launchOrigin = extractLaunchOrigin(lower, rawThreatType)
 
+        val preliminaryInfraHits = UkrainianInfrastructureData.findInfrastructureInText(
+            lowerText = lower,
+            explicitOblastIds = emptySet()
+        )
+        val infraTokenRanges = preliminaryInfraHits.mapNotNull { (_, anchor) ->
+            val cleaned = lower.replace('’', '\'').replace('«', ' ').replace('»', ' ').replace('"', ' ')
+            anchor.aliases.firstNotNullOfOrNull { alias ->
+                val idx = cleaned.indexOf(alias)
+                if (idx >= 0) idx until (idx + alias.length) else null
+            }
+        }
         val explicitOblastSpans = mutableListOf<Triple<String, Int, Int>>()
         val explicitlyMatchedOblasts = OblastPolygonsData.oblasts.filter { oblast ->
             var matched = false
             for (alias in oblast.aliases) {
                 val idx = if (alias.length <= 4) findWordStart(lower, alias) else lower.indexOf(alias)
                 if (idx >= 0) {
-                    matched = true
                     val endIdx = (idx + alias.length).let { startEnd ->
                         var e = startEnd
                         while (e < lower.length && lower[e].isLetterOrDigit()) e++
                         e
                     }
-                    explicitOblastSpans.add(Triple(oblast.id, idx, endIdx))
+                    // Ignore oblast alias substrings embedded inside compound infrastructure names (e.g. "дніпро" in "дніпрогес")
+                    val insideCompoundInfra = infraTokenRanges.any { range ->
+                        idx >= range.first && idx <= range.last && endIdx > idx + alias.length
+                    }
+                    if (!insideCompoundInfra) {
+                        matched = true
+                        explicitOblastSpans.add(Triple(oblast.id, idx, endIdx))
+                    }
                 }
             }
             matched
@@ -726,12 +745,44 @@ object TargetGeoParser {
                 listOfNotNull(inheritedOblastId, regionHint)
             ).toSet()
 
-        val mentionedCities = findMentionedCities(
-            lower = lower,
+        val infraMaskedChars = lower.toCharArray()
+        for (range in infraTokenRanges) {
+            for (i in range) {
+                if (i in infraMaskedChars.indices) infraMaskedChars[i] = ' '
+            }
+        }
+        val lowerWithoutInfra = String(infraMaskedChars)
+
+        val rawMentionedCities = findMentionedCities(
+            lower = lowerWithoutInfra,
             preferredOblasts = preferredOblasts,
             explicitOblastIds = explicitOblastIdSet,
             explicitOblastSpans = explicitOblastSpans
         )
+        val infraHits = preliminaryInfraHits
+            .filter { (_, anchor) ->
+                explicitOblastIdSet.isEmpty() ||
+                    anchor.oblastId in explicitOblastIdSet ||
+                    (anchor.oblastId == "kyiv_city" && "kyiv_oblast" in explicitOblastIdSet) ||
+                    (anchor.oblastId == "kyiv_oblast" && "kyiv_city" in explicitOblastIdSet)
+            }
+            .map { UkrainianInfrastructureData.toCityBoundary(it.second) }
+        val mentionedCities = when {
+            infraHits.isEmpty() -> rawMentionedCities
+            rawMentionedCities.isEmpty() -> infraHits
+            else -> {
+                val filteredCities = rawMentionedCities.filterNot { city ->
+                    infraHits.any { ih ->
+                        GeoMath.distanceKm(city.center, ih.center) < 12.0 ||
+                            (city.tier.ordinal <= com.example.data.geo.CityTier.REGIONAL_HUB.ordinal &&
+                                (ih.oblastId == city.oblastId ||
+                                    (ih.oblastId == "kyiv_oblast" && city.id == "kyiv") ||
+                                    (ih.oblastId == "kyiv_city" && city.id == "kyiv")))
+                    }
+                }
+                if (filteredCities.isEmpty()) infraHits else (filteredCities + infraHits)
+            }
+        }
         var primaryCity = mentionedCities.firstOrNull()
         var targetCity: CityBoundary? = null
         val matchedHighway = if (primaryCity == null && explicitlyMatchedRaions.isEmpty()) {
@@ -775,8 +826,11 @@ object TargetGeoParser {
             val courseTargetPhrase = courseMatch.groupValues.getOrNull(1)?.trim() ?: continue
             val phraseKey = normalizePhraseKey(courseTargetPhrase)
             val courseTokens = phraseKey.split(' ').filter { it.isNotBlank() }
-            var found: CityBoundary? = null
-            outer@ for (len in minOf(3, courseTokens.size) downTo 1) {
+            var found: CityBoundary? = UkrainianInfrastructureData
+                .findInfrastructureInText(courseTargetPhrase, explicitOblastIdSet)
+                .firstOrNull()
+                ?.let { UkrainianInfrastructureData.toCityBoundary(it.second) }
+            if (found == null) outer@ for (len in minOf(3, courseTokens.size) downTo 1) {
                 for (i in 0..(courseTokens.size - len)) {
                     val key = courseTokens.subList(i, i + len).joinToString(" ")
                     val cands = lookupPhraseWithCases(key)

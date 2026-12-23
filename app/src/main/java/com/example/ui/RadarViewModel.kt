@@ -2315,7 +2315,13 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     fun testAlertStartSound() {
         val vol = uiState.value.settings.alerts.alertVolumePercent
         airAlertController.testAlertStartSound(vol)
-        showBanner("Пробний сигнал: Тривога ($vol%)")
+        showBanner("Пробний сигнал: Червона тривога ($vol%)")
+    }
+
+    fun testAlertYellowSound() {
+        val vol = uiState.value.settings.alerts.alertVolumePercent
+        airAlertController.testAlertYellowSound(vol)
+        showBanner("Пробний сигнал: Жовта тривога ($vol%)")
     }
 
     fun testAlertClearSound() {

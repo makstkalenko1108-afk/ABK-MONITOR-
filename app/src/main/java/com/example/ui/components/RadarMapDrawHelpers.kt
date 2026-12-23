@@ -47,7 +47,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
-internal const val MERCATOR_HEIGHT_RATIO = 0.676f
+internal const val MERCATOR_HEIGHT_RATIO = 0.676142f
 
 internal fun toPlanarOffset(lat: Double, lon: Double): Offset {
     val (nx, ny) = GeoMath.projectNormalized(lat, lon)

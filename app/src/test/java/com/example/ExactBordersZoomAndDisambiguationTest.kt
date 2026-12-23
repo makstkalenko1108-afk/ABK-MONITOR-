@@ -106,4 +106,69 @@ class ExactBordersZoomAndDisambiguationTest {
         assertEquals("kyiv_oblast", transitMsg.oblastId)
         assertEquals("brovary", transitMsg.cityId)
     }
+
+    @Test
+    fun infrastructureBridgesAndSubstationsTrackTargetsWithoutMapClutter() {
+        val paton = TargetGeoParser.parseMessage(
+            id = "i1", channelUsername = "test", channelTitle = "Test", regionHint = null,
+            rawText = "БпЛА на міст Патона", timestampMillis = 1_000_000L
+        )
+        assertEquals("kyiv_city", paton.oblastId)
+        assertEquals("infra_bridge_kyiv_patona", paton.cityId)
+
+        val dniproHes = TargetGeoParser.parseMessage(
+            id = "i2", channelUsername = "test", channelTitle = "Test", regionHint = null,
+            rawText = "ракета курсом на ДніпроГЕС", timestampMillis = 1_000_000L
+        )
+        assertEquals("zaporizhzhia", dniproHes.oblastId)
+        assertEquals("infra_hpp_dniprohes", dniproHes.cityId)
+
+        val trypillia = TargetGeoParser.parseMessage(
+            id = "i3", channelUsername = "test", channelTitle = "Test", regionHint = null,
+            rawText = "БпЛА на Трипільську ТЕС", timestampMillis = 1_000_000L
+        )
+        assertEquals("kyiv_oblast", trypillia.oblastId)
+        assertEquals("infra_tpp_trypillia", trypillia.cityId)
+
+        val zatoka = TargetGeoParser.parseMessage(
+            id = "i4", channelUsername = "test", channelTitle = "Test", regionHint = null,
+            rawText = "БпЛА курс на міст у Затоці", timestampMillis = 1_000_000L
+        )
+        assertEquals("odesa", zatoka.oblastId)
+        assertEquals("infra_bridge_odesa_zatoka", zatoka.cityId)
+
+        val antonivskyi = TargetGeoParser.parseMessage(
+            id = "i5", channelUsername = "test", channelTitle = "Test", regionHint = null,
+            rawText = "БпЛА біля Антонівського мосту", timestampMillis = 1_000_000L
+        )
+        assertEquals("kherson", antonivskyi.oblastId)
+        assertEquals("infra_bridge_kherson_antonivskyi", antonivskyi.cityId)
+
+        val psKyiv = TargetGeoParser.parseMessage(
+            id = "i6", channelUsername = "test", channelTitle = "Test", regionHint = null,
+            rawText = "БпЛА курсом на підстанцію Київська", timestampMillis = 1_000_000L
+        )
+        assertEquals("kyiv_oblast", psKyiv.oblastId)
+        assertEquals("infra_ps_kyivska_750", psKyiv.cityId)
+
+        // Bridges & substations must NOT pollute CityGazetteerData (no map icons)
+        val infraInCities = com.example.data.geo.CityGazetteerData.cities.any { it.id.startsWith("infra_") }
+        assertTrue("Infrastructure anchors must stay out of CityGazetteerData", !infraInCities)
+    }
+
+    @Test
+    fun alertAudioPrioritiesAndDarkSatelliteConfigAreValid() {
+        val red = com.example.alerts.AlertSoundKind.ALERT_START
+        val yellow = com.example.alerts.AlertSoundKind.ALERT_YELLOW
+        val clear = com.example.alerts.AlertSoundKind.ALERT_CLEAR
+        assertTrue("Red must outrank yellow", red.priority > yellow.priority)
+        assertTrue("Yellow must outrank clear", yellow.priority > clear.priority)
+
+        assertEquals(18, com.example.data.geo.OsmTileEngine.maxNativeZoomFor(com.example.data.geo.TileStyle.DARK_SATELLITE))
+        assertNull(com.example.data.geo.OsmTileEngine.buildMapTilerTileUrl("", false, 6, 37, 21))
+
+        val kyiv = com.example.data.geo.CityGazetteerData.cities.firstOrNull { it.id == "kyiv" }
+        assertNotNull(kyiv)
+        assertTrue(kyiv!!.center.lat in 50.40..50.50 && kyiv.center.lon in 30.45..30.60)
+    }
 }

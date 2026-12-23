@@ -34,6 +34,7 @@ enum class TileStyle {
     DARK,
     LIGHT,
     SATELLITE,
+    DARK_SATELLITE,
     MAPTILER_DARK,
     MAPTILER_LIGHT
 }
@@ -238,7 +239,7 @@ class OsmTileEngine private constructor(context: Context) {
         val theme = when (key.style) {
             TileStyle.DARK -> "dark"
             TileStyle.LIGHT -> "light"
-            TileStyle.SATELLITE -> "sat"
+            TileStyle.SATELLITE, TileStyle.DARK_SATELLITE -> "sat"
             TileStyle.MAPTILER_DARK -> "mt_dark"
             TileStyle.MAPTILER_LIGHT -> "mt_light"
         }
@@ -249,7 +250,7 @@ class OsmTileEngine private constructor(context: Context) {
         val variants = when (key.style) {
             TileStyle.DARK -> listOf("carto_v2" to false, "osm_std_v2" to true)
             TileStyle.LIGHT -> listOf("osm_std_v2" to true, "carto_v2" to false)
-            TileStyle.SATELLITE -> listOf("esri_v1" to false)
+            TileStyle.SATELLITE, TileStyle.DARK_SATELLITE -> listOf("esri_v1" to false)
             TileStyle.MAPTILER_DARK -> listOf("maptiler_v1" to false, "carto_v2" to false)
             TileStyle.MAPTILER_LIGHT -> listOf("maptiler_v1" to false, "osm_std_v2" to true)
         }
@@ -310,7 +311,7 @@ class OsmTileEngine private constructor(context: Context) {
                     isMapTiler = false
                 )
             }
-            TileStyle.SATELLITE -> {
+            TileStyle.SATELLITE, TileStyle.DARK_SATELLITE -> {
                 val esriUrl =
                     "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${key.z}/${key.y}/${key.x}"
                 downloadAndDecode(esriUrl, key, variant = "esri_v1", isRawOsm = false)
@@ -414,7 +415,7 @@ class OsmTileEngine private constructor(context: Context) {
         fun maxNativeZoomFor(style: TileStyle): Int = when (style) {
             TileStyle.DARK -> 19
             TileStyle.LIGHT -> 19
-            TileStyle.SATELLITE -> 18
+            TileStyle.SATELLITE, TileStyle.DARK_SATELLITE -> 18
             TileStyle.MAPTILER_DARK -> 19
             TileStyle.MAPTILER_LIGHT -> 19
         }

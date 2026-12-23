@@ -245,7 +245,7 @@ class RadarSettingsStore(private val context: Context) {
             onlyMyRegionsFilter = prefs[Keys.ONLY_MY_REGIONS_FILTER] ?: false,
             layers = MapLayersConfig(
                 showOsmBaseMap = if (bordersOnlyV7) (prefs[Keys.LAYER_OSM_BASEMAP] ?: false) else false,
-                showSatelliteBase = false,
+                showSatelliteBase = prefs[Keys.LAYER_SATELLITE_BASE] ?: false,
                 showNationalBorder = prefs[Keys.LAYER_NATIONAL] ?: true,
                 showOblastBorders = prefs[Keys.LAYER_OBLASTS] ?: true,
                 showRaionBorders = prefs[Keys.LAYER_RAIONS] ?: true,

@@ -150,6 +150,7 @@ fun SettingsScreen(
     onEnableAlertSoundOptIn: () -> Unit = {},
     onToggleAlertSoundMute: () -> Unit = {},
     onTestAlertStartSound: () -> Unit = {},
+    onTestAlertYellowSound: () -> Unit = {},
     onTestAlertClearSound: () -> Unit = {},
     isSystemSoundMuted: Boolean = false,
     modifier: Modifier = Modifier
@@ -160,7 +161,6 @@ fun SettingsScreen(
     val context = LocalContext.current
     var nicknameDraft by remember(settings.chatNickname) { mutableStateOf(settings.chatNickname) }
     var titleDraft by remember(settings.radarTitle) { mutableStateOf(settings.radarTitle) }
-    var mapTilerKeyDraft by remember(settings.mapTilerApiKey) { mutableStateOf(settings.mapTilerApiKey) }
     var showImportDialog by remember { mutableStateOf(false) }
     var showExportDialog by remember { mutableStateOf<String?>(null) }
     var showHomePicker by remember { mutableStateOf(false) }
@@ -472,49 +472,10 @@ fun SettingsScreen(
             Text("Вигляд мапи", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Залишено лише чисті межі районів і країни (без поділу Києва на райони). За бажанням додайте власний ключ MapTiler нижче.",
+                text = "Темна супутникова мапа та мапа вулиць працюють одразу без API-ключа. Точні межі районів і країни зберігаються локально.",
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary
             )
-
-            Spacer(modifier = Modifier.height(8.dp))
-            OutlinedTextField(
-                value = mapTilerKeyDraft,
-                onValueChange = { mapTilerKeyDraft = it },
-                label = { Text("API-ключ MapTiler (необов'язково)") },
-                placeholder = { Text("Вставте ключ, обмежений по домену") },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("settings_maptiler_key_input"),
-                supportingText = {
-                    Text(
-                        "Ключ зберігається локально. Обмежуйте його по HTTP referrer у кабінеті MapTiler. Attribution: © MapTiler © OpenStreetMap contributors.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary
-                    )
-                }
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = { onSetMapTilerApiKey(mapTilerKeyDraft) },
-                    modifier = Modifier.testTag("settings_maptiler_save_btn")
-                ) {
-                    Text("Зберегти ключ")
-                }
-                if (settings.mapTilerApiKey.isNotBlank()) {
-                    OutlinedButton(
-                        onClick = {
-                            mapTilerKeyDraft = ""
-                            onSetMapTilerApiKey("")
-                        },
-                        modifier = Modifier.testTag("settings_maptiler_clear_btn")
-                    ) {
-                        Text("Очистити")
-                    }
-                }
-            }
 
             Spacer(modifier = Modifier.height(10.dp))
             Text("Набір значків цілей", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
@@ -865,7 +826,16 @@ fun SettingsScreen(
                         .minimumInteractiveComponentSize()
                         .testTag("test_alert_start_sound_button")
                 ) {
-                    Text("Перевірити: Тривога", color = ThreatBallisticRed)
+                    Text("Перевірити: Червона", color = ThreatBallisticRed)
+                }
+                OutlinedButton(
+                    onClick = onTestAlertYellowSound,
+                    border = BorderStroke(1.dp, RadarAmber.copy(alpha = 0.85f)),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("test_alert_yellow_sound_button")
+                ) {
+                    Text("Перевірити: Жовта", color = RadarAmber)
                 }
                 OutlinedButton(
                     onClick = onTestAlertClearSound,

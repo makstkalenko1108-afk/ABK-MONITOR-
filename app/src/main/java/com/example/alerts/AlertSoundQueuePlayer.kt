@@ -32,7 +32,8 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 enum class AlertSoundKind(val priority: Int, val labelUk: String) {
-    ALERT_START(priority = 100, labelUk = "Тривога"),
+    ALERT_START(priority = 100, labelUk = "Червона тривога"),
+    ALERT_YELLOW(priority = 95, labelUk = "Жовта тривога"),
     ALERT_CLEAR(priority = 90, labelUk = "Відбій"),
     TARGET_EVENT(priority = 50, labelUk = "Ціль")
 }
@@ -53,13 +54,13 @@ private data class QueuedSoundRequest(
 
 /**
  * Low-latency preloaded air-raid alert audio player with:
- * - Two studio-normalized bundled formats (civil-defense rotary siren 9.2s & harmonic all-clear chime 4.8s):
- *   1) Primary: res/raw/alert_start.ogg & alert_clear.ogg (Ogg Vorbis 48 kHz)
- *   2) Fallback: assets/audio/alert_start.m4a & alert_clear.m4a (AAC-LC 128 kbps 48 kHz)
+ * - Three studio-normalized bundled formats:
+ *   1) Primary: res/raw/alert_start.ogg (red siren+voice), alert_yellow.ogg (yellow siren+voice), alert_clear.ogg (chime+voice)
+ *   2) Fallback: assets/audio/alert_start.m4a, alert_yellow.m4a, alert_clear.m4a (AAC-LC 48 kHz)
  * - Optional admin-configured custom URL cache override (no app release required)
  * - Last-resort synthesized emergency tone + diagnostic log if both files fail
  * - Transient AudioFocus ducking (API 24+) and strict priority single-channel queue
- *   (ALERT_START > ALERT_CLEAR > TARGET_EVENT) guaranteeing ZERO overlap and ZERO duplicate firing per eventKey.
+ *   (ALERT_START > ALERT_YELLOW > ALERT_CLEAR > TARGET_EVENT) guaranteeing ZERO overlap and ZERO duplicate firing per eventKey.
  */
 class AlertSoundQueuePlayer(private val context: Context) {
 
@@ -83,8 +84,10 @@ class AlertSoundQueuePlayer(private val context: Context) {
 
     @Volatile private var activePlayer: MediaPlayer? = null
     @Volatile private var preloadedStart: MediaPlayer? = null
+    @Volatile private var preloadedYellow: MediaPlayer? = null
     @Volatile private var preloadedClear: MediaPlayer? = null
     @Volatile private var startFormat: String = "OGG"
+    @Volatile private var yellowFormat: String = "OGG"
     @Volatile private var clearFormat: String = "OGG"
 
     private val _diagnostics = MutableStateFlow<List<AlertAudioDiagnosticLog>>(emptyList())
@@ -111,18 +114,22 @@ class AlertSoundQueuePlayer(private val context: Context) {
     fun preloadAll(customAlertUrl: String = "", customClearUrl: String = "") {
         scope.launch {
             preloadedStart?.let { runCatching { it.release() } }
+            preloadedYellow?.let { runCatching { it.release() } }
             preloadedClear?.let { runCatching { it.release() } }
             val startRes = createPreparedPlayer(AlertSoundKind.ALERT_START, customAlertUrl)
             preloadedStart = startRes.first
             startFormat = startRes.second
+            val yellowRes = createPreparedPlayer(AlertSoundKind.ALERT_YELLOW, "")
+            preloadedYellow = yellowRes.first
+            yellowFormat = yellowRes.second
             val clearRes = createPreparedPlayer(AlertSoundKind.ALERT_CLEAR, customClearUrl)
             preloadedClear = clearRes.first
             clearFormat = clearRes.second
             logDiag(
                 event = "PRELOAD",
-                format = "start=$startFormat, clear=$clearFormat",
-                level = if (preloadedStart != null && preloadedClear != null) "INFO" else "WARN",
-                message = "Предзавантажено: старт=$startFormat (${if (preloadedStart != null) "OK" else "FALLBACK"}), відбій=$clearFormat (${if (preloadedClear != null) "OK" else "FALLBACK"})"
+                format = "red=$startFormat, yellow=$yellowFormat, clear=$clearFormat",
+                level = if (preloadedStart != null && preloadedYellow != null && preloadedClear != null) "INFO" else "WARN",
+                message = "Предзавантажено: червона=$startFormat (${if (preloadedStart != null) "OK" else "FALLBACK"}), жовта=$yellowFormat (${if (preloadedYellow != null) "OK" else "FALLBACK"}), відбій=$clearFormat (${if (preloadedClear != null) "OK" else "FALLBACK"})"
             )
         }
     }
@@ -133,6 +140,13 @@ class AlertSoundQueuePlayer(private val context: Context) {
         customUrl: String = "",
         isTest: Boolean = false
     ): Boolean = enqueue(AlertSoundKind.ALERT_START, eventKey, volumePercent, customUrl, isTest)
+
+    fun enqueueAlertYellow(
+        eventKey: String,
+        volumePercent: Int,
+        customUrl: String = "",
+        isTest: Boolean = false
+    ): Boolean = enqueue(AlertSoundKind.ALERT_YELLOW, eventKey, volumePercent, customUrl, isTest)
 
     fun enqueueAlertClear(
         eventKey: String,
@@ -210,13 +224,21 @@ class AlertSoundQueuePlayer(private val context: Context) {
         val cachedPreloaded = if (req.customUrl.isBlank()) {
             when (req.kind) {
                 AlertSoundKind.ALERT_START -> preloadedStart.also { preloadedStart = null }
+                AlertSoundKind.ALERT_YELLOW -> preloadedYellow.also { preloadedYellow = null }
                 AlertSoundKind.ALERT_CLEAR -> preloadedClear.also { preloadedClear = null }
                 AlertSoundKind.TARGET_EVENT -> null
             }
         } else null
 
+        val cachedFormat = when (req.kind) {
+            AlertSoundKind.ALERT_START -> startFormat
+            AlertSoundKind.ALERT_YELLOW -> yellowFormat
+            AlertSoundKind.ALERT_CLEAR -> clearFormat
+            AlertSoundKind.TARGET_EVENT -> "NONE"
+        }
+
         val (player, format) = if (cachedPreloaded != null) {
-            cachedPreloaded to (if (req.kind == AlertSoundKind.ALERT_START) startFormat else clearFormat)
+            cachedPreloaded to cachedFormat
         } else {
             createPreparedPlayer(req.kind, req.customUrl)
         }
@@ -278,6 +300,10 @@ class AlertSoundQueuePlayer(private val context: Context) {
                     AlertSoundKind.ALERT_START -> {
                         preloadedStart = refreshed.first
                         startFormat = refreshed.second
+                    }
+                    AlertSoundKind.ALERT_YELLOW -> {
+                        preloadedYellow = refreshed.first
+                        yellowFormat = refreshed.second
                     }
                     AlertSoundKind.ALERT_CLEAR -> {
                         preloadedClear = refreshed.first
@@ -343,12 +369,20 @@ class AlertSoundQueuePlayer(private val context: Context) {
             }
         }
 
-        // 2. Primary bundled OGG Vorbis (res/raw/*.ogg, -16.2 / -16.1 LUFS normalized)
-        val rawResId = if (kind == AlertSoundKind.ALERT_START) R.raw.alert_start else R.raw.alert_clear
+        // 2. Primary bundled OGG Vorbis (res/raw/*.ogg, studio-normalized with siren intros on yellow/red)
+        val rawResId = when (kind) {
+            AlertSoundKind.ALERT_START -> R.raw.alert_start
+            AlertSoundKind.ALERT_YELLOW -> R.raw.alert_yellow
+            else -> R.raw.alert_clear
+        }
         buildPreparedFromRaw(rawResId, attrs)?.let { return@withContext it to "OGG_VORBIS" }
 
-        // 3. Fallback bundled AAC-LC M4A (assets/audio/*.m4a, -16.2 LUFS normalized)
-        val assetPath = if (kind == AlertSoundKind.ALERT_START) "audio/alert_start.m4a" else "audio/alert_clear.m4a"
+        // 3. Fallback bundled AAC-LC M4A (assets/audio/*.m4a, studio-normalized)
+        val assetPath = when (kind) {
+            AlertSoundKind.ALERT_START -> "audio/alert_start.m4a"
+            AlertSoundKind.ALERT_YELLOW -> "audio/alert_yellow.m4a"
+            else -> "audio/alert_clear.m4a"
+        }
         buildPreparedFromAsset(assetPath, attrs)?.let { return@withContext it to "M4A_AAC" }
 
         null to "NONE"
@@ -402,17 +436,21 @@ class AlertSoundQueuePlayer(private val context: Context) {
 
     private fun playEmergencySynthTone(kind: AlertSoundKind, gain: Float) {
         val sr = 24000
-        val durMs = if (kind == AlertSoundKind.ALERT_START) 1400 else 900
+        val durMs = when (kind) {
+            AlertSoundKind.ALERT_START -> 1400
+            AlertSoundKind.ALERT_YELLOW -> 1200
+            else -> 900
+        }
         val total = (sr * durMs) / 1000
         val buf = ShortArray(total)
         var phase = 0.0
         for (i in 0 until total) {
             val t = i.toDouble() / sr
             val progress = t / (durMs / 1000.0)
-            val freq = if (kind == AlertSoundKind.ALERT_START) {
-                520.0 + 380.0 * (0.5 - 0.5 * cos(2.0 * PI * 2.0 * progress))
-            } else {
-                if (progress < 0.5) 523.25 else 659.25
+            val freq = when (kind) {
+                AlertSoundKind.ALERT_START -> 520.0 + 380.0 * (0.5 - 0.5 * cos(2.0 * PI * 2.0 * progress))
+                AlertSoundKind.ALERT_YELLOW -> 380.0 + 220.0 * (0.5 - 0.5 * cos(2.0 * PI * 1.5 * progress))
+                else -> if (progress < 0.5) 523.25 else 659.25
             }
             phase += 2.0 * PI * freq / sr
             val fade = when {
@@ -465,8 +503,10 @@ class AlertSoundQueuePlayer(private val context: Context) {
     fun release() {
         stopAll()
         runCatching { preloadedStart?.release() }
+        runCatching { preloadedYellow?.release() }
         runCatching { preloadedClear?.release() }
         preloadedStart = null
+        preloadedYellow = null
         preloadedClear = null
     }
 }

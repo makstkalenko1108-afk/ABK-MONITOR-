@@ -521,6 +521,15 @@ class AirAlertController(
         )
     }
 
+    fun testAlertYellowSound(volumePercent: Int) {
+        soundPlayer.enqueueAlertYellow(
+            eventKey = "test_yellow_${System.currentTimeMillis()}",
+            volumePercent = volumePercent.coerceIn(0, 100),
+            customUrl = "",
+            isTest = true
+        )
+    }
+
     fun testAlertClearSound(volumePercent: Int) {
         soundPlayer.enqueueAlertClear(
             eventKey = "test_clear_${System.currentTimeMillis()}",
@@ -557,16 +566,24 @@ class AirAlertController(
             val escalatedToRed = wasActive && curr.active &&
                 prev?.alertLevel == AirAlertLevel.YELLOW && curr.alertLevel == AirAlertLevel.RED
             if ((!wasActive && curr.active || escalatedToRed) && matchesScope(curr)) {
-                val eventKey = if (escalatedToRed) {
-                    "escalate_red_${key}_${curr.receivedAtMillis}"
+                if (curr.alertLevel == AirAlertLevel.YELLOW && !escalatedToRed) {
+                    soundPlayer.enqueueAlertYellow(
+                        eventKey = "yellow_${key}_${curr.startedAtMillis}",
+                        volumePercent = settings.alertVolumePercent,
+                        customUrl = ""
+                    )
                 } else {
-                    "start_${key}_${curr.startedAtMillis}"
+                    val eventKey = if (escalatedToRed) {
+                        "escalate_red_${key}_${curr.receivedAtMillis}"
+                    } else {
+                        "start_${key}_${curr.startedAtMillis}"
+                    }
+                    soundPlayer.enqueueAlertStart(
+                        eventKey = eventKey,
+                        volumePercent = settings.alertVolumePercent,
+                        customUrl = cfg.alertSoundUrl
+                    )
                 }
-                soundPlayer.enqueueAlertStart(
-                    eventKey = eventKey,
-                    volumePercent = settings.alertVolumePercent,
-                    customUrl = cfg.alertSoundUrl
-                )
             } else if (wasActive && !curr.active && matchesScope(curr) && settings.notifyOnAllClear) {
                 soundPlayer.enqueueAlertClear(
                     eventKey = "clear_${key}_${curr.endedAtMillis ?: curr.receivedAtMillis}",

@@ -611,6 +611,7 @@ fun SkyRadarApp(
                                 onEnableAlertSoundOptIn = { viewModel.enableAlertSoundOptIn() },
                                 onToggleAlertSoundMute = { viewModel.toggleAlertSoundMute() },
                                 onTestAlertStartSound = { viewModel.testAlertStartSound() },
+                                onTestAlertYellowSound = { viewModel.testAlertYellowSound() },
                                 onTestAlertClearSound = { viewModel.testAlertClearSound() },
                                 isSystemSoundMuted = viewModel.isSystemSoundMuted()
                             )

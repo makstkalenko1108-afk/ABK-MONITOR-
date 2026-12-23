@@ -220,6 +220,8 @@ private data class PreparedRaion(
 private data class PreparedCityLabel(
     val id: String,
     val nameUk: String,
+    val lat: Double,
+    val lon: Double,
     val planarPos: Offset,
     val tier: CityTier
 )
@@ -501,6 +503,8 @@ fun RadarMapCanvas(
                     PreparedCityLabel(
                         id = c.id,
                         nameUk = c.nameUk,
+                        lat = c.center.lat,
+                        lon = c.center.lon,
                         planarPos = toPlanarOffset(c.center.lat, c.center.lon),
                         tier = c.tier
                     )
@@ -608,34 +612,46 @@ fun RadarMapCanvas(
             color = TextPrimary
         )
     }
-    val cityMajorStyle = remember(labelShadow) {
+    val darkSatelliteFilter = remember {
+        ColorFilter.colorMatrix(
+            ColorMatrix(
+                floatArrayOf(
+                    0.272f, 0.171f, 0.017f, 0f, 0f,
+                    0.054f, 0.417f, 0.018f, 0f, 2f,
+                    0.061f, 0.205f, 0.285f, 0f, 9f,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+        )
+    }
+    val cityMajorStyle = remember(labelShadow, isLightTheme) {
         TextStyle(
             fontFamily = InterFontFamily,
             fontWeight = FontWeight.Bold,
-            fontSize = 9.5.sp,
-            color = TextPrimary.copy(alpha = 0.90f),
-            shadow = labelShadow
+            fontSize = 9.8.sp,
+            color = if (isLightTheme) Color(0xFF0F172A) else Color(0xFFF8FAFC),
+            shadow = if (isLightTheme) Shadow(color = Color(0xE8FFFFFF), blurRadius = 4f) else Shadow(color = Color(0xFA020612), blurRadius = 6f)
         )
     }
-    val cityTownStyle = remember(labelShadow) {
+    val cityTownStyle = remember(labelShadow, isLightTheme) {
+        TextStyle(
+            fontFamily = InterFontFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 8.6.sp,
+            color = if (isLightTheme) Color(0xFF1E293B) else Color(0xFFE2E8F0),
+            shadow = if (isLightTheme) Shadow(color = Color(0xE8FFFFFF), blurRadius = 3.5f) else Shadow(color = Color(0xF5020612), blurRadius = 5f)
+        )
+    }
+    val cityVillageStyle = remember(labelShadow, isLightTheme) {
         TextStyle(
             fontFamily = InterFontFamily,
             fontWeight = FontWeight.Medium,
-            fontSize = 8.4.sp,
-            color = TextSecondary.copy(alpha = 0.85f),
-            shadow = labelShadow
+            fontSize = 7.8.sp,
+            color = if (isLightTheme) Color(0xFF334155) else Color(0xFFCBD5E1),
+            shadow = if (isLightTheme) Shadow(color = Color(0xE8FFFFFF), blurRadius = 3f) else Shadow(color = Color(0xF0020612), blurRadius = 4f)
         )
     }
-    val cityVillageStyle = remember(labelShadow) {
-        TextStyle(
-            fontFamily = InterFontFamily,
-            fontWeight = FontWeight.Normal,
-            fontSize = 7.6.sp,
-            color = TextMuted.copy(alpha = 0.82f),
-            shadow = labelShadow
-        )
-    }
-    val occupiedCityRects = remember { ArrayList<Rect>(48) }
+    val occupiedCityRects = remember { ArrayList<Rect>(64) }
 
     val scaleBarCache = remember(textMeasurer) { ScaleBarLayoutCache(textMeasurer) }
     val clusterBadgeCache = remember(textMeasurer) { ClusterBadgeLayoutCache(textMeasurer) }
@@ -1032,14 +1048,17 @@ fun RadarMapCanvas(
     val themeMode = MapThemeMode.DARK_TACTICAL
     val isVirazh = false
     val isLowLight = false
-    val isSatellite = false
+    val isSatellite = layers.showSatelliteBase
     val isLight = isLightTheme
-    // Borders-only by default: ONLY render MapTiler tiles when user provides a key & enables the tile overlay
+    val isDarkSatellite = isSatellite && !isLight
+    // All primary map layers (Dark Satellite, Street Map, Carto Dark) work keyless out of the box
     val hasMapTilerKey = mapTilerApiKey.isNotBlank()
-    val useOsmTiles = layers.showOsmBaseMap && hasMapTilerKey
+    val useOsmTiles = layers.showSatelliteBase || layers.showOsmBaseMap
     val tileStyle = when {
-        useOsmTiles && isLight -> TileStyle.MAPTILER_LIGHT
-        useOsmTiles -> TileStyle.MAPTILER_DARK
+        isDarkSatellite -> TileStyle.DARK_SATELLITE
+        isSatellite -> TileStyle.SATELLITE
+        layers.showOsmBaseMap && hasMapTilerKey && isLight -> TileStyle.MAPTILER_LIGHT
+        layers.showOsmBaseMap && hasMapTilerKey -> TileStyle.MAPTILER_DARK
         isLight -> TileStyle.LIGHT
         else -> TileStyle.DARK
     }
@@ -1292,14 +1311,17 @@ fun RadarMapCanvas(
                                 srcSize = match.srcSize,
                                 dstOffset = IntOffset(leftPx, topPx),
                                 dstSize = IntSize(dstW, dstH),
-                                alpha = if (isSatellite) 0.94f else 0.98f,
+                                alpha = if (isSatellite) 0.96f else 0.98f,
+                                colorFilter = if (isDarkSatellite) darkSatelliteFilter else null,
                                 filterQuality = FilterQuality.Medium
                             )
                         }
                     }
-                    // Subtle scrim on satellite layer so borders & alert fills stay legible
-                    if (isSatellite) {
-                        drawRect(color = Color(0x28060B14), size = size)
+                    // Subtle scrim on satellite layer so borders, city names & alert fills stay ultra-legible
+                    if (isDarkSatellite) {
+                        drawRect(color = Color(0x22040812), size = size)
+                    } else if (isSatellite) {
+                        drawRect(color = Color(0x18060B14), size = size)
                     }
                 }
 
@@ -1653,33 +1675,44 @@ fun RadarMapCanvas(
                 }
             }
 
-            // Zoom-tiered decluttered city & village labels
+            // Zoom-tiered decluttered city & village labels projected with Double-precision Web Mercator
             if (layers.showCityLabels && z >= 1.25f) {
                 occupiedCityRects.clear()
                 var drawnCityCount = 0
-                val maxCityLabels = 38
+                val maxCityLabels = if (z >= 5.0f) 56 else 40
+                val screenCx = size.width / 2f
+                val screenCy = size.height / 2f
+                val totalScaleD = proj.totalScale.toDouble()
+                val mercRatioD = MERCATOR_HEIGHT_RATIO.toDouble()
+                val cityDotOuterColor = if (isLight) Color(0xE8FFFFFF) else Color(0xF0020612)
+                val cityDotInnerColor = if (isLight) Color(0xFF0F172A) else Color(0xFFE2E8F0)
                 for (city in geo.cityLabels) {
                     if (drawnCityCount >= maxCityLabels) break
                     val visibleAtTier = when (city.tier) {
                         CityTier.CAPITAL, CityTier.METROPOLIS -> z >= 1.25f
-                        CityTier.REGIONAL_HUB -> z >= 1.70f
-                        CityTier.DISTRICT_TOWN -> z >= 2.45f
-                        CityTier.VILLAGE -> z >= 3.90f
+                        CityTier.REGIONAL_HUB -> z >= 1.65f
+                        CityTier.DISTRICT_TOWN -> z >= 2.35f
+                        CityTier.VILLAGE -> z >= 3.80f
                     }
                     if (!visibleAtTier) break // cityLabels are sorted by tier.ordinal ascending
-                    val sp = proj.toScreen(city.planarPos)
+                    val cityNx = lonToNormXDouble(city.lon)
+                    val cityNy = latToNormYDouble(city.lat)
+                    val sp = Offset(
+                        x = screenCx + ((cityNx - cNx) * totalScaleD).toFloat(),
+                        y = screenCy + ((cityNy - cNy) * mercRatioD * totalScaleD).toFloat()
+                    )
                     if (!isInsideCanvas(sp, size, margin = 12f)) continue
                     val style = when (city.tier) {
                         CityTier.CAPITAL, CityTier.METROPOLIS, CityTier.REGIONAL_HUB -> cityMajorStyle
                         CityTier.DISTRICT_TOWN -> cityTownStyle
                         CityTier.VILLAGE -> cityVillageStyle
                     }
-                    val layout = getStaticLabelLayout("city:${city.id}", city.nameUk, style)
+                    val layout = getStaticLabelLayout("city:${city.id}:$isLight", city.nameUk, style)
                     val w = layout.size.width.toFloat()
                     val h = layout.size.height.toFloat()
                     val rect = Rect(
                         left = sp.x - w * 0.5f - 6f,
-                        top = sp.y - h - 6f,
+                        top = sp.y - h - 7f,
                         right = sp.x + w * 0.5f + 6f,
                         bottom = sp.y + 4f
                     )
@@ -1688,15 +1721,13 @@ fun RadarMapCanvas(
                     occupiedCityRects.add(rect)
                     drawnCityCount++
 
-                    drawCircle(
-                        color = if (isVirazh) Color(0xCC34D399) else Color(0xCC94A3B8),
-                        radius = if (city.tier <= CityTier.REGIONAL_HUB) 2.5f else 1.8f,
-                        center = sp
-                    )
+                    val dotR = if (city.tier <= CityTier.REGIONAL_HUB) 2.7f else 2.0f
+                    drawCircle(color = cityDotOuterColor, radius = dotR + 1.3f, center = sp)
+                    drawCircle(color = cityDotInnerColor, radius = dotR, center = sp)
                     drawText(
                         textLayoutResult = layout,
-                        color = if (isVirazh && city.tier > CityTier.METROPOLIS) Color(0xCCA7F3D0) else Color.Unspecified,
-                        topLeft = Offset(sp.x - w * 0.5f, sp.y - h - 3f)
+                        color = Color.Unspecified,
+                        topLeft = Offset(sp.x - w * 0.5f, sp.y - h - 4f)
                     )
                 }
             }
