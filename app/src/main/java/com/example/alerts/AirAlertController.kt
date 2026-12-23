@@ -18,6 +18,8 @@ import com.example.data.model.AlertSyncHealth
 import com.example.data.model.HomeLocation
 import com.example.data.model.LiveRegionAlert
 import com.example.data.repository.RadarRepository
+import com.example.data.telegram.AlertsFeedSource
+import com.example.data.telegram.LiveAlertsFetcher
 import com.example.data.telegram.TelegramChannelScraper
 import com.example.ui.auth.isFirebaseConfigured
 import kotlinx.coroutines.CoroutineScope
@@ -52,6 +54,7 @@ class AirAlertController(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
     private val scraper = TelegramChannelScraper()
+    private val liveAlertsFetcher = LiveAlertsFetcher()
     val soundPlayer = AlertSoundQueuePlayer(appContext)
 
     private val cloudRepo: CloudAlertsRepository? = if (isFirebaseConfigured(appContext)) {
@@ -201,11 +204,27 @@ class AirAlertController(
             .sortedByDescending { it.priority }
 
         val receivedAt = System.currentTimeMillis()
+        // 0. Primary authoritative source when BuildConfig.ALERTS_IN_UA_TOKEN is configured
+        val apiSnap = if (liveAlertsFetcher.hasAlertsInUaToken()) {
+            runCatching { liveAlertsFetcher.fetchAlertsSnapshot() }.getOrNull()
+        } else null
+        if (apiSnap != null && apiSnap.source == AlertsFeedSource.ALERTS_IN_UA_API && apiSnap.isAuthoritative) {
+            reconcileAuthoritativeApiSnapshot(
+                apiAlerts = apiSnap.alerts,
+                sourceChannel = "alerts_in_ua",
+                sourceLabel = "alerts.in.ua API",
+                isSuperadmin = isSuperadmin,
+                uid = uid
+            )
+            return@withContext
+        }
+        val effectiveFallback = officialFallback?.takeIf { it.isNotEmpty() } ?: apiSnap?.alerts
+
         val parsedEvents = mutableListOf<ParsedAlertEvent>()
         val newUnmatched = mutableListOf<String>()
         val newReviewItems = mutableListOf<AlertReviewItem>()
         var channelsOk = 0
-        var lastErr: String? = null
+        var lastErr: String? = apiSnap?.warning
 
         for (ch in enabledChannels) {
             val info = com.example.data.model.TelegramChannelInfo(
@@ -256,7 +275,7 @@ class AirAlertController(
         }
 
         val deduped = AlertMessageParser.deduplicateAlertEvents(parsedEvents, cfg.dedupWindowSeconds)
-        val gotAnyData = channelsOk > 0 || !officialFallback.isNullOrEmpty()
+        val gotAnyData = channelsOk > 0 || !effectiveFallback.isNullOrEmpty()
 
         mutex.withLock {
             val now = System.currentTimeMillis()
@@ -336,9 +355,9 @@ class AirAlertController(
             }
 
             // Reconcile official fallback snapshot on reconnect (so cleared regions never stay stuck!)
-            if (officialFallback != null && channelsOk == 0) {
+            if (effectiveFallback != null && channelsOk == 0) {
                 val activeKeys = HashSet<String>()
-                officialFallback.forEach { la ->
+                effectiveFallback.forEach { la ->
                     val obId = la.oblastId ?: la.raionId?.let { rid ->
                         com.example.data.geo.RaionBoundariesData.findRaionById(rid)?.oblastId
                     } ?: return@forEach
@@ -418,10 +437,10 @@ class AirAlertController(
 
             val srcLabel = when {
                 channelsOk > 0 -> "Telegram ($channelsOk/${enabledChannels.size})"
-                !officialFallback.isNullOrEmpty() -> "Резерв: офіційна карта"
+                !effectiveFallback.isNullOrEmpty() -> "Резерв: офіційна карта"
                 else -> "Немає зв'язку з джерелом"
             }
-            refreshHealthState(isConnected = gotAnyData, sourceLabel = srcLabel, error = if (gotAnyData) null else lastErr)
+            refreshHealthState(isConnected = gotAnyData, sourceLabel = srcLabel, error = if (gotAnyData) apiSnap?.warning else lastErr)
 
             // Sync updates to Firestore /alerts when superadmin is signed in
             if (isSuperadmin && !uid.isNullOrBlank() && cloudRepo != null) {
@@ -431,6 +450,134 @@ class AirAlertController(
                 newHistoryEntries.forEach { h ->
                     cloudRepo.appendAlertHistory(h, uid)
                 }
+            }
+        }
+    }
+
+    private suspend fun reconcileAuthoritativeApiSnapshot(
+        apiAlerts: List<LiveRegionAlert>,
+        sourceChannel: String,
+        sourceLabel: String,
+        isSuperadmin: Boolean,
+        uid: String?
+    ) = mutex.withLock {
+        val now = System.currentTimeMillis()
+        val cfg = _config.value
+        val prevMap = _alerts.value
+        val nextMap = LinkedHashMap(prevMap)
+        val activeKeys = HashSet<String>()
+        val changedRecords = mutableListOf<ActiveRegionAlertRecord>()
+        val newHistoryEntries = mutableListOf<AlertHistoryEntry>()
+        val updatedHistory = _history.value.toMutableList()
+        var freshestLatencyMs = lastMeasuredLatencyMs
+
+        apiAlerts.forEach { la ->
+            val obId = la.oblastId ?: la.raionId?.let { rid ->
+                com.example.data.geo.RaionBoundariesData.findRaionById(rid)?.oblastId
+            } ?: return@forEach
+            val key = la.raionId ?: obId
+            activeKeys.add(key)
+            val existing = nextMap[key]
+            if (existing?.manualOverride == true) return@forEach
+            val wasActive = existing?.active == true
+            val lat = if (!wasActive && la.startedAtMillis in (now - 600_000L)..now) {
+                (now - la.startedAtMillis).coerceAtLeast(0L)
+            } else {
+                existing?.latencyMs ?: 0L
+            }
+            if (!wasActive && lat > 0L) freshestLatencyMs = lat
+            val rec = ActiveRegionAlertRecord(
+                regionKey = key,
+                regionKind = when {
+                    la.raionId != null -> AlertRegionKind.RAION
+                    obId == "kyiv_city" -> AlertRegionKind.CITY
+                    else -> AlertRegionKind.OBLAST
+                },
+                regionName = la.regionName,
+                oblastId = obId,
+                raionId = la.raionId,
+                active = true,
+                startedAtMillis = existing?.takeIf { it.active }?.startedAtMillis ?: la.startedAtMillis,
+                endedAtMillis = null,
+                sourceChannel = sourceChannel,
+                messageText = "Повітряна тривога: ${la.regionName}",
+                publishedAtMillis = la.startedAtMillis,
+                receivedAtMillis = now,
+                latencyMs = lat,
+                manualOverride = false,
+                updatedByName = sourceLabel
+            )
+            nextMap[key] = rec
+            if (!wasActive) changedRecords.add(rec)
+        }
+
+        // Authoritative snapshot: any non-manual active record absent from activeKeys is now cleared
+        prevMap.forEach { (k, prev) ->
+            if (prev.active && !prev.manualOverride && k !in activeKeys) {
+                val dur = (now - prev.startedAtMillis).coerceAtLeast(0L)
+                val cleared = prev.copy(
+                    active = false,
+                    endedAtMillis = now,
+                    sourceChannel = sourceChannel,
+                    messageText = "Відбій повітряної тривоги: ${prev.regionName}",
+                    publishedAtMillis = now,
+                    receivedAtMillis = now,
+                    updatedByName = sourceLabel
+                )
+                nextMap[k] = cleared
+                changedRecords.add(cleared)
+                val hEntry = AlertHistoryEntry(
+                    id = "h_${k}_${prev.startedAtMillis}",
+                    regionKey = k,
+                    regionName = prev.regionName,
+                    oblastId = prev.oblastId,
+                    raionId = prev.raionId,
+                    startedAtMillis = prev.startedAtMillis,
+                    endedAtMillis = now,
+                    durationMillis = dur,
+                    sourceChannel = sourceChannel,
+                    messageText = "Відбій повітряної тривоги: ${prev.regionName}",
+                    manualOverride = false
+                )
+                updatedHistory.removeAll { it.id == hEntry.id }
+                updatedHistory.add(0, hEntry)
+                newHistoryEntries.add(hEntry)
+            }
+        }
+
+        lastSuccessfulSyncMillis = now
+        lastMeasuredLatencyMs = freshestLatencyMs
+
+        val flagged = AlertMessageParser.applyHealthFlags(
+            nextMap,
+            lastSuccessfulSyncMillis,
+            now,
+            cfg.staleThresholdSeconds,
+            cfg.overdueAlertMinutes
+        )
+        _alerts.value = flagged
+        repository.saveActiveAirAlerts(flagged, lastSuccessfulSyncMillis)
+
+        if (newHistoryEntries.isNotEmpty()) {
+            val trimmed = updatedHistory.take(300)
+            _history.value = trimmed
+            repository.saveAlertHistory(trimmed)
+        }
+
+        if (hasAlertBaseline) {
+            dispatchAudioForTransitions(prevMap, flagged)
+        } else {
+            hasAlertBaseline = true
+        }
+
+        refreshHealthState(isConnected = true, sourceLabel = sourceLabel, error = null)
+
+        if (isSuperadmin && !uid.isNullOrBlank() && cloudRepo != null) {
+            changedRecords.forEach { rec ->
+                cloudRepo.upsertAlert(rec, uid)
+            }
+            newHistoryEntries.forEach { h ->
+                cloudRepo.appendAlertHistory(h, uid)
             }
         }
     }

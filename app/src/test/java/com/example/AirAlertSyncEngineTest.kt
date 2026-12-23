@@ -266,4 +266,59 @@ class AirAlertSyncEngineTest {
         // Turning the switch off plays for all regions
         assertTrue(AlertMessageParser.shouldPlayAlertSoundForRegion(brovaryAlert, kyivCityHome, false))
     }
+
+    @Test
+    fun parseAlertsInUaJsonHandlesIsolationRaionsAndClearSnapshot() {
+        val sampleJson = """
+            {
+              "alerts": [
+                {
+                  "id": 1,
+                  "location_title": "м. Київ",
+                  "location_type": "city",
+                  "started_at": "2026-12-23T05:00:00.000Z",
+                  "alert_type": "air_raid",
+                  "location_oblast": "м. Київ"
+                },
+                {
+                  "id": 2,
+                  "location_title": "Київська область",
+                  "location_type": "oblast",
+                  "started_at": "2026-12-23T05:01:00.000Z",
+                  "alert_type": "air_raid",
+                  "location_oblast": "Київська область"
+                },
+                {
+                  "id": 3,
+                  "location_title": "Бучанський район",
+                  "location_type": "raion",
+                  "started_at": "2026-12-23T05:02:00.000Z",
+                  "alert_type": "artillery_shelling",
+                  "location_oblast": "Київська область",
+                  "location_raion": "Бучанський район"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = com.example.data.telegram.LiveAlertsFetcher.parseAlertsInUaJson(sampleJson, baseNow)
+        assertTrue(parsed != null)
+        val list = parsed!!
+        assertEquals(3, list.size)
+        assertTrue(list.any { it.oblastId == "kyiv_city" && it.raionId == null })
+        assertTrue(list.any { it.oblastId == "kyiv_oblast" && it.raionId == null })
+        assertTrue(
+            list.any {
+                it.oblastId == "kyiv_oblast" &&
+                    it.raionId == "r_kyiv_bucha" &&
+                    it.threatType == com.example.data.model.ThreatType.CAB_GLIDE_BOMB
+            }
+        )
+
+        val emptyParsed = com.example.data.telegram.LiveAlertsFetcher.parseAlertsInUaJson("""{"alerts":[]}""", baseNow)
+        assertTrue(emptyParsed != null && emptyParsed.isEmpty())
+
+        val badParsed = com.example.data.telegram.LiveAlertsFetcher.parseAlertsInUaJson("""{"unexpected":1}""", baseNow)
+        assertEquals(null, badParsed)
+    }
 }
