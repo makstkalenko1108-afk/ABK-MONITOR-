@@ -252,10 +252,10 @@ object RaionBoundariesData {
         r("r_kir_oleksandriia", "Александрийский р-н", "Олександрійський р-н", "kirovohrad", 48.75, 33.25, "александрийск"),
 
         // Kharkiv (7)
-        r("r_kha_kharkiv", "Харьковский р-н", "Харківський р-н", "kharkiv", 50.02, 36.18, "харьковск"),
+        r("r_kha_kharkiv", "Харьковский р-н", "Харківський р-н", "kharkiv", 50.02, 36.18, "харьковск", "харків", "харківська"),
         r("r_kha_bohodukhiv", "Богодуховский р-н", "Богодухівський р-н", "kharkiv", 50.15, 35.55, "богодуховск"),
         r("r_kha_izium", "Изюмский р-н", "Ізюмський р-н", "kharkiv", 49.25, 37.25, "изюмск"),
-        r("r_kha_berestyn", "Берестинский (Красноград) р-н", "Берестинський р-н", "kharkiv", 49.35, 35.55, "красноградск", "берестинск"),
+        r("r_kha_berestyn", "Берестинский (Красноград) р-н", "Берестинський р-н", "kharkiv", 49.35, 35.55, "красноградск", "красноградськ", "берестинск", "берестинськ"),
         r("r_kha_kupiansk", "Купянский р-н", "Куп'янський р-н", "kharkiv", 49.75, 37.55, "купянск"),
         r("r_kha_lozova", "Лозовский р-н", "Лозівський р-н", "kharkiv", 48.92, 36.32, "лозовск"),
         r("r_kha_chuhuiv", "Чугуевский р-н", "Чугуївський р-н", "kharkiv", 49.88, 36.85, "чугуевск"),
@@ -292,7 +292,7 @@ object RaionBoundariesData {
         r("r_khe_skadovsk", "Скадовский р-н", "Скадовський р-н", "kherson", 46.22, 32.92, "скадовск"),
 
         // Zaporizhzhia (5)
-        r("r_zap_zaporizhzhia", "Запорожский р-н", "Запорізький р-н", "zaporizhzhia", 47.82, 35.15, "запорожск"),
+        r("r_zap_zaporizhzhia", "Запорожский р-н", "Запорізький р-н", "zaporizhzhia", 47.82, 35.15, "запорожск", "запоріжжя", "запорізька"),
         r("r_zap_berdiansk", "Бердянский р-н", "Бердянський р-н", "zaporizhzhia", 46.88, 36.52, "бердянск"),
         r("r_zap_vasylivka", "Васильевский р-н", "Василівський р-н", "zaporizhzhia", 47.42, 34.92, "васильевск"),
         r("r_zap_melitopol", "Мелитопольский р-н", "Мелітопольський р-н", "zaporizhzhia", 46.88, 35.35, "мелитопольск"),
@@ -384,11 +384,14 @@ object RaionBoundariesData {
                 }
             } else {
                 group.map { seed ->
-                    val others = group.filter { it.id != seed.id }.map { LatLon(it.lat, it.lon) }
-                    val poly = if (others.isEmpty()) {
-                        oblast.polygon
-                    } else {
-                        GeoMath.clipVoronoiToPolygon(oblast.polygon, LatLon(seed.lat, seed.lon), others)
+                    val exactPoly = BundledGeoBoundaries.raionPrimaryPolygon(seed.id)
+                    val poly = exactPoly ?: run {
+                        val others = group.filter { it.id != seed.id }.map { LatLon(it.lat, it.lon) }
+                        if (others.isEmpty()) {
+                            oblast.polygon
+                        } else {
+                            GeoMath.clipVoronoiToPolygon(oblast.polygon, LatLon(seed.lat, seed.lon), others)
+                        }
                     }
                     RaionBoundary(
                         id = seed.id,

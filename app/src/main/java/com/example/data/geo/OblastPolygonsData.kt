@@ -572,7 +572,7 @@ object OblastPolygonsData {
     // =========================================================================
     // 26 TOPOLOGICALLY INTERLOCKING ADMINISTRATIVE REGIONS
     // =========================================================================
-    val oblasts: List<OblastBoundary> = listOf(
+    private val baseOblasts: List<OblastBoundary> = listOf(
         OblastBoundary(
             id = "volyn",
             nameRu = "Волынская область",
@@ -840,6 +840,13 @@ object OblastPolygonsData {
             aliases = listOf("крым", "крим", "crimea", "севастопол")
         )
     )
+
+    val oblasts: List<OblastBoundary> by lazy {
+        baseOblasts.map { ob ->
+            val exact = BundledGeoBoundaries.oblastPrimaryPolygon(ob.id)
+            if (exact != null && exact.size >= 3) ob.copy(polygon = exact) else ob
+        }
+    }
 
     fun findOblastById(id: String): OblastBoundary? = oblasts.find { it.id == id }
 }

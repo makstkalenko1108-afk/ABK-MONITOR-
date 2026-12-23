@@ -50,17 +50,25 @@ class OsmBoundaryCache private constructor(context: Context) {
         isLoading = true
         scope.launch {
             try {
-                val now = System.currentTimeMillis()
-                val maxAgeMs = 14L * 24 * 60 * 60_000L
+                // Purge legacy pre-2020 (495-raion) geoBoundaries cache files so devices upgrade immediately
+                runCatching { if (adm2File.exists()) adm2File.delete() }
+                runCatching { if (adm1File.exists()) adm1File.delete() }
 
-                // 1. Emit cached disk files immediately if available
-                val cachedAdm1 = readValidFile(adm1File)
-                val cachedAdm2 = readValidFile(adm2File)
-                if (cachedAdm1 != null || cachedAdm2 != null) {
-                    parseAndEmit(cachedAdm1, cachedAdm2)
+                val bundledOblasts = BundledGeoBoundaries.oblastRingsById
+                val bundledRaions = BundledGeoBoundaries.raionRingsById
+                if (bundledOblasts.size >= 20 && bundledRaions.size >= 130) {
+                    _snapshotFlow.value = OsmAdminGeometrySnapshot(
+                        oblastPolygons = bundledOblasts,
+                        raionPolygons = bundledRaions,
+                        isFromOsmGeoBoundaries = true
+                    )
+                    return@launch
                 }
 
-                // 2. Refresh from geoBoundaries if missing or older than 14 days
+                // Fallback only if bundled TSV resources are unexpectedly absent
+                val now = System.currentTimeMillis()
+                val maxAgeMs = 14L * 24 * 60 * 60_000L
+                val cachedAdm1 = readValidFile(adm1File)
                 val adm1Fresh = if (cachedAdm1 != null && (now - adm1File.lastModified()) < maxAgeMs) {
                     cachedAdm1
                 } else {
@@ -70,19 +78,8 @@ class OsmBoundaryCache private constructor(context: Context) {
                         targetFile = adm1File
                     ) ?: cachedAdm1
                 }
-
-                val adm2Fresh = if (cachedAdm2 != null && (now - adm2File.lastModified()) < maxAgeMs) {
-                    cachedAdm2
-                } else {
-                    downloadGeoJson(
-                        primaryUrl = "https://github.com/wmgeolab/geoBoundaries/raw/main/releaseData/gbOpen/UKR/ADM2/geoBoundaries-UKR-ADM2_simplified.geojson",
-                        apiMetaUrl = "https://www.geoboundaries.org/api/current/gbOpen/UKR/ADM2/",
-                        targetFile = adm2File
-                    ) ?: cachedAdm2
-                }
-
-                if (adm1Fresh != null || adm2Fresh != null) {
-                    parseAndEmit(adm1Fresh, adm2Fresh)
+                if (adm1Fresh != null) {
+                    parseAndEmit(adm1Fresh, null)
                 }
             } finally {
                 isLoading = false

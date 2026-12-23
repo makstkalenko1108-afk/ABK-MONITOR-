@@ -17,7 +17,6 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -259,8 +258,16 @@ class LiveAlertsFetcher(
             return AirAlertLevel.RED
         }
 
+        private fun normalizeGeoText(raw: String): String =
+            raw.lowercase(Locale.ROOT)
+                .replace('’', '\'')
+                .replace('ʼ', '\'')
+                .replace('`', '\'')
+                .trim()
+
         private fun matchRaion(lowerName: String, oblastHintId: String? = null): RaionBoundary? {
-            val cleaned = lowerName
+            val normalized = normalizeGeoText(lowerName)
+            val cleaned = normalized
                 .replace(" район", "")
                 .replace(" р-н", "")
                 .replace("г.", "")
@@ -273,8 +280,9 @@ class LiveAlertsFetcher(
             val candidateLists = if (scoped.isNotEmpty()) listOf(scoped, RaionBoundariesData.raions) else listOf(RaionBoundariesData.raions)
             for (list in candidateLists) {
                 val found = list.firstOrNull { raion ->
-                    raion.aliases.any { alias ->
-                        lowerName.contains(alias) || cleaned == alias || alias == cleaned
+                    raion.aliases.any { rawAlias ->
+                        val alias = normalizeGeoText(rawAlias)
+                        normalized.contains(alias) || cleaned == alias || alias == cleaned
                     }
                 }
                 if (found != null) return found
@@ -283,20 +291,28 @@ class LiveAlertsFetcher(
         }
 
         private fun matchOblast(lowerName: String): OblastBoundary? {
-            if (lowerName.isBlank()) return null
+            val normalized = normalizeGeoText(lowerName)
+            if (normalized.isBlank()) return null
             return when {
-                lowerName.contains("м. київ") || lowerName.contains("м.київ") || lowerName.contains("г. киев") || lowerName == "київ" ->
+                normalized.contains("м. київ") || normalized.contains("м.київ") || normalized.contains("г. киев") || normalized == "київ" ->
                     OblastPolygonsData.findOblastById("kyiv_city")
-                lowerName.contains("крим") || lowerName.contains("крым") || lowerName.contains("севастоп") ->
+                normalized.contains("крим") || normalized.contains("крым") || normalized.contains("севастоп") ->
                     OblastPolygonsData.findOblastById("crimea")
                 else -> OblastPolygonsData.oblasts.firstOrNull { ob ->
-                    ob.id != "kyiv_city" && ob.aliases.any { lowerName.contains(it) }
+                    ob.id != "kyiv_city" && ob.aliases.any { normalized.contains(normalizeGeoText(it)) }
                 }
             }
         }
 
-        private fun parseTimestamp(raw: String?): Long? {
+        private val isoFractionRegex = Regex("""\.(\d{1,9})(?=[Zz+\-])""")
+
+        internal fun parseTimestamp(raw: String?): Long? {
             if (raw.isNullOrBlank()) return null
+            // Normalize ISO-8601 fractional seconds to exactly 3 digits so SimpleDateFormat never treats microseconds as milliseconds
+            val normalized = isoFractionRegex.replace(raw.trim()) { m ->
+                val frac = m.groupValues[1]
+                "." + frac.take(3).padEnd(3, '0')
+            }
             val patterns = listOf(
                 "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
                 "yyyy-MM-dd'T'HH:mm:ssXXX",
@@ -309,10 +325,202 @@ class LiveAlertsFetcher(
                     val sdf = SimpleDateFormat(p, Locale.US).apply {
                         timeZone = TimeZone.getTimeZone(if (p.contains("T")) "UTC" else "Europe/Kyiv")
                     }
-                    sdf.parse(raw)?.time?.let { return it }
+                    sdf.parse(normalized)?.time?.let { return it }
                 }
             }
             return null
+        }
+
+        /**
+         * Parses real UkraineAlarm raw feed (via ubilling.net.ua/aerialalerts/?source=ual&raw)
+         * using kotlinx.serialization so it runs identically on Android and JVM unit tests.
+         */
+        internal fun parseUkraineAlarmRawJson(
+            body: String,
+            nowMillis: Long = System.currentTimeMillis()
+        ): List<LiveRegionAlert>? {
+            val trimmed = body.trim()
+            val array: JsonArray = when {
+                trimmed.startsWith("[") ->
+                    runCatching { parserJson.parseToJsonElement(trimmed) as? JsonArray }.getOrNull()
+                trimmed.startsWith("{") -> {
+                    val root = runCatching { parserJson.parseToJsonElement(trimmed) as? JsonObject }.getOrNull()
+                    (root?.get("raw") as? JsonArray)
+                        ?: (root?.get("alerts") as? JsonArray)
+                        ?: runCatching {
+                            val rawStr = root?.get("raw")?.jsonPrimitive?.contentOrNull?.trim()
+                            if (!rawStr.isNullOrBlank() && rawStr.startsWith("[")) {
+                                parserJson.parseToJsonElement(rawStr) as? JsonArray
+                            } else null
+                        }.getOrNull()
+                }
+                else -> null
+            } ?: return null
+
+            val dedup = LinkedHashMap<String, LiveRegionAlert>()
+            for (element in array) {
+                val item = element as? JsonObject ?: continue
+                fun JsonObject.str(key: String): String =
+                    runCatching { this[key]?.jsonPrimitive?.contentOrNull }.getOrNull().orEmpty().trim()
+
+                val regionName = item.str("regionName")
+                if (regionName.isEmpty()) continue
+                val regionType = item.str("regionType")
+                val activeAlerts = item["activeAlerts"] as? JsonArray ?: continue
+                if (activeAlerts.isEmpty()) continue
+
+                // Skip narrow frontline hromada/community entries so they never mask or collide with district-level levels
+                if (regionType.equals("Community", ignoreCase = true)) continue
+
+                val lowerName = normalizeGeoText(regionName)
+                val isCityCommunityState = regionType.equals("State", ignoreCase = true) &&
+                    (lowerName.startsWith("м.") || lowerName.contains("територіальна громада")) &&
+                    !lowerName.contains("м. київ") &&
+                    !lowerName.contains("м.київ")
+
+                val levelTokens = mutableListOf<String>()
+                val notesParts = mutableListOf<String>()
+                var hasSevereType = false
+                var earliestStart = Long.MAX_VALUE
+
+                for (alertEl in activeAlerts) {
+                    val aa = alertEl as? JsonObject ?: continue
+                    val aaType = aa.str("type").ifBlank { aa.str("alertType") }.lowercase(Locale.ROOT)
+                    if (aaType.contains("artillery") || aaType.contains("urban")) {
+                        hasSevereType = true
+                    }
+                    val aaLevel = aa.str("alertLevel").ifBlank { aa.str("level") }.lowercase(Locale.ROOT)
+                    if (aaLevel.isNotBlank()) levelTokens.add(aaLevel)
+
+                    val nestedLevels = aa["activeAlertLevels"] as? JsonArray
+                    if (nestedLevels != null) {
+                        for (lvEl in nestedLevels) {
+                            when (lvEl) {
+                                is JsonObject -> {
+                                    val lv = lvEl.str("alertLevel").ifBlank { lvEl.str("level") }.lowercase(Locale.ROOT)
+                                    if (lv.isNotBlank()) levelTokens.add(lv)
+                                    val reason = lvEl.str("reason").lowercase(Locale.ROOT)
+                                    if (reason.isNotBlank()) notesParts.add(reason)
+                                    parseTimestamp(lvEl.str("createdAt"))?.let {
+                                        if (it < earliestStart) earliestStart = it
+                                    }
+                                }
+                                else -> {
+                                    val lv = runCatching { lvEl.jsonPrimitive.contentOrNull }.getOrNull()
+                                        ?.lowercase(Locale.ROOT).orEmpty()
+                                    if (lv.isNotBlank()) levelTokens.add(lv)
+                                }
+                            }
+                        }
+                    }
+                    val tsRaw = aa.str("startDate").ifBlank { aa.str("lastUpdate") }
+                    parseTimestamp(tsRaw)?.let {
+                        if (it < earliestStart) earliestStart = it
+                    }
+                }
+
+                // Also inspect top-level alertLevel / activeAlertLevels if present
+                val topLevel = item.str("alertLevel").lowercase(Locale.ROOT)
+                val topLevelsArr = item["activeAlertLevels"] as? JsonArray
+                if (topLevelsArr != null) {
+                    for (lvEl in topLevelsArr) {
+                        val lv = when (lvEl) {
+                            is JsonObject -> lvEl.str("alertLevel").ifBlank { lvEl.str("level") }
+                            else -> runCatching { lvEl.jsonPrimitive.contentOrNull }.getOrNull().orEmpty()
+                        }.lowercase(Locale.ROOT)
+                        if (lv.isNotBlank()) levelTokens.add(lv)
+                    }
+                }
+
+                val resolvedLevel = if (hasSevereType) {
+                    AirAlertLevel.RED
+                } else {
+                    resolveAlertLevel(
+                        rawLevel = topLevel,
+                        levelTokens = levelTokens,
+                        threatTokens = emptyList(),
+                        notes = notesParts.joinToString(" ")
+                    )
+                }
+                val threat = when {
+                    hasSevereType -> ThreatType.CAB_GLIDE_BOMB
+                    resolvedLevel == AirAlertLevel.YELLOW -> ThreatType.UAV
+                    else -> ThreatType.AIR_ALERT
+                }
+                val startedAt = if (earliestStart != Long.MAX_VALUE) {
+                    earliestStart
+                } else {
+                    parseTimestamp(item.str("lastUpdate")) ?: nowMillis
+                }
+
+                val isDistrict = regionType.equals("District", ignoreCase = true) ||
+                    lowerName.contains("район") ||
+                    lowerName.contains("р-н") ||
+                    isCityCommunityState
+
+                val alert: LiveRegionAlert? = when {
+                    lowerName == "київ" || lowerName.contains("м. київ") || lowerName.contains("м.київ") || lowerName.contains("г. киев") ->
+                        LiveRegionAlert(
+                            raionId = null,
+                            oblastId = "kyiv_city",
+                            regionName = "м. Київ",
+                            startedAtMillis = startedAt,
+                            threatType = threat,
+                            alertLevel = resolvedLevel
+                        )
+                    isDistrict -> {
+                        // Extract city name cleanly for city-community State items like "м. Харків та Харківська..."
+                        val lookupName = if (isCityCommunityState) {
+                            lowerName.substringAfter("м.").substringBefore(" та ").trim()
+                        } else lowerName
+                        val matchedRaion = matchRaion(lookupName) ?: matchRaion(lowerName)
+                        matchedRaion?.let {
+                            LiveRegionAlert(
+                                raionId = it.id,
+                                oblastId = it.oblastId,
+                                regionName = if (isCityCommunityState) regionName else it.nameUk,
+                                startedAtMillis = startedAt,
+                                threatType = threat,
+                                alertLevel = resolvedLevel
+                            )
+                        }
+                    }
+                    else -> {
+                        val matchedOblast = matchOblast(lowerName)
+                        matchedOblast?.let {
+                            LiveRegionAlert(
+                                raionId = null,
+                                oblastId = it.id,
+                                regionName = it.nameUk,
+                                startedAtMillis = startedAt,
+                                threatType = threat,
+                                alertLevel = resolvedLevel
+                            )
+                        }
+                    }
+                }
+
+                if (alert != null) {
+                    val key = alert.raionId ?: alert.oblastId ?: continue
+                    val existing = dedup[key]
+                    if (existing == null) {
+                        dedup[key] = alert
+                    } else {
+                        val mergedLevel = if (existing.alertLevel == AirAlertLevel.RED || alert.alertLevel == AirAlertLevel.RED) {
+                            AirAlertLevel.RED
+                        } else AirAlertLevel.YELLOW
+                        val mergedThreat = if (mergedLevel == AirAlertLevel.RED && existing.threatType == ThreatType.UAV) {
+                            alert.threatType
+                        } else existing.threatType
+                        dedup[key] = existing.copy(
+                            startedAtMillis = minOf(existing.startedAtMillis, alert.startedAtMillis),
+                            alertLevel = mergedLevel,
+                            threatType = mergedThreat
+                        )
+                    }
+                }
+            }
+            return dedup.values.toList()
         }
     }
 
@@ -422,91 +630,7 @@ class LiveAlertsFetcher(
 
     private fun fetchUkraineAlarmRaw(url: String): List<LiveRegionAlert>? {
         val body = httpGet(url) ?: return null
-        val trimmed = body.trim()
-        val array: JSONArray? = when {
-            trimmed.startsWith("[") -> JSONArray(trimmed)
-            trimmed.startsWith("{") -> {
-                val obj = JSONObject(trimmed)
-                obj.optJSONArray("raw")
-                    ?: obj.optJSONArray("alerts")
-                    ?: (obj.opt("raw") as? String)?.takeIf { it.trim().startsWith("[") }?.let { JSONArray(it) }
-            }
-            else -> null
-        }
-        if (array == null || array.length() == 0) return null
-
-        val results = mutableListOf<LiveRegionAlert>()
-        val now = System.currentTimeMillis()
-
-        for (i in 0 until array.length()) {
-            val item = array.optJSONObject(i) ?: continue
-            val regionName = item.optString("regionName", "").trim()
-            if (regionName.isEmpty()) continue
-            val regionType = item.optString("regionType", "")
-            val activeAlerts = item.optJSONArray("activeAlerts")
-            if (activeAlerts == null || activeAlerts.length() == 0) continue
-
-            val firstAlert = activeAlerts.optJSONObject(0)
-            val startIso = firstAlert?.optString("startDate") ?: item.optString("lastUpdate")
-            val startedAt = parseTimestamp(startIso) ?: now
-            val alertTypeStr = firstAlert?.optString("alertType", "").orEmpty().lowercase(Locale.ROOT)
-            val rawLvl = item.optString("alertLevel", "")
-                .ifBlank { firstAlert?.optString("alertLevel", "").orEmpty() }
-                .lowercase(Locale.ROOT)
-            val levelArr = item.optJSONArray("activeAlertLevels")
-            val levelTokens = buildList {
-                if (levelArr != null) {
-                    for (j in 0 until levelArr.length()) {
-                        val obj = levelArr.optJSONObject(j)
-                        val lv = obj?.optString("alertLevel", "")
-                            ?: levelArr.optString(j, "")
-                        if (lv.isNotBlank()) add(lv.lowercase(Locale.ROOT))
-                    }
-                }
-            }
-            val alertLevel = resolveAlertLevel(rawLvl, levelTokens, emptyList(), "")
-            val threat = when {
-                alertTypeStr.contains("artillery") || alertTypeStr.contains("urban") -> ThreatType.CAB_GLIDE_BOMB
-                alertLevel == AirAlertLevel.YELLOW -> ThreatType.UAV
-                else -> ThreatType.AIR_ALERT
-            }
-
-            val lowerName = regionName.lowercase(Locale.ROOT)
-            val isDistrict = regionType.equals("District", ignoreCase = true) ||
-                lowerName.contains("район") ||
-                lowerName.contains("р-н")
-
-            if (isDistrict) {
-                val matchedRaion = matchRaion(lowerName)
-                if (matchedRaion != null) {
-                    results.add(
-                        LiveRegionAlert(
-                            raionId = matchedRaion.id,
-                            oblastId = matchedRaion.oblastId,
-                            regionName = regionName,
-                            startedAtMillis = startedAt,
-                            threatType = threat,
-                            alertLevel = alertLevel
-                        )
-                    )
-                }
-            } else {
-                val matchedOblast = matchOblast(lowerName)
-                if (matchedOblast != null) {
-                    results.add(
-                        LiveRegionAlert(
-                            raionId = null,
-                            oblastId = matchedOblast.id,
-                            regionName = regionName,
-                            startedAtMillis = startedAt,
-                            threatType = threat,
-                            alertLevel = alertLevel
-                        )
-                    )
-                }
-            }
-        }
-        return results
+        return parseUkraineAlarmRawJson(body, System.currentTimeMillis())
     }
 
     private fun fetchUbillingStates(url: String): List<LiveRegionAlert>? {

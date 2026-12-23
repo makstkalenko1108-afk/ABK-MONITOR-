@@ -403,4 +403,149 @@ class AirAlertSyncEngineTest {
         assertEquals(1, deduped.size)
         assertEquals(com.example.data.model.AirAlertLevel.RED, deduped.first().alertLevel)
     }
+
+    @Test
+    fun parsesRealUbillingRawNestedYellowAndRedLevelsWithoutOblastPollution() {
+        val rawJson = """
+            {
+              "source": "ukrainealarm.com API",
+              "cachedat": "2026-12-23 19:16:36",
+              "raw": [
+                {
+                  "regionId": "140",
+                  "regionType": "District",
+                  "regionName": "Чернігівський район",
+                  "lastUpdate": "2026-12-23T13:42:03.338809Z",
+                  "activeAlerts": [
+                    {
+                      "regionId": "140",
+                      "regionType": "District",
+                      "type": "AIR",
+                      "lastUpdate": "2026-12-23T13:42:02.970308Z",
+                      "activeAlertLevels": [
+                        {"alertLevel": "Yellow", "reason": "", "createdAt": "2026-12-23T04:52:51.500208Z"}
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "regionId": "127",
+                  "regionType": "District",
+                  "regionName": "Красноградський район",
+                  "lastUpdate": "2026-12-23T13:00:00.000000Z",
+                  "activeAlerts": [
+                    {
+                      "regionId": "127",
+                      "regionType": "District",
+                      "type": "AIR",
+                      "lastUpdate": "2026-12-23T13:00:00.000000Z",
+                      "activeAlertLevels": [
+                        {"alertLevel": "Yellow", "reason": "", "createdAt": "2026-12-23T12:00:00.123456Z"}
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "regionId": "123",
+                  "regionType": "District",
+                  "regionName": "Куп’янський район",
+                  "lastUpdate": "2026-12-23T13:00:00.000Z",
+                  "activeAlerts": [
+                    {
+                      "regionId": "123",
+                      "regionType": "District",
+                      "type": "AIR",
+                      "lastUpdate": "2026-12-23T13:00:00.000Z",
+                      "activeAlertLevels": [
+                        {"alertLevel": "Red", "reason": "", "createdAt": "2026-12-23T12:00:00.000Z"}
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "regionId": "1293",
+                  "regionType": "State",
+                  "regionName": "м. Харків та Харківська територіальна громада",
+                  "lastUpdate": "2026-12-23T13:00:00.000Z",
+                  "activeAlerts": [
+                    {
+                      "regionId": "1293",
+                      "regionType": "State",
+                      "type": "AIR",
+                      "lastUpdate": "2026-12-23T13:00:00.000Z",
+                      "activeAlertLevels": [
+                        {"alertLevel": "Red", "reason": "", "createdAt": "2026-12-23T12:00:00.000Z"}
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "regionId": "47",
+                  "regionType": "District",
+                  "regionName": "Нікопольський район",
+                  "lastUpdate": "2026-12-23T10:33:39.102849Z",
+                  "activeAlerts": [
+                    {
+                      "regionId": "47",
+                      "regionType": "District",
+                      "type": "AIR",
+                      "lastUpdate": "2026-12-23T10:33:39.102849Z",
+                      "activeAlertLevels": [
+                        {"alertLevel": "Yellow", "reason": "", "createdAt": "2026-12-23T10:33:39.267124Z"}
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "regionId": "351",
+                  "regionType": "Community",
+                  "regionName": "м. Нікополь та Нікопольська територіальна громада",
+                  "lastUpdate": "2026-12-23T10:33:39.000Z",
+                  "activeAlerts": [
+                    {
+                      "regionId": "351",
+                      "regionType": "Community",
+                      "type": "ARTILLERY",
+                      "lastUpdate": "2026-12-23T10:33:39.000Z",
+                      "activeAlertLevels": [
+                        {"alertLevel": "Red", "reason": "", "createdAt": "2026-12-23T10:33:39.000Z"}
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = com.example.data.telegram.LiveAlertsFetcher.parseUkraineAlarmRawJson(rawJson)!!
+        assertEquals(5, parsed.size)
+
+        val chernihiv = parsed.first { it.raionId == "r_chn_chernihiv" }
+        assertEquals(com.example.data.model.AirAlertLevel.YELLOW, chernihiv.alertLevel)
+
+        val berestyn = parsed.first { it.raionId == "r_kha_berestyn" }
+        assertEquals(com.example.data.model.AirAlertLevel.YELLOW, berestyn.alertLevel)
+
+        val kupiansk = parsed.first { it.raionId == "r_kha_kupiansk" }
+        assertEquals(com.example.data.model.AirAlertLevel.RED, kupiansk.alertLevel)
+
+        // Kharkiv city-community State item must map ONLY to r_kha_kharkiv, NOT oblast-wide kharkiv
+        assertTrue(parsed.none { it.oblastId == "kharkiv" && it.raionId == null })
+        assertEquals(
+            com.example.data.model.AirAlertLevel.RED,
+            parsed.first { it.raionId == "r_kha_kharkiv" }.alertLevel
+        )
+
+        // Nikopol district must stay YELLOW and NOT be overwritten by Nikopol Community RED artillery
+        assertEquals(
+            com.example.data.model.AirAlertLevel.YELLOW,
+            parsed.first { it.raionId == "r_dni_nikopol" }.alertLevel
+        )
+
+        // 6-digit fractional ISO-8601 timestamp must match exact milliseconds (no 16-minute microsecond drift)
+        val expectedMs = com.example.data.telegram.LiveAlertsFetcher.parseTimestamp("2026-12-23T04:52:51.500Z")
+        val parsedMicroMs = com.example.data.telegram.LiveAlertsFetcher.parseTimestamp("2026-12-23T04:52:51.500208Z")
+        assertEquals(expectedMs, parsedMicroMs)
+        assertEquals(expectedMs, chernihiv.startedAtMillis)
+    }
 }

@@ -676,10 +676,22 @@ object TargetGeoParser {
         )
         val launchOrigin = extractLaunchOrigin(lower, rawThreatType)
 
+        val explicitOblastSpans = mutableListOf<Triple<String, Int, Int>>()
         val explicitlyMatchedOblasts = OblastPolygonsData.oblasts.filter { oblast ->
-            oblast.aliases.any { alias ->
-                if (alias.length <= 4) findWordStart(lower, alias) >= 0 else lower.contains(alias)
+            var matched = false
+            for (alias in oblast.aliases) {
+                val idx = if (alias.length <= 4) findWordStart(lower, alias) else lower.indexOf(alias)
+                if (idx >= 0) {
+                    matched = true
+                    val endIdx = (idx + alias.length).let { startEnd ->
+                        var e = startEnd
+                        while (e < lower.length && lower[e].isLetterOrDigit()) e++
+                        e
+                    }
+                    explicitOblastSpans.add(Triple(oblast.id, idx, endIdx))
+                }
             }
+            matched
         }
         val explicitOblastIdSet = explicitlyMatchedOblasts.mapTo(HashSet()) { it.id }
 
@@ -714,7 +726,12 @@ object TargetGeoParser {
                 listOfNotNull(inheritedOblastId, regionHint)
             ).toSet()
 
-        val mentionedCities = findMentionedCities(lower, preferredOblasts)
+        val mentionedCities = findMentionedCities(
+            lower = lower,
+            preferredOblasts = preferredOblasts,
+            explicitOblastIds = explicitOblastIdSet,
+            explicitOblastSpans = explicitOblastSpans
+        )
         var primaryCity = mentionedCities.firstOrNull()
         var targetCity: CityBoundary? = null
         val matchedHighway = if (primaryCity == null && explicitlyMatchedRaions.isEmpty()) {
@@ -764,8 +781,21 @@ object TargetGeoParser {
                     val key = courseTokens.subList(i, i + len).joinToString(" ")
                     val cands = lookupPhraseWithCases(key)
                     if (cands != null) {
-                        found = disambiguateCandidate(cands, preferredOblasts, mentionedCities)
-                        break@outer
+                        val validCands = if (explicitOblastIdSet.isNotEmpty()) {
+                            val inExplicit = cands.filter { matchesExplicitOblast(it.oblastId, explicitOblastIdSet) }
+                            when {
+                                inExplicit.isNotEmpty() -> inExplicit
+                                explicitOblastIdSet.size == 1 && !hasCrossOblastTransitCue(lower) -> {
+                                    // Keep only major regional hubs when a single oblast is named with no transit leg
+                                    cands.filter { !it.id.startsWith("gn_") && it.tier.ordinal <= com.example.data.geo.CityTier.DISTRICT_TOWN.ordinal }
+                                }
+                                else -> cands
+                            }
+                        } else cands
+                        if (validCands.isNotEmpty()) {
+                            found = disambiguateCandidate(validCands, explicitOblastIdSet, preferredOblasts, mentionedCities)
+                            break@outer
+                        }
                     }
                 }
             }
@@ -980,12 +1010,41 @@ object TargetGeoParser {
         )
     }
 
+    private fun matchesExplicitOblast(cityOblastId: String, allowedOblasts: Set<String>): Boolean {
+        if (cityOblastId in allowedOblasts) return true
+        // Kyiv city and Kyiv oblast are frequently cross-referenced in monitoring posts
+        if (cityOblastId == "kyiv_city" && "kyiv_oblast" in allowedOblasts) return true
+        return false
+    }
+
+    private fun hasCrossOblastTransitCue(lower: String): Boolean {
+        return containsAny(
+            lower,
+            " з ", " із ", " зі ", " від ", " из ", " от ", " через ",
+            "->", "→", "в бік ", "у бік ", "в сторону ", "напрямок ", "курс на ", "курсом на "
+        ) || lower.startsWith("з ") || lower.startsWith("із ") || lower.startsWith("зі ") || lower.startsWith("из ")
+    }
+
+    private fun isQualifierGap(gap: String): Boolean {
+        if (gap.length > 22) return false
+        val cleaned = gap.replace(Regex("""[,.:;()\[\]"'«»\-–—/]"""), " ")
+            .trim()
+        if (cleaned.isEmpty()) return true
+        val words = cleaned.split(Regex("""\s+""")).filter { it.isNotBlank() }
+        val allowedFiller = setOf("обл", "область", "області", "области", "областю", "район", "району", "районі", "районе", "р-н", "рн")
+        return words.all { it in allowedFiller }
+    }
+
     private fun disambiguateCandidate(
         candidates: List<CityBoundary>,
+        explicitOblastIds: Set<String>,
         preferredOblasts: Set<String>,
         contextCities: List<CityBoundary>
     ): CityBoundary {
         if (candidates.size == 1) return candidates.first()
+        if (explicitOblastIds.isNotEmpty()) {
+            candidates.firstOrNull { matchesExplicitOblast(it.oblastId, explicitOblastIds) }?.let { return it }
+        }
         candidates.firstOrNull { it.oblastId in preferredOblasts }?.let { return it }
         // Major regional hub / capital / metropolis wins against small same-name village unless context locks that oblast
         val majorHub = candidates
@@ -1017,12 +1076,15 @@ object TargetGeoParser {
 
     private fun findMentionedCities(
         lower: String,
-        preferredOblasts: Set<String>
+        preferredOblasts: Set<String>,
+        explicitOblastIds: Set<String> = emptySet(),
+        explicitOblastSpans: List<Triple<String, Int, Int>> = emptyList()
     ): List<CityBoundary> {
         val tokens = tokenize(lower)
         if (tokens.isEmpty()) return emptyList()
 
-        val rawMatches = ArrayList<Pair<Int, List<CityBoundary>>>()
+        val hasTransit = hasCrossOblastTransitCue(lower)
+        val rawMatches = ArrayList<Triple<Int, Int, List<CityBoundary>>>()
         var i = 0
         while (i < tokens.size) {
             var matchedLen = 0
@@ -1044,7 +1106,21 @@ object TargetGeoParser {
                 }
             }
             if (matchedCandidates != null) {
-                rawMatches.add(tokens[i].start to matchedCandidates)
+                val startIdx = tokens[i].start
+                val lastTok = tokens[i + matchedLen - 1]
+                val endIdx = lastTok.start + lastTok.normalized.length
+                val filteredCands = filterCandidatesByExplicitOblast(
+                    lower = lower,
+                    startIdx = startIdx,
+                    endIdx = endIdx,
+                    candidates = matchedCandidates,
+                    explicitOblastIds = explicitOblastIds,
+                    explicitOblastSpans = explicitOblastSpans,
+                    hasTransit = hasTransit
+                )
+                if (filteredCands.isNotEmpty()) {
+                    rawMatches.add(Triple(startIdx, endIdx, filteredCands))
+                }
                 i += matchedLen
             } else {
                 i++
@@ -1055,18 +1131,66 @@ object TargetGeoParser {
 
         // First pass: resolve unambiguous cities to enrich context oblast hints
         val resolvedContext = rawMatches
-            .filter { it.second.size == 1 }
-            .map { it.second.first() }
+            .filter { it.third.size == 1 }
+            .map { it.third.first() }
 
         val ordered = mutableListOf<CityBoundary>()
         val usedIds = mutableSetOf<String>()
-        for ((_, cands) in rawMatches.sortedBy { it.first }) {
-            val chosen = disambiguateCandidate(cands, preferredOblasts, resolvedContext + ordered)
+        for ((_, _, cands) in rawMatches.sortedBy { it.first }) {
+            val chosen = disambiguateCandidate(cands, explicitOblastIds, preferredOblasts, resolvedContext + ordered)
             if (usedIds.add(chosen.id)) {
                 ordered.add(chosen)
             }
         }
         return ordered
+    }
+
+    /**
+     * Prevents wrong-oblast settlement matches when a message explicitly names a different oblast,
+     * e.g. "БпЛА на Сухолуччя Харківщина" MUST NOT match Сухолуччя in Київська область.
+     */
+    private fun filterCandidatesByExplicitOblast(
+        lower: String,
+        startIdx: Int,
+        endIdx: Int,
+        candidates: List<CityBoundary>,
+        explicitOblastIds: Set<String>,
+        explicitOblastSpans: List<Triple<String, Int, Int>>,
+        hasTransit: Boolean
+    ): List<CityBoundary> {
+        if (explicitOblastIds.isEmpty()) return candidates
+
+        // 1. Strict adjacent oblast qualifier (e.g. "Сухолуччя Харківщина", "Сухолуччя (Харківська обл.)")
+        val adjacentOblasts = HashSet<String>()
+        for ((obId, obStart, obEnd) in explicitOblastSpans) {
+            // Skip self-overlapping match (e.g. city "Харків" overlapping oblast alias "харків")
+            if (obStart < endIdx && obEnd > startIdx) continue
+            val gapAfter = if (obStart >= endIdx) lower.substring(endIdx, obStart) else null
+            val gapBefore = if (startIdx >= obEnd) lower.substring(obEnd, startIdx) else null
+            if ((gapAfter != null && isQualifierGap(gapAfter)) ||
+                (gapBefore != null && isQualifierGap(gapBefore))
+            ) {
+                adjacentOblasts.add(obId)
+            }
+        }
+        if (adjacentOblasts.isNotEmpty()) {
+            val inAdjacent = candidates.filter { matchesExplicitOblast(it.oblastId, adjacentOblasts) }
+            // Never silently fall back to a village/town in a completely different oblast!
+            return inAdjacent
+        }
+
+        // 2. Single explicit oblast with no cross-oblast transit cue (e.g. "Харківщина: БпЛА на Сухолуччя")
+        if (explicitOblastIds.size == 1 && !hasTransit) {
+            val inExplicit = candidates.filter { matchesExplicitOblast(it.oblastId, explicitOblastIds) }
+            if (inExplicit.isNotEmpty()) return inExplicit
+            // Reject small villages/local towns belonging strictly to another oblast
+            return candidates.filter { cand ->
+                !cand.id.startsWith("gn_") &&
+                    cand.tier.ordinal <= com.example.data.geo.CityTier.DISTRICT_TOWN.ordinal
+            }
+        }
+
+        return candidates
     }
 
     private fun extractMatchedKeywords(lower: String): List<String> {

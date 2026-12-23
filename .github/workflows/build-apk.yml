@@ -137,6 +137,17 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
+      - name: Configure optional API token from Secret
+        env:
+          ALERTS_IN_UA_TOKEN: ${{ secrets.ALERTS_IN_UA_TOKEN }}
+        run: |
+          if [ -n "$ALERTS_IN_UA_TOKEN" ]; then
+            printf 'ALERTS_IN_UA_TOKEN=%s\n' "$ALERTS_IN_UA_TOKEN" > .env
+            echo "Configured ALERTS_IN_UA_TOKEN from GitHub Secret."
+          else
+            echo "::notice::ALERTS_IN_UA_TOKEN secret not set; APK will use UkraineAlarm/Ubilling API with full yellow/red level parsing."
+          fi
+
       - name: Build Debug APK
         run: |
           set +e

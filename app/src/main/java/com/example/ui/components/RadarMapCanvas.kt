@@ -2068,7 +2068,7 @@ fun RadarMapCanvas(
                         xs = clusterScreenX,
                         ys = clusterScreenY,
                         count = clusterCount,
-                        minSeparationPx = 36f * scaleFactor.coerceIn(0.85f, 1.30f)
+                        minSeparationPx = 40f * scaleFactor.coerceIn(0.90f, 1.45f)
                     )
 
                     // Layer draw priority (#17): lowest priority first so closest & highest-danger draw ON TOP
@@ -2149,7 +2149,7 @@ fun RadarMapCanvas(
                                 if (t < 1f) 1.0f + sin(t * PI.toFloat()) * 0.18f else 1.0f
                             } else 1.0f
                         }
-                        val adaptiveScale = (adaptiveBaseScale * popInScale * confirmBumpScale).coerceIn(0.18f, 2.4f)
+                        val adaptiveScale = (adaptiveBaseScale * popInScale * confirmBumpScale).coerceIn(0.18f, 2.85f)
                         val isEstimated = target.isUnconfirmed || (motionState?.isDashedExtrapolated == true)
                         val targetTuning = TargetFlightPhysics.defaultTuning(
                             threatType = target.threatType,
@@ -2344,7 +2344,7 @@ fun RadarMapCanvas(
                                 val wingOffsets = computeFormationWingmenOffsets(
                                     headingDeg = (renderHeading ?: 0f),
                                     unitCount = target.quantity,
-                                    spacingPx = 15.5f * adaptiveScale.coerceIn(0.8f, 1.3f)
+                                    spacingPx = 18.0f * adaptiveScale.coerceIn(0.9f, 1.65f)
                                 )
                                 for (wOff in wingOffsets) {
                                     drawCleanTargetIcon(

@@ -107,17 +107,17 @@ fun resolveIconFillColor(
 /**
  * Computes zoom-adaptive target icon scale factor:
  * - Bold and readable at country overview zoom.
- * - Compact at street/building zoom so road details remain clear.
+ * - Stays large and crisp when zooming in (never shrinks away on close zoom).
  */
 fun computeAdaptiveTargetScale(cameraZoom: Float, userScale: Float): Float {
     val safeUser = userScale.coerceIn(0.75f, 1.80f)
     val zoomFactor = when {
-        cameraZoom <= 1.2f -> 1.22f
-        cameraZoom <= 3.5f -> 1.22f - ((cameraZoom - 1.2f) / 2.3f) * 0.14f
-        cameraZoom <= 14f -> 1.08f - ((cameraZoom - 3.5f) / 10.5f) * 0.16f
-        else -> 0.92f
+        cameraZoom <= 1.2f -> 1.18f
+        cameraZoom <= 3.5f -> 1.18f + ((cameraZoom - 1.2f) / 2.3f) * 0.14f
+        cameraZoom <= 10f -> 1.32f + ((cameraZoom - 3.5f) / 6.5f) * 0.16f
+        else -> 1.48f
     }
-    return (zoomFactor * safeUser).coerceIn(0.74f, 2.15f)
+    return (zoomFactor * safeUser).coerceIn(0.88f, 2.65f)
 }
 
 /**
@@ -244,7 +244,7 @@ fun DrawScope.drawCleanTargetIcon(
     if (isUnconfirmed) {
         drawEstimatedPositionRing(
             center = center,
-            radiusPx = 22.0f * scale.coerceIn(0.82f, 1.38f),
+            radiusPx = 22.0f * scale.coerceIn(0.90f, 1.75f),
             isLightMap = isLightMap && !isSatelliteMap,
             ringColor = TargetWhiteFill
         )
@@ -252,7 +252,7 @@ fun DrawScope.drawCleanTargetIcon(
 
     // Exact photo sprite rendering (zero labels, zero dimming, smooth heading rotation!)
     if (spriteBitmap != null && iconSetVariant == IconSetVariant.REALISTIC_WHITE) {
-        val targetPx = (38f * scale).roundToInt().coerceIn(22, 128)
+        val targetPx = (40f * scale).roundToInt().coerceIn(26, 168)
         val half = targetPx / 2
         withTransform({
             translate(left = center.x, top = center.y)
