@@ -712,8 +712,8 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
             AlertSwitchRow(
-                title = "Голосові сповіщення тривог",
-                subtitle = "Озвучення червоної, жовтої тривоги та відбою голосом (без сирени)",
+                title = "Сирена та озвучення тривог",
+                subtitle = "Ваші голосові записи разом із сиреною (червона, жовта) та сигналом відбою",
                 checked = alerts.soundAlertsEnabled,
                 testTag = "sound_alerts_switch"
             ) { checked ->
@@ -861,8 +861,8 @@ fun SettingsScreen(
             }
             Spacer(modifier = Modifier.height(6.dp))
             AlertSwitchRow(
-                title = "Голос тільки для мого району",
-                subtitle = "Голосова тривога та відбій звучать лише для вашого району (Луганськ і Крим не спамлять без вибору)",
+                title = "Сирена і голос тільки для мого району",
+                subtitle = "Оголошення тривоги та відбою звучать лише для вашого району (Луганськ і Крим не спамлять без вибору)",
                 checked = alerts.alertSoundSelectedRegionsOnly,
                 testTag = "alert_sound_selected_regions_only_switch"
             ) { checked ->

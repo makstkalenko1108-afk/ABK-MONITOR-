@@ -11,6 +11,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import android.util.Log
+import com.example.R
 import com.example.data.model.AlertAudioDiagnosticLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -100,7 +101,6 @@ private data class QueuedSoundRequest(
     val volumePercent: Int,
     val customUrl: String,
     val regionName: String?,
-    val customPhrase: String?,
     val enqueuedAtMillis: Long,
     val isTest: Boolean = false
 ) : Comparable<QueuedSoundRequest> {
@@ -111,16 +111,19 @@ private data class QueuedSoundRequest(
 }
 
 /**
- * Voice-only air-raid alert announcer with strict priority single-channel queue
- * (ALERT_START > ALERT_YELLOW > ALERT_CLEAR > TARGET_EVENT):
- * - Speaks clear Ukrainian voice announcements via on-device TextToSpeech (no harsh sirens/beeps).
- * - Optional admin-configured custom HTTPS voice clip override if explicitly provided.
- * - Transient AudioFocus ducking (API 24+) and strict deduplication per eventKey.
+ * Low-latency preloaded air-raid alert player combining authentic civil-defense sirens
+ * with the user's recorded Ukrainian voice announcements:
+ * - Primary: res/raw/alert_start.ogg (red siren + voice), alert_yellow.ogg (yellow siren + voice), alert_clear.ogg (chime + voice)
+ * - Fallback: assets/audio/alert_start.m4a, alert_yellow.m4a, alert_clear.m4a (AAC-LC 48 kHz)
+ * - Optional admin-configured custom HTTPS URL override
+ * - Last-resort Ukrainian TTS fallback if bundled media fails to prepare
+ * - Transient AudioFocus ducking (API 24+) and strict priority single-channel queue
+ *   (ALERT_START > ALERT_YELLOW > ALERT_CLEAR > TARGET_EVENT) guaranteeing zero overlap and zero duplicates.
  */
 class AlertSoundQueuePlayer(private val context: Context) {
 
     companion object {
-        private const val TAG = "AlertVoicePlayer"
+        private const val TAG = "AlertSoundPlayer"
         private const val MAX_DEDUP_KEYS = 200
         private const val MAX_DIAG_LOGS = 40
     }
@@ -138,11 +141,15 @@ class AlertSoundQueuePlayer(private val context: Context) {
     private val playedEventKeys = LinkedHashSet<String>()
 
     @Volatile private var activePlayer: MediaPlayer? = null
+    @Volatile private var preloadedStart: MediaPlayer? = null
+    @Volatile private var preloadedYellow: MediaPlayer? = null
+    @Volatile private var preloadedClear: MediaPlayer? = null
+    @Volatile private var startFormat: String = "OGG_VORBIS"
+    @Volatile private var yellowFormat: String = "OGG_VORBIS"
+    @Volatile private var clearFormat: String = "OGG_VORBIS"
+
     @Volatile private var tts: TextToSpeech? = null
     private val ttsReady = AtomicBoolean(false)
-    @Volatile private var activeVoiceName: String = "VOICE_TTS"
-    @Volatile private var cachedCustomStartUrl: String = ""
-    @Volatile private var cachedCustomClearUrl: String = ""
 
     private val _diagnostics = MutableStateFlow<List<AlertAudioDiagnosticLog>>(emptyList())
     val diagnostics: StateFlow<List<AlertAudioDiagnosticLog>> = _diagnostics.asStateFlow()
@@ -154,7 +161,7 @@ class AlertSoundQueuePlayer(private val context: Context) {
     val lastPlayedLabel: StateFlow<String?> = _lastPlayedLabel.asStateFlow()
 
     init {
-        initTextToSpeech(preferGoogleEngine = true)
+        preloadAll()
         startQueueWorker()
     }
 
@@ -166,23 +173,28 @@ class AlertSoundQueuePlayer(private val context: Context) {
     }
 
     fun preloadAll(customAlertUrl: String = "", customClearUrl: String = "") {
-        cachedCustomStartUrl = customAlertUrl.trim()
-        cachedCustomClearUrl = customClearUrl.trim()
         scope.launch {
-            if (tts == null) {
-                initTextToSpeech(preferGoogleEngine = true)
-            }
-            if (cachedCustomStartUrl.startsWith("https://")) {
-                downloadAndCacheAudio(AlertSoundKind.ALERT_START, cachedCustomStartUrl)
-            }
-            if (cachedCustomClearUrl.startsWith("https://")) {
-                downloadAndCacheAudio(AlertSoundKind.ALERT_CLEAR, cachedCustomClearUrl)
-            }
+            preloadedStart?.let { runCatching { it.release() } }
+            preloadedYellow?.let { runCatching { it.release() } }
+            preloadedClear?.let { runCatching { it.release() } }
+
+            val startRes = createPreparedPlayer(AlertSoundKind.ALERT_START, customAlertUrl)
+            preloadedStart = startRes.first
+            startFormat = startRes.second
+
+            val yellowRes = createPreparedPlayer(AlertSoundKind.ALERT_YELLOW, "")
+            preloadedYellow = yellowRes.first
+            yellowFormat = yellowRes.second
+
+            val clearRes = createPreparedPlayer(AlertSoundKind.ALERT_CLEAR, customClearUrl)
+            preloadedClear = clearRes.first
+            clearFormat = clearRes.second
+
             logDiag(
                 event = "PRELOAD",
-                format = "VOICE_ONLY ($activeVoiceName)",
-                level = "INFO",
-                message = "Голосові сповіщення готові (режим без сирени, голос: $activeVoiceName)"
+                format = "red=$startFormat, yellow=$yellowFormat, clear=$clearFormat",
+                level = if (preloadedStart != null && preloadedYellow != null && preloadedClear != null) "INFO" else "WARN",
+                message = "Сирена + голос готові: червона=$startFormat, жовта=$yellowFormat, відбій=$clearFormat"
             )
         }
     }
@@ -193,7 +205,7 @@ class AlertSoundQueuePlayer(private val context: Context) {
         customUrl: String = "",
         isTest: Boolean = false,
         regionName: String? = null
-    ): Boolean = enqueue(AlertSoundKind.ALERT_START, eventKey, volumePercent, customUrl, regionName, null, isTest)
+    ): Boolean = enqueue(AlertSoundKind.ALERT_START, eventKey, volumePercent, customUrl, regionName, isTest)
 
     fun enqueueAlertYellow(
         eventKey: String,
@@ -201,7 +213,7 @@ class AlertSoundQueuePlayer(private val context: Context) {
         customUrl: String = "",
         isTest: Boolean = false,
         regionName: String? = null
-    ): Boolean = enqueue(AlertSoundKind.ALERT_YELLOW, eventKey, volumePercent, customUrl, regionName, null, isTest)
+    ): Boolean = enqueue(AlertSoundKind.ALERT_YELLOW, eventKey, volumePercent, customUrl, regionName, isTest)
 
     fun enqueueAlertClear(
         eventKey: String,
@@ -209,7 +221,7 @@ class AlertSoundQueuePlayer(private val context: Context) {
         customUrl: String = "",
         isTest: Boolean = false,
         regionName: String? = null
-    ): Boolean = enqueue(AlertSoundKind.ALERT_CLEAR, eventKey, volumePercent, customUrl, regionName, null, isTest)
+    ): Boolean = enqueue(AlertSoundKind.ALERT_CLEAR, eventKey, volumePercent, customUrl, regionName, isTest)
 
     fun stopAll() {
         synchronized(queueLock) {
@@ -220,95 +232,18 @@ class AlertSoundQueuePlayer(private val context: Context) {
         _isPlaying.value = false
     }
 
-    private fun initTextToSpeech(preferGoogleEngine: Boolean) {
-        runCatching {
-            var engineRef: TextToSpeech? = null
-            val listener = TextToSpeech.OnInitListener { status ->
-                if (status == TextToSpeech.SUCCESS) {
-                    val instance = engineRef ?: return@OnInitListener
-                    runCatching {
-                        val ukUa = Locale.forLanguageTag("uk-UA")
-                        val uk = Locale.forLanguageTag("uk")
-                        val langResult = when {
-                            instance.isLanguageAvailable(ukUa) >= TextToSpeech.LANG_AVAILABLE ->
-                                instance.setLanguage(ukUa)
-                            instance.isLanguageAvailable(uk) >= TextToSpeech.LANG_AVAILABLE ->
-                                instance.setLanguage(uk)
-                            else -> instance.setLanguage(Locale.getDefault())
-                        }
-                        if (langResult != TextToSpeech.LANG_NOT_SUPPORTED) {
-                            selectBestUkrainianVoice(instance)
-                            instance.setSpeechRate(0.96f)
-                            instance.setPitch(1.02f)
-                            instance.setAudioAttributes(
-                                AudioAttributes.Builder()
-                                    .setUsage(AudioAttributes.USAGE_ALARM)
-                                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                                    .build()
-                            )
-                            ttsReady.set(true)
-                            logDiag("TTS_READY", activeVoiceName, "INFO", "Голосовий рушій готовий: $activeVoiceName")
-                        } else if (preferGoogleEngine) {
-                            runCatching { instance.shutdown() }
-                            initTextToSpeech(preferGoogleEngine = false)
-                        }
-                    }
-                } else if (preferGoogleEngine) {
-                    runCatching { engineRef?.shutdown() }
-                    initTextToSpeech(preferGoogleEngine = false)
-                }
-            }
-            engineRef = if (preferGoogleEngine) {
-                TextToSpeech(appCtx, listener, "com.google.android.tts")
-            } else {
-                TextToSpeech(appCtx, listener)
-            }
-            tts = engineRef
-        }.onFailure {
-            if (preferGoogleEngine) initTextToSpeech(preferGoogleEngine = false)
-        }
-    }
-
-    private fun selectBestUkrainianVoice(instance: TextToSpeech) {
-        runCatching {
-            val voices = instance.voices ?: return@runCatching
-            val ukVoices = voices.filter { it.locale?.language.equals("uk", ignoreCase = true) }
-            if (ukVoices.isEmpty()) return@runCatching
-            val best = ukVoices.maxByOrNull { v ->
-                var score = 0
-                if (v.locale?.country.equals("UA", ignoreCase = true)) score += 200
-                if (!v.isNetworkConnectionRequired) score += 160
-                score += when (v.quality) {
-                    Voice.QUALITY_VERY_HIGH -> 120
-                    Voice.QUALITY_HIGH -> 90
-                    Voice.QUALITY_NORMAL -> 45
-                    else -> 10
-                }
-                val lower = v.name.lowercase(Locale.US)
-                if (lower.contains("-x-") || lower.contains("neural") || lower.contains("wavenet")) score += 30
-                if (v.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) == true) score -= 120
-                score
-            }
-            if (best != null) {
-                instance.voice = best
-                activeVoiceName = best.name
-            }
-        }
-    }
-
     private fun enqueue(
         kind: AlertSoundKind,
         eventKey: String,
         volumePercent: Int,
         customUrl: String,
         regionName: String?,
-        customPhrase: String?,
         isTest: Boolean
     ): Boolean {
         synchronized(queueLock) {
             if (!isTest) {
                 if (playedEventKeys.contains(eventKey)) {
-                    logDiag(kind.name, "DEDUP", "INFO", "Пропущено дубль голосу: $eventKey")
+                    logDiag(kind.name, "DEDUP", "INFO", "Пропущено дубль сигналу: $eventKey")
                     return false
                 }
                 playedEventKeys.add(eventKey)
@@ -324,7 +259,6 @@ class AlertSoundQueuePlayer(private val context: Context) {
                     volumePercent = volumePercent.coerceIn(0, 100),
                     customUrl = customUrl.trim(),
                     regionName = regionName,
-                    customPhrase = customPhrase,
                     enqueuedAtMillis = System.currentTimeMillis(),
                     isTest = isTest
                 )
@@ -342,12 +276,12 @@ class AlertSoundQueuePlayer(private val context: Context) {
                     val next = synchronized(queueLock) { priorityQueue.poll() } ?: break
                     if (next.volumePercent <= 0) continue
                     _isPlaying.value = true
-                    _lastPlayedLabel.value = "${next.kind.labelUk} (${if (next.isTest) "голос, тест" else "голос"})"
+                    _lastPlayedLabel.value = "${next.kind.labelUk} (${if (next.isTest) "тест" else "сирена+голос"})"
                     try {
                         playRequestBlocking(next)
                     } catch (e: Exception) {
-                        Log.e(TAG, "Voice playback error for ${next.kind}: ${e.message}", e)
-                        logDiag(next.kind.name, "ERROR", "ERROR", "Помилка голосового відтворення: ${e.message}")
+                        Log.e(TAG, "Playback error for ${next.kind}: ${e.message}", e)
+                        logDiag(next.kind.name, "ERROR", "ERROR", "Помилка відтворення: ${e.message}")
                     } finally {
                         _isPlaying.value = false
                     }
@@ -358,108 +292,62 @@ class AlertSoundQueuePlayer(private val context: Context) {
 
     private suspend fun playRequestBlocking(req: QueuedSoundRequest) {
         val gain = (req.volumePercent / 100f).coerceIn(0.0f, 1.0f)
+        val cachedPreloaded = if (req.customUrl.isBlank()) {
+            when (req.kind) {
+                AlertSoundKind.ALERT_START -> preloadedStart.also { preloadedStart = null }
+                AlertSoundKind.ALERT_YELLOW -> preloadedYellow.also { preloadedYellow = null }
+                AlertSoundKind.ALERT_CLEAR -> preloadedClear.also { preloadedClear = null }
+                AlertSoundKind.TARGET_EVENT -> null
+            }
+        } else null
 
-        // 1. Optional admin-replaced custom HTTPS voice clip
-        if (req.customUrl.startsWith("https://")) {
-            val customPlayer = withContext(Dispatchers.IO) {
-                val cached = downloadAndCacheAudio(req.kind, req.customUrl) ?: return@withContext null
-                val attrs = AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ALARM)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build()
-                buildPreparedFromPath(cached.absolutePath, attrs)
-            }
-            if (customPlayer != null) {
-                playMediaPlayerBlocking(customPlayer, gain, req, "CUSTOM_URL")
-                return
-            }
+        val cachedFormat = when (req.kind) {
+            AlertSoundKind.ALERT_START -> startFormat
+            AlertSoundKind.ALERT_YELLOW -> yellowFormat
+            AlertSoundKind.ALERT_CLEAR -> clearFormat
+            AlertSoundKind.TARGET_EVENT -> "NONE"
         }
 
-        // 2. Primary voice-only Ukrainian TTS announcement (NO synthetic siren or beep)
-        val phrase = req.customPhrase?.takeIf { it.isNotBlank() }
-            ?.let { AlertSpeechFormatter.normalizeForSpeech(it) }
-            ?: AlertSpeechFormatter.buildAlertPhrase(req.kind, req.regionName)
-
-        if (tts == null) {
-            initTextToSpeech(preferGoogleEngine = true)
+        val (player, format) = if (cachedPreloaded != null) {
+            cachedPreloaded to cachedFormat
+        } else {
+            createPreparedPlayer(req.kind, req.customUrl)
         }
+
+        if (player != null) {
+            playMediaPlayerBlocking(player, gain, req, format)
+            // Re-preload next instance right after playback so subsequent alerts start instantaneously
+            scope.launch {
+                val refreshed = createPreparedPlayer(req.kind, req.customUrl)
+                when (req.kind) {
+                    AlertSoundKind.ALERT_START -> {
+                        preloadedStart = refreshed.first
+                        startFormat = refreshed.second
+                    }
+                    AlertSoundKind.ALERT_YELLOW -> {
+                        preloadedYellow = refreshed.first
+                        yellowFormat = refreshed.second
+                    }
+                    AlertSoundKind.ALERT_CLEAR -> {
+                        preloadedClear = refreshed.first
+                        clearFormat = refreshed.second
+                    }
+                    AlertSoundKind.TARGET_EVENT -> Unit
+                }
+            }
+            return
+        }
+
+        // Last-resort Ukrainian TTS fallback if bundled media files ever fail to open
+        logDiag(req.kind.name, "TTS_FALLBACK", "WARN", "Аудіофайл недоступний — використано запасний голос")
         val focusToken = acquireAlertAudioFocus()
         try {
-            val spoke = speakBlocking(phrase, gain, req.kind)
-            if (spoke) {
-                logDiag(
-                    req.kind.name,
-                    "VOICE_TTS",
-                    "INFO",
-                    "Озвучено «${req.kind.labelUk}» (${req.volumePercent}%): $phrase"
-                )
-            } else {
-                logDiag(
-                    req.kind.name,
-                    "TTS_WAIT",
-                    "WARN",
-                    "Голосовий рушій ще ініціалізується — сирену вимкнено"
-                )
-            }
+            if (tts == null) initFallbackTts()
+            val phrase = AlertSpeechFormatter.buildAlertPhrase(req.kind, req.regionName)
+            speakFallbackBlocking(phrase, gain, req.kind)
         } finally {
             abandonAlertAudioFocus(focusToken)
         }
-    }
-
-    private suspend fun speakBlocking(phrase: String, gain: Float, kind: AlertSoundKind): Boolean {
-        val engine = tts ?: return false
-        // Wait briefly if TTS is still binding on cold start
-        var waits = 0
-        while (!ttsReady.get() && waits < 12) {
-            kotlinx.coroutines.delay(150L)
-            waits++
-        }
-        if (!ttsReady.get()) return false
-
-        val completed = withTimeoutOrNull(14_000L) {
-            suspendCancellableCoroutine<Boolean> { cont ->
-                val baseId = "abk_voice_${kind.name}_${System.currentTimeMillis()}"
-                val segments = phrase.split(Regex("""(?<=[.!?;])\s+"""))
-                    .map { it.trim() }
-                    .filter { it.isNotEmpty() }
-                    .ifEmpty { listOf(phrase) }
-                val finalUttId = "${baseId}_${segments.lastIndex}"
-
-                engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) {}
-                    override fun onDone(utteranceId: String?) {
-                        if (utteranceId == finalUttId && cont.isActive) cont.resume(true)
-                    }
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) {
-                        if (utteranceId == finalUttId && cont.isActive) cont.resume(false)
-                    }
-                    override fun onError(utteranceId: String?, errorCode: Int) {
-                        if (utteranceId == finalUttId && cont.isActive) cont.resume(false)
-                    }
-                })
-
-                val params = Bundle().apply {
-                    putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, gain.coerceIn(0.15f, 1.0f))
-                }
-                val queued = runCatching {
-                    segments.forEachIndexed { idx, segment ->
-                        val uttId = "${baseId}_$idx"
-                        engine.speak(segment, TextToSpeech.QUEUE_ADD, params, uttId)
-                        if (idx < segments.lastIndex) {
-                            engine.playSilentUtterance(160L, TextToSpeech.QUEUE_ADD, "${baseId}_p_$idx")
-                        }
-                    }
-                    true
-                }.getOrDefault(false)
-                if (!queued && cont.isActive) cont.resume(false)
-
-                cont.invokeOnCancellation {
-                    runCatching { engine.stop() }
-                }
-            }
-        }
-        return completed == true
     }
 
     private suspend fun playMediaPlayerBlocking(
@@ -473,7 +361,9 @@ class AlertSoundQueuePlayer(private val context: Context) {
         try {
             player.setVolume(gain, gain)
             suspendCancellableCoroutine<Unit> { cont ->
-                player.setOnCompletionListener { if (cont.isActive) cont.resume(Unit) }
+                player.setOnCompletionListener {
+                    if (cont.isActive) cont.resume(Unit)
+                }
                 player.setOnErrorListener { _, what, extra ->
                     logDiag(req.kind.name, format, "ERROR", "MediaPlayer error what=$what extra=$extra")
                     if (cont.isActive) cont.resume(Unit)
@@ -492,12 +382,159 @@ class AlertSoundQueuePlayer(private val context: Context) {
                     logDiag(req.kind.name, format, "ERROR", "Start failed: ${err.message}")
                     if (cont.isActive) cont.resume(Unit)
                 }
-                cont.invokeOnCancellation { runCatching { player.stop() } }
+                cont.invokeOnCancellation {
+                    runCatching { player.stop() }
+                }
             }
         } finally {
             activePlayer = null
             runCatching { player.release() }
             abandonAlertAudioFocus(focusToken)
+        }
+    }
+
+    private suspend fun createPreparedPlayer(
+        kind: AlertSoundKind,
+        customUrl: String
+    ): Pair<MediaPlayer?, String> = withContext(Dispatchers.IO) {
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ALARM)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+
+        // 1. Optional admin-replaced remote HTTPS audio override
+        if (customUrl.startsWith("https://")) {
+            val cached = downloadAndCacheAudio(kind, customUrl)
+            if (cached != null) {
+                buildPreparedFromPath(cached.absolutePath, attrs)?.let { return@withContext it to "CUSTOM_URL" }
+            }
+        }
+
+        // 2. Primary bundled OGG Vorbis (user's voice recording mixed with civil-defense siren / all-clear chime)
+        val rawResId = when (kind) {
+            AlertSoundKind.ALERT_START -> R.raw.alert_start
+            AlertSoundKind.ALERT_YELLOW -> R.raw.alert_yellow
+            else -> R.raw.alert_clear
+        }
+        buildPreparedFromRaw(rawResId, attrs)?.let { return@withContext it to "OGG_SIREN_VOICE" }
+
+        // 3. Fallback bundled AAC-LC M4A (same siren + voice mix)
+        val assetPath = when (kind) {
+            AlertSoundKind.ALERT_START -> "audio/alert_start.m4a"
+            AlertSoundKind.ALERT_YELLOW -> "audio/alert_yellow.m4a"
+            else -> "audio/alert_clear.m4a"
+        }
+        buildPreparedFromAsset(assetPath, attrs)?.let { return@withContext it to "M4A_SIREN_VOICE" }
+
+        null to "NONE"
+    }
+
+    private fun buildPreparedFromRaw(rawResId: Int, attrs: AudioAttributes): MediaPlayer? = runCatching {
+        val afd = appCtx.resources.openRawResourceFd(rawResId) ?: return null
+        afd.use { fd ->
+            MediaPlayer().apply {
+                setAudioAttributes(attrs)
+                setDataSource(fd.fileDescriptor, fd.startOffset, fd.length)
+                prepare()
+            }
+        }
+    }.getOrNull()
+
+    private fun buildPreparedFromAsset(assetPath: String, attrs: AudioAttributes): MediaPlayer? = runCatching {
+        appCtx.assets.openFd(assetPath).use { fd ->
+            MediaPlayer().apply {
+                setAudioAttributes(attrs)
+                setDataSource(fd.fileDescriptor, fd.startOffset, fd.length)
+                prepare()
+            }
+        }
+    }.getOrNull()
+
+    private fun buildPreparedFromPath(path: String, attrs: AudioAttributes): MediaPlayer? = runCatching {
+        MediaPlayer().apply {
+            setAudioAttributes(attrs)
+            setDataSource(path)
+            prepare()
+        }
+    }.getOrNull()
+
+    private fun downloadAndCacheAudio(kind: AlertSoundKind, url: String): File? = runCatching {
+        val dir = File(appCtx.filesDir, "custom_alert_audio").apply { mkdirs() }
+        val hash = url.hashCode().toUInt().toString(16)
+        val out = File(dir, "${kind.name.lowercase()}_$hash.audio")
+        if (out.exists() && out.length() > 4096) return@runCatching out
+        val req = Request.Builder().url(url).build()
+        httpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@runCatching null
+            val bytes = resp.body?.bytes() ?: return@runCatching null
+            if (bytes.size < 4096 || bytes.size > 10 * 1024 * 1024) return@runCatching null
+            out.writeBytes(bytes)
+            out
+        }
+    }.onFailure {
+        logDiag(kind.name, "CUSTOM_URL", "WARN", "Не вдалося завантажити аудіофайл: ${it.message}")
+    }.getOrNull()
+
+    private fun initFallbackTts() {
+        runCatching {
+            var engineRef: TextToSpeech? = null
+            val listener = TextToSpeech.OnInitListener { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    val instance = engineRef ?: return@OnInitListener
+                    runCatching {
+                        val ukUa = Locale.forLanguageTag("uk-UA")
+                        if (instance.isLanguageAvailable(ukUa) >= TextToSpeech.LANG_AVAILABLE) {
+                            instance.setLanguage(ukUa)
+                        }
+                        val best = instance.voices
+                            ?.filter { it.locale?.language.equals("uk", ignoreCase = true) }
+                            ?.maxByOrNull { v ->
+                                (if (!v.isNetworkConnectionRequired) 100 else 0) +
+                                    if (v.quality >= Voice.QUALITY_HIGH) 50 else 0
+                            }
+                        if (best != null) instance.voice = best
+                        instance.setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_ALARM)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .build()
+                        )
+                        ttsReady.set(true)
+                    }
+                }
+            }
+            engineRef = TextToSpeech(appCtx, listener, "com.google.android.tts")
+            tts = engineRef
+        }
+    }
+
+    private suspend fun speakFallbackBlocking(phrase: String, gain: Float, kind: AlertSoundKind) {
+        val engine = tts ?: return
+        var waits = 0
+        while (!ttsReady.get() && waits < 12) {
+            kotlinx.coroutines.delay(150L)
+            waits++
+        }
+        if (!ttsReady.get()) return
+        withTimeoutOrNull(10_000L) {
+            suspendCancellableCoroutine<Unit> { cont ->
+                val uttId = "abk_fb_${kind.name}_${System.currentTimeMillis()}"
+                engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) {}
+                    override fun onDone(utteranceId: String?) {
+                        if (utteranceId == uttId && cont.isActive) cont.resume(Unit)
+                    }
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(utteranceId: String?) {
+                        if (utteranceId == uttId && cont.isActive) cont.resume(Unit)
+                    }
+                })
+                val params = Bundle().apply {
+                    putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, gain.coerceIn(0.15f, 1.0f))
+                }
+                engine.speak(phrase, TextToSpeech.QUEUE_ADD, params, uttId)
+                cont.invokeOnCancellation { runCatching { engine.stop() } }
+            }
         }
     }
 
@@ -538,31 +575,6 @@ class AlertSoundQueuePlayer(private val context: Context) {
         }
     }
 
-    private fun buildPreparedFromPath(path: String, attrs: AudioAttributes): MediaPlayer? = runCatching {
-        MediaPlayer().apply {
-            setAudioAttributes(attrs)
-            setDataSource(path)
-            prepare()
-        }
-    }.getOrNull()
-
-    private fun downloadAndCacheAudio(kind: AlertSoundKind, url: String): File? = runCatching {
-        val dir = File(appCtx.filesDir, "custom_alert_audio").apply { mkdirs() }
-        val hash = url.hashCode().toUInt().toString(16)
-        val out = File(dir, "${kind.name.lowercase()}_$hash.audio")
-        if (out.exists() && out.length() > 4096) return@runCatching out
-        val req = Request.Builder().url(url).build()
-        httpClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return@runCatching null
-            val bytes = resp.body?.bytes() ?: return@runCatching null
-            if (bytes.size < 4096 || bytes.size > 10 * 1024 * 1024) return@runCatching null
-            out.writeBytes(bytes)
-            out
-        }
-    }.onFailure {
-        logDiag(kind.name, "CUSTOM_URL", "WARN", "Не вдалося завантажити голосовий файл: ${it.message}")
-    }.getOrNull()
-
     private fun logDiag(event: String, format: String, level: String, message: String) {
         val entry = AlertAudioDiagnosticLog(
             timestampMillis = System.currentTimeMillis(),
@@ -577,7 +589,13 @@ class AlertSoundQueuePlayer(private val context: Context) {
 
     fun release() {
         stopAll()
+        runCatching { preloadedStart?.release() }
+        runCatching { preloadedYellow?.release() }
+        runCatching { preloadedClear?.release() }
         runCatching { tts?.shutdown() }
+        preloadedStart = null
+        preloadedYellow = null
+        preloadedClear = null
         tts = null
         ttsReady.set(false)
     }
