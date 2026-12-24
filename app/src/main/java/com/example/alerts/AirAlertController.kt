@@ -50,6 +50,38 @@ class AirAlertController(
 ) {
     companion object {
         private const val TAG = "AirAlertController"
+        val STANDING_ALERT_OBLAST_IDS: Set<String> = setOf("luhansk", "crimea")
+        const val STANDING_CLEAR_GRACE_MS: Long = 15 * 60_000L
+        const val FALLBACK_CLEAR_CONFIRM_POLLS: Int = 2
+        const val SOURCE_SWITCH_GRACE_MS: Long = 15_000L
+
+        internal fun isStandingAlertRegion(regionKey: String, oblastId: String): Boolean {
+            return oblastId in STANDING_ALERT_OBLAST_IDS ||
+                regionKey in STANDING_ALERT_OBLAST_IDS ||
+                regionKey.startsWith("r_luh_") ||
+                regionKey.startsWith("r_crm_")
+        }
+
+        internal fun shouldSuppressAutoClear(
+            regionKey: String,
+            oblastId: String,
+            isAuthoritativeSource: Boolean,
+            sourceSwitched: Boolean,
+            missingDurationMs: Long,
+            consecutiveMissingPolls: Int
+        ): Boolean {
+            if (isStandingAlertRegion(regionKey, oblastId)) {
+                if (!isAuthoritativeSource) return true
+                return missingDurationMs < STANDING_CLEAR_GRACE_MS
+            }
+            if (sourceSwitched && missingDurationMs < SOURCE_SWITCH_GRACE_MS) {
+                return true
+            }
+            if (!isAuthoritativeSource && consecutiveMissingPolls < FALLBACK_CLEAR_CONFIRM_POLLS) {
+                return true
+            }
+            return false
+        }
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -87,6 +119,10 @@ class AirAlertController(
     @Volatile private var hasAlertBaseline: Boolean = false
     @Volatile private var lastSoundContext: Triple<HomeLocation, Set<String>, AlertSettings>? = null
     private val apiFetchInFlight = AtomicBoolean(false)
+    private val missingSinceByKey = HashMap<String, Long>()
+    private val missingPollsByKey = HashMap<String, Int>()
+    private var lastReconciledSource: String? = null
+    private var lastSourceSwitchMillis: Long = 0L
     private var cloudStarted = false
     private var realtimeLoopStarted = false
 
@@ -330,9 +366,39 @@ class AirAlertController(
             if (!wasActive || existing?.alertLevel != la.alertLevel) changedRecords.add(rec)
         }
 
-        // Authoritative snapshot: any non-manual active record absent from activeKeys is now cleared
+        val isAuthoritativeSource = sourceChannel == "alerts_in_ua"
+        val sourceSwitched = lastReconciledSource != null && lastReconciledSource != sourceChannel
+        if (sourceSwitched) {
+            lastSourceSwitchMillis = now
+        }
+        lastReconciledSource = sourceChannel
+        val inSourceSwitchWindow = (now - lastSourceSwitchMillis) < SOURCE_SWITCH_GRACE_MS
+
+        // Reset anti-flap counters for all currently active keys
+        activeKeys.forEach { k ->
+            missingSinceByKey.remove(k)
+            missingPollsByKey.remove(k)
+        }
+
+        // Anti-flap reconciliation: never instantly clear standing alerts (Luhansk/Crimea) or transient API blips
         prevMap.forEach { (k, prev) ->
             if (prev.active && !prev.manualOverride && k !in activeKeys) {
+                val firstMissing = missingSinceByKey.getOrPut(k) { now }
+                val polls = (missingPollsByKey[k] ?: 0) + 1
+                missingPollsByKey[k] = polls
+                val missingDurMs = (now - firstMissing).coerceAtLeast(0L)
+                val suppress = shouldSuppressAutoClear(
+                    regionKey = k,
+                    oblastId = prev.oblastId,
+                    isAuthoritativeSource = isAuthoritativeSource,
+                    sourceSwitched = inSourceSwitchWindow,
+                    missingDurationMs = missingDurMs,
+                    consecutiveMissingPolls = polls
+                )
+                if (suppress) return@forEach
+
+                missingSinceByKey.remove(k)
+                missingPollsByKey.remove(k)
                 val dur = (now - prev.startedAtMillis).coerceAtLeast(0L)
                 val cleared = prev.copy(
                     active = false,
@@ -543,29 +609,35 @@ class AirAlertController(
     }
 
     fun testAlertStartSound(volumePercent: Int) {
+        val sampleRegion = lastSoundContext?.first?.displayLabel?.takeIf { it.isNotBlank() } ?: "Київ"
         soundPlayer.enqueueAlertStart(
             eventKey = "test_start_${System.currentTimeMillis()}",
             volumePercent = volumePercent.coerceIn(0, 100),
             customUrl = _config.value.alertSoundUrl,
-            isTest = true
+            isTest = true,
+            regionName = sampleRegion
         )
     }
 
     fun testAlertYellowSound(volumePercent: Int) {
+        val sampleRegion = lastSoundContext?.first?.displayLabel?.takeIf { it.isNotBlank() } ?: "Київ"
         soundPlayer.enqueueAlertYellow(
             eventKey = "test_yellow_${System.currentTimeMillis()}",
             volumePercent = volumePercent.coerceIn(0, 100),
             customUrl = "",
-            isTest = true
+            isTest = true,
+            regionName = sampleRegion
         )
     }
 
     fun testAlertClearSound(volumePercent: Int) {
+        val sampleRegion = lastSoundContext?.first?.displayLabel?.takeIf { it.isNotBlank() } ?: "Київ"
         soundPlayer.enqueueAlertClear(
             eventKey = "test_clear_${System.currentTimeMillis()}",
             volumePercent = volumePercent.coerceIn(0, 100),
             customUrl = _config.value.clearSoundUrl,
-            isTest = true
+            isTest = true,
+            regionName = sampleRegion
         )
     }
 
@@ -591,6 +663,11 @@ class AirAlertController(
 
         val cfg = _config.value
         current.forEach { (key, curr) ->
+            // Never spam audio flaps for standing permanent-alert regions unless user explicitly chose that region as home
+            val isStanding = isStandingAlertRegion(key, curr.oblastId)
+            val isHomeStanding = home.oblastId == curr.oblastId || home.raionId == key
+            if (isStanding && !isHomeStanding) return@forEach
+
             val prev = previous[key]
             val wasActive = prev?.active == true
             val escalatedToRed = wasActive && curr.active &&
@@ -600,7 +677,8 @@ class AirAlertController(
                     soundPlayer.enqueueAlertYellow(
                         eventKey = "yellow_${key}_${curr.startedAtMillis}",
                         volumePercent = settings.alertVolumePercent,
-                        customUrl = ""
+                        customUrl = "",
+                        regionName = curr.regionName
                     )
                 } else {
                     val eventKey = if (escalatedToRed) {
@@ -611,14 +689,16 @@ class AirAlertController(
                     soundPlayer.enqueueAlertStart(
                         eventKey = eventKey,
                         volumePercent = settings.alertVolumePercent,
-                        customUrl = cfg.alertSoundUrl
+                        customUrl = cfg.alertSoundUrl,
+                        regionName = curr.regionName
                     )
                 }
             } else if (wasActive && !curr.active && matchesScope(curr) && settings.notifyOnAllClear) {
                 soundPlayer.enqueueAlertClear(
                     eventKey = "clear_${key}_${curr.endedAtMillis ?: curr.receivedAtMillis}",
                     volumePercent = settings.alertVolumePercent,
-                    customUrl = cfg.clearSoundUrl
+                    customUrl = cfg.clearSoundUrl,
+                    regionName = curr.regionName
                 )
             }
         }

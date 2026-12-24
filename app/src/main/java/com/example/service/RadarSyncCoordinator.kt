@@ -380,8 +380,11 @@ class RadarSyncCoordinator private constructor(private val appContext: Context) 
                     }
                 }
             } else {
-                // Global scope without HomeLocation: notify if an oblast enters CRITICAL air alert
+                // Global scope without HomeLocation: notify if a non-standing oblast enters CRITICAL air alert
                 currentRegions.forEach { (oblastId, curr) ->
+                    if (com.example.alerts.AirAlertController.isStandingAlertRegion(oblastId, oblastId) &&
+                        oblastId !in watchOblasts
+                    ) return@forEach
                     val prev = previousRegionStates[oblastId] ?: RegionAlertState.CLEAR
                     if ((prev == RegionAlertState.CLEAR || prev == RegionAlertState.WATCH) &&
                         curr == RegionAlertState.CRITICAL
@@ -413,21 +416,27 @@ class RadarSyncCoordinator private constructor(private val appContext: Context) 
                     }
                     else -> {
                         val clearedRaions = currentRaions.entries.mapNotNull { (raionId, state) ->
+                            val raion = RaionBoundariesData.findRaionById(raionId)
+                            val isStanding = raion != null &&
+                                com.example.alerts.AirAlertController.isStandingAlertRegion(raionId, raion.oblastId)
+                            val explicitlyWatched = raionId in watchRaions ||
+                                (raion != null && raion.oblastId in watchOblasts)
+                            if (isStanding && !explicitlyWatched) return@mapNotNull null
                             val prev = previousRaionStates[raionId]
                             val wasActive = prev == RegionAlertState.WARNING || prev == RegionAlertState.CRITICAL
-                            val raion = RaionBoundariesData.findRaionById(raionId)
-                            val scopeOk = effectiveScope == AlertScopeMode.ALL_UKRAINE ||
-                                raionId in watchRaions ||
-                                (raion != null && raion.oblastId in watchOblasts)
+                            val scopeOk = effectiveScope == AlertScopeMode.ALL_UKRAINE || explicitlyWatched
                             if (wasActive && state == RegionAlertState.CLEAR && scopeOk) raion?.nameUk else null
                         }
                         if (clearedRaions.isNotEmpty()) {
                             clearedRegions.addAll(clearedRaions)
                         } else {
                             currentRegions.entries.mapNotNull { (oblastId, state) ->
+                                val isStanding = com.example.alerts.AirAlertController.isStandingAlertRegion(oblastId, oblastId)
+                                val explicitlyWatched = oblastId in watchOblasts
+                                if (isStanding && !explicitlyWatched) return@mapNotNull null
                                 val prev = previousRegionStates[oblastId]
                                 val wasActive = prev == RegionAlertState.WARNING || prev == RegionAlertState.CRITICAL
-                                val scopeOk = effectiveScope == AlertScopeMode.ALL_UKRAINE || oblastId in watchOblasts
+                                val scopeOk = effectiveScope == AlertScopeMode.ALL_UKRAINE || explicitlyWatched
                                 if (wasActive && state == RegionAlertState.CLEAR && scopeOk) {
                                     OblastPolygonsData.findOblastById(oblastId)?.nameUk
                                 } else null

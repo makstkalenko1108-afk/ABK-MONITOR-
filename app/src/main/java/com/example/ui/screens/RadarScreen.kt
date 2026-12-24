@@ -267,6 +267,14 @@ fun RadarScreen(
 ) {
     val isLightTheme = LocalIsLightTheme.current
     val cs = MaterialTheme.colorScheme
+    val radarHostView = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.DisposableEffect(radarHostView) {
+        val prevKeep = radarHostView.keepScreenOn
+        radarHostView.keepScreenOn = true
+        onDispose {
+            radarHostView.keepScreenOn = prevKeep
+        }
+    }
     val colorblindMode = uiState.settings.colorblindMode
     val glassPanelBg = cs.surface.copy(alpha = if (isLightTheme) 0.90f else 0.88f)
     val glassBorder = cs.outline.copy(alpha = if (isLightTheme) 0.55f else 0.72f)

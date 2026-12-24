@@ -8,11 +8,14 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 data class ScrapedPost(
@@ -34,10 +37,16 @@ data class ChannelScrapeResult(
 class TelegramChannelScraper {
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(6, TimeUnit.SECONDS)
+        .connectionPool(ConnectionPool(12, 5, TimeUnit.MINUTES))
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(4, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .followRedirects(true)
         .build()
+
+    private val etagByUrl = ConcurrentHashMap<String, String>()
+    private val lastModifiedByUrl = ConcurrentHashMap<String, String>()
+    private val cachedPageByUrl = ConcurrentHashMap<String, ParsedHtmlPage>()
 
     private val postAttrRegex = Regex("""data-post="([^"]+)"""")
     private val datetimeRegex = Regex("""datetime="([^"]+)"""")
@@ -54,12 +63,19 @@ class TelegramChannelScraper {
 
     suspend fun scrapeChannels(channels: List<TelegramChannelInfo>): List<ChannelScrapeResult> =
         coroutineScope {
-            val semaphore = Semaphore(8)
+            val semaphore = Semaphore(12)
             val prioritized = channels.sortedByDescending { it.reliabilityWeight }
             prioritized.map { ch ->
                 async(Dispatchers.IO) {
                     semaphore.withPermit {
-                        scrapeSingle(ch)
+                        withTimeoutOrNull(4_500L) {
+                            scrapeSingle(ch)
+                        } ?: ChannelScrapeResult(
+                            username = ch.username.lowercase().removePrefix("@").trim(),
+                            status = ChannelSyncStatus.ERROR,
+                            posts = emptyList(),
+                            latencyMs = 4_500L
+                        )
                     }
                 }
             }.map { it.await() }
@@ -140,21 +156,26 @@ class TelegramChannelScraper {
         cleanUser: String,
         fallbackTitle: String
     ): ParsedHtmlPage {
-        val request = Request.Builder()
+        val builder = Request.Builder()
             .url(url)
             .header(
                 "User-Agent",
                 "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
             )
             .header("Accept-Language", "uk-UA,uk;q=0.9,ru-RU;q=0.8,en;q=0.7")
-            .header("Cache-Control", "no-cache, no-store")
-            .header("Pragma", "no-cache")
-            .build()
+            .header("Cache-Control", "no-cache")
+        etagByUrl[url]?.let { builder.header("If-None-Match", it) }
+        lastModifiedByUrl[url]?.let { builder.header("If-Modified-Since", it) }
 
-        client.newCall(request).execute().use { response ->
+        client.newCall(builder.build()).execute().use { response ->
+            if (response.code == 304) {
+                cachedPageByUrl[url]?.let { return it }
+            }
             if (!response.isSuccessful) {
                 return ParsedHtmlPage(fallbackTitle, ChannelSyncStatus.ERROR, emptyList(), null)
             }
+            response.header("ETag")?.let { etagByUrl[url] = it }
+            response.header("Last-Modified")?.let { lastModifiedByUrl[url] = it }
             val html = response.body?.string().orEmpty()
             if (html.isBlank() || !html.contains("tgme_widget_message")) {
                 val isChannelPage = html.contains("tgme_channel_info") || html.contains("tgme_page_title")
@@ -198,12 +219,14 @@ class TelegramChannelScraper {
                     replyToPostId = replyToId
                 )
             }
-            return ParsedHtmlPage(
+            val page = ParsedHtmlPage(
                 channelTitle = parsedTitle,
                 status = if (posts.isNotEmpty()) ChannelSyncStatus.ONLINE else ChannelSyncStatus.QUIET,
                 posts = posts,
                 minNumericId = minId
             )
+            cachedPageByUrl[url] = page
+            return page
         }
     }
 

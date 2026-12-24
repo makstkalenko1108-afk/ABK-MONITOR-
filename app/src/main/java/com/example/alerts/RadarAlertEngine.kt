@@ -320,18 +320,24 @@ class RadarAlertEngine(private val context: Context) {
             else -> null
         }
 
-        // 1. Play gentle tone / sound profile + calm voice announcement (suppressed during quiet hours)
+        // 1. Voice-only calm announcement (no siren/tone when voice alerts are enabled)
         val quietSuppressed = isWithinQuietHours(settings = settings, isCritical = hasCritical)
+        val shouldSpeak = !quietSuppressed && settings.voiceAlertsEnabled && voicePhrase != null
         val shouldPlayTone = !quietSuppressed &&
+            !shouldSpeak &&
             settings.soundAlertsEnabled &&
             settings.soundProfile != AlertSoundProfile.SILENT &&
             (newTargets.isNotEmpty() || activatedHomeAlerts.isNotEmpty() || clearedRegions.isNotEmpty())
-        val shouldSpeak = !quietSuppressed && settings.voiceAlertsEnabled && voicePhrase != null
 
         if (shouldPlayTone || shouldSpeak) {
             scope.launch {
-                var playedTone = false
-                if (shouldPlayTone) {
+                if (shouldSpeak && voicePhrase != null) {
+                    speakCalm(
+                        phrase = AlertSpeechFormatter.normalizeForSpeech(voicePhrase),
+                        volumePercent = settings.alertVolumePercent,
+                        respectSilentMode = settings.respectSilentMode
+                    )
+                } else if (shouldPlayTone) {
                     val audioKind = when {
                         newTargets.any { it.isFalling } -> ThreatAudioKind.FALLING
                         newTargets.any {
@@ -356,20 +362,12 @@ class RadarAlertEngine(private val context: Context) {
                     } else {
                         settings.alertVolumePercent
                     }
-                    playedTone = playThreatAudioSync(
+                    playThreatAudioSync(
                         audioKind = audioKind,
                         profile = profile,
                         volumePercent = vol,
                         respectSilentMode = settings.respectSilentMode,
                         urgent = hasCritical
-                    )
-                }
-                if (shouldSpeak && voicePhrase != null) {
-                    if (playedTone) delay(320L)
-                    speakCalm(
-                        phrase = voicePhrase,
-                        volumePercent = settings.alertVolumePercent,
-                        respectSilentMode = settings.respectSilentMode
                     )
                 }
             }
@@ -448,22 +446,19 @@ class RadarAlertEngine(private val context: Context) {
 
         if (audioKind != null && !quietSuppressed && (settings.soundAlertsEnabled || settings.voiceAlertsEnabled)) {
             scope.launch {
-                var played = false
-                if (settings.soundAlertsEnabled && settings.soundProfile != AlertSoundProfile.SILENT) {
-                    played = playThreatAudioSync(
+                if (settings.voiceAlertsEnabled && voicePhrase != null) {
+                    speakCalm(
+                        phrase = AlertSpeechFormatter.normalizeForSpeech(voicePhrase),
+                        volumePercent = settings.alertVolumePercent,
+                        respectSilentMode = settings.respectSilentMode
+                    )
+                } else if (settings.soundAlertsEnabled && settings.soundProfile != AlertSoundProfile.SILENT) {
+                    playThreatAudioSync(
                         audioKind = audioKind,
                         profile = settings.soundProfile,
                         volumePercent = settings.alertVolumePercent,
                         respectSilentMode = settings.respectSilentMode,
                         urgent = audioKind == ThreatAudioKind.EXPLOSION || audioKind == ThreatAudioKind.MISSILE
-                    )
-                }
-                if (settings.voiceAlertsEnabled && voicePhrase != null) {
-                    if (played) delay(280L)
-                    speakCalm(
-                        phrase = voicePhrase,
-                        volumePercent = settings.alertVolumePercent,
-                        respectSilentMode = settings.respectSilentMode
                     )
                 }
             }
@@ -577,17 +572,18 @@ class RadarAlertEngine(private val context: Context) {
     ) {
         if (respectSilentMode && isDeviceSilent()) return
         val now = System.currentTimeMillis()
-        if (!bypassCooldown && phrase == lastVoicePhrase && now - lastVoicePlayMillis < 10_000L) return
-        if (!bypassCooldown && now - lastVoicePlayMillis < 3_500L) return
+        val normalizedPhrase = AlertSpeechFormatter.normalizeForSpeech(phrase)
+        if (!bypassCooldown && normalizedPhrase == lastVoicePhrase && now - lastVoicePlayMillis < 10_000L) return
+        if (!bypassCooldown && now - lastVoicePlayMillis < 3_000L) return
         lastVoicePlayMillis = now
-        lastVoicePhrase = phrase
+        lastVoicePhrase = normalizedPhrase
 
         val gain = (volumePercent.coerceIn(20, 100) / 100f)
         val engine = tts
         if (engine != null && ttsReady.get()) {
-            speakInternal(engine, phrase, gain)
+            speakInternal(engine, normalizedPhrase, gain)
         } else {
-            pendingSpeech.offer(phrase to gain)
+            pendingSpeech.offer(normalizedPhrase to gain)
             if (tts == null) initTextToSpeech(preferGoogleEngine = true)
         }
     }

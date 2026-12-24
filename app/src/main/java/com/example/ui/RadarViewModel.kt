@@ -969,14 +969,14 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
                     if (intervalSec <= 0) return@collectLatest
                     while (isActive) {
                         val effectiveIntervalSec = if (economyMode) {
-                            maxOf(intervalSec * 2, 18)
+                            maxOf(intervalSec * 2, 10)
                         } else {
-                            intervalSec.coerceAtLeast(4)
+                            intervalSec.coerceAtLeast(2)
                         }
-                        val backoffSec = if (syncState.value.hadSyncError) 6 else effectiveIntervalSec
+                        val backoffSec = if (syncState.value.hadSyncError) 3 else effectiveIntervalSec
                         delay(backoffSec * 1000L)
                         val elapsedMs = System.currentTimeMillis() - syncState.value.lastSyncMillis
-                        if (!syncState.value.isSyncing && elapsedMs >= (backoffSec * 1000L - 400L)) {
+                        if (!syncState.value.isSyncing && elapsedMs >= (backoffSec * 1000L - 300L)) {
                             performSync(silent = true)
                         }
                     }
@@ -995,7 +995,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
                 networkAvailableFlow.value = hasInternet
                 if (hasInternet && uiState.value.settings.refreshIntervalSeconds > 0) {
                     val ageMs = System.currentTimeMillis() - syncState.value.lastSyncMillis
-                    if (ageMs >= 3_500L && !syncState.value.isSyncing) {
+                    if (ageMs >= 1_000L && !syncState.value.isSyncing) {
                         refreshNow(silent = true)
                     }
                 }

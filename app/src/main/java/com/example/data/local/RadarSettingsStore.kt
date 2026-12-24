@@ -143,6 +143,7 @@ class RadarSettingsStore(private val context: Context) {
         val AIR_ALERT_UNMATCHED_JSON = stringPreferencesKey("air_alert_unmatched_json")
         val AIR_ALERT_LAST_SYNC_MS = longPreferencesKey("air_alert_last_sync_ms")
         val MIGRATED_ALERT_FILLS_ON_V9 = booleanPreferencesKey("migrated_alert_fills_on_v9")
+        val MIGRATED_INSTANT_SYNC_V10 = booleanPreferencesKey("migrated_instant_sync_v10")
     }
 
     val settingsFlow: Flow<RadarSettings> = context.radarDataStore.data.map { prefs ->
@@ -214,10 +215,11 @@ class RadarSettingsStore(private val context: Context) {
         RadarSettings(
             radarTitle = storedTitle,
             chatNickname = prefs[Keys.CHAT_NICKNAME].orEmpty(),
-            refreshIntervalSeconds = if (prefs[Keys.MIGRATED_GREEN_FAST_V5] == true) {
-                prefs[Keys.REFRESH_INTERVAL] ?: 6
+            refreshIntervalSeconds = if (prefs[Keys.MIGRATED_INSTANT_SYNC_V10] == true) {
+                prefs[Keys.REFRESH_INTERVAL] ?: 3
             } else {
-                6
+                val cur = prefs[Keys.REFRESH_INTERVAL] ?: 3
+                if (cur > 5) 3 else cur
             },
             targetRetentionMinutes = if (realisticWhiteV8) (prefs[Keys.RETENTION_MINUTES] ?: 60) else 60,
             vibrateOnWatchlistThreat = prefs[Keys.VIBRATE_WATCHLIST] ?: true,
@@ -686,6 +688,13 @@ class RadarSettingsStore(private val context: Context) {
                 prefs[Keys.ICON_SET_VARIANT] = IconSetVariant.REALISTIC_WHITE.name
                 prefs[Keys.RETENTION_MINUTES] = (prefs[Keys.RETENTION_MINUTES] ?: 60).coerceAtLeast(60)
                 prefs[Keys.MIGRATED_REALISTIC_WHITE_V8] = true
+            }
+            if (prefs[Keys.MIGRATED_INSTANT_SYNC_V10] != true) {
+                val currentInterval = prefs[Keys.REFRESH_INTERVAL] ?: 3
+                if (currentInterval > 5) {
+                    prefs[Keys.REFRESH_INTERVAL] = 3
+                }
+                prefs[Keys.MIGRATED_INSTANT_SYNC_V10] = true
             }
         }
     }

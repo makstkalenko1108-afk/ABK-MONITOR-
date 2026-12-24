@@ -712,8 +712,8 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
             AlertSwitchRow(
-                title = "Звуковий сигнал тривоги",
-                subtitle = "Відтворювати звуковий профіль при новій загрозі",
+                title = "Голосові сповіщення тривог",
+                subtitle = "Озвучення червоної, жовтої тривоги та відбою голосом (без сирени)",
                 checked = alerts.soundAlertsEnabled,
                 testTag = "sound_alerts_switch"
             ) { checked ->
@@ -722,8 +722,8 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
             AlertSwitchRow(
-                title = "Спокійне голосове озвучення",
-                subtitle = "Голосові сповіщення про тривоги, пуски БР та «РБпЛА / Високошвидкісні» лише при курсі на ваше місто",
+                title = "Озвучення загроз та цілей",
+                subtitle = "Голосові попередження про пуски БР, БпЛА, КАБ та курс на ваш сектор без зайвих сигналів",
                 checked = alerts.voiceAlertsEnabled,
                 testTag = "voice_alerts_switch"
             ) { checked ->
@@ -779,7 +779,7 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Увага: системний звук телефону вимкнено або встановлено режим «Без звуку» — сирену тривоги може бути не чути.",
+                        text = "Увага: системний звук телефону вимкнено або встановлено режим «Без звуку» — голосове сповіщення може бути не чути.",
                         style = MaterialTheme.typography.bodySmall,
                         color = ThreatUavAmber,
                         modifier = Modifier.padding(10.dp)
@@ -861,8 +861,8 @@ fun SettingsScreen(
             }
             Spacer(modifier = Modifier.height(6.dp))
             AlertSwitchRow(
-                title = "Звук тільки для мого району",
-                subtitle = "Сирена та відбій звучать лише для вашого району (інші райони області та м. Київ ≠ область не озвучуються)",
+                title = "Голос тільки для мого району",
+                subtitle = "Голосова тривога та відбій звучать лише для вашого району (Луганськ і Крим не спамлять без вибору)",
                 checked = alerts.alertSoundSelectedRegionsOnly,
                 testTag = "alert_sound_selected_regions_only_switch"
             ) { checked ->
@@ -1125,7 +1125,7 @@ fun SettingsScreen(
         ) {
             Text("Інтервал автооновлення", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
             Spacer(modifier = Modifier.height(6.dp))
-            val intervals = listOf(5 to "5с", 10 to "10с", 15 to "15с", 30 to "30с", 60 to "60с", 0 to "Вручну")
+            val intervals = listOf(2 to "2с (миттєво)", 3 to "3с", 5 to "5с", 10 to "10с", 30 to "30с", 0 to "Вручну")
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

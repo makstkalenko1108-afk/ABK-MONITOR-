@@ -210,4 +210,88 @@ class ExactBordersZoomAndDisambiguationTest {
             assertTrue("Infra ${a.id} out of Ukraine bounds", a.center.lat in 44.0..52.6 && a.center.lon in 22.0..40.5)
         }
     }
+
+    @Test
+    fun luhanskAntiFlapAndVoiceOnlyFormatterWorkCorrectly() {
+        // Luhansk & Crimea must never clear on fallback feeds or brief authoritative drops
+        assertTrue(com.example.alerts.AirAlertController.isStandingAlertRegion("luhansk", "luhansk"))
+        assertTrue(com.example.alerts.AirAlertController.isStandingAlertRegion("r_luh_luhansk", "luhansk"))
+        assertTrue(com.example.alerts.AirAlertController.isStandingAlertRegion("crimea", "crimea"))
+
+        assertTrue(
+            com.example.alerts.AirAlertController.shouldSuppressAutoClear(
+                regionKey = "luhansk",
+                oblastId = "luhansk",
+                isAuthoritativeSource = false,
+                sourceSwitched = false,
+                missingDurationMs = 60 * 60_000L,
+                consecutiveMissingPolls = 100
+            )
+        )
+        assertTrue(
+            com.example.alerts.AirAlertController.shouldSuppressAutoClear(
+                regionKey = "luhansk",
+                oblastId = "luhansk",
+                isAuthoritativeSource = true,
+                sourceSwitched = false,
+                missingDurationMs = 5 * 60_000L,
+                consecutiveMissingPolls = 10
+            )
+        )
+        assertTrue(
+            !com.example.alerts.AirAlertController.shouldSuppressAutoClear(
+                regionKey = "luhansk",
+                oblastId = "luhansk",
+                isAuthoritativeSource = true,
+                sourceSwitched = false,
+                missingDurationMs = 16 * 60_000L,
+                consecutiveMissingPolls = 20
+            )
+        )
+
+        // Regular region must debounce single fallback poll & source switch
+        assertTrue(
+            com.example.alerts.AirAlertController.shouldSuppressAutoClear(
+                regionKey = "kyiv_city",
+                oblastId = "kyiv_city",
+                isAuthoritativeSource = false,
+                sourceSwitched = false,
+                missingDurationMs = 1_500L,
+                consecutiveMissingPolls = 1
+            )
+        )
+        assertTrue(
+            !com.example.alerts.AirAlertController.shouldSuppressAutoClear(
+                regionKey = "kyiv_city",
+                oblastId = "kyiv_city",
+                isAuthoritativeSource = false,
+                sourceSwitched = false,
+                missingDurationMs = 3_000L,
+                consecutiveMissingPolls = 2
+            )
+        )
+        assertTrue(
+            com.example.alerts.AirAlertController.shouldSuppressAutoClear(
+                regionKey = "kyiv_city",
+                oblastId = "kyiv_city",
+                isAuthoritativeSource = true,
+                sourceSwitched = true,
+                missingDurationMs = 4_000L,
+                consecutiveMissingPolls = 2
+            )
+        )
+
+        // Voice-only Ukrainian speech formatting expands abbreviations naturally
+        val normalized = com.example.alerts.AlertSpeechFormatter.normalizeForSpeech("БпЛА на м. Київ, р-н Поділ")
+        assertTrue("Expected безпілотник in '$normalized'", normalized.contains("безпілотник"))
+        assertTrue("Expected місто in '$normalized'", normalized.contains("місто"))
+        assertTrue("Expected район in '$normalized'", normalized.contains("район"))
+
+        val red = com.example.alerts.AlertSpeechFormatter.buildAlertPhrase(com.example.alerts.AlertSoundKind.ALERT_START, "м. Київ")
+        val yellow = com.example.alerts.AlertSpeechFormatter.buildAlertPhrase(com.example.alerts.AlertSoundKind.ALERT_YELLOW, "м. Київ")
+        val clear = com.example.alerts.AlertSpeechFormatter.buildAlertPhrase(com.example.alerts.AlertSoundKind.ALERT_CLEAR, "м. Київ")
+        assertTrue(red.contains("Червона") && red.contains("місто Київ"))
+        assertTrue(yellow.contains("Жовта") && yellow.contains("безпілотників"))
+        assertTrue(clear.contains("Відбій") && clear.contains("місто Київ"))
+    }
 }

@@ -64,6 +64,8 @@ class RadarRepository(context: Context) {
     private val scraper = TelegramChannelScraper()
     private val settingsStore = RadarSettingsStore(context)
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
+    private val knownPostSignatures = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    @Volatile private var lastPruneMillis: Long = 0L
 
     val liveAlertsFlow: Flow<List<LiveRegionAlert>> = persistedAlertDao.observeActive().map { rows ->
         rows.map { it.toLiveRegionAlert() }
@@ -191,19 +193,34 @@ class RadarRepository(context: Context) {
             }
         }
 
+        val deltaPosts = ArrayList<CachedPostEntity>(allNewPosts.size)
+        for (entity in allNewPosts) {
+            val sig = entity.rawText.hashCode() * 31 + entity.timestampMillis.hashCode()
+            if (knownPostSignatures[entity.id] != sig) {
+                knownPostSignatures[entity.id] = sig
+                deltaPosts.add(entity)
+            }
+        }
+        if (knownPostSignatures.size > 2_000) {
+            val keepIds = allNewPosts.map { it.id }.toSet()
+            knownPostSignatures.keys.removeIf { it !in keepIds }
+        }
         if (statUpdates.isNotEmpty()) {
             channelDao.updateSyncStatsBatch(statUpdates)
         }
-        if (allNewPosts.isNotEmpty()) {
-            postDao.insertAll(allNewPosts)
+        if (deltaPosts.isNotEmpty()) {
+            postDao.insertAll(deltaPosts)
         }
-        // Keep last 36h of cached posts; air-raid alert states come strictly from official API
-        postDao.pruneOlderThan(now - 36 * 60 * 60_000L)
+        // Prune old cached posts at most once per minute to keep 2-3s polling lightweight
+        if (now - lastPruneMillis > 60_000L) {
+            lastPruneMillis = now
+            postDao.pruneOlderThan(now - 36 * 60 * 60_000L)
+        }
 
         SyncSummary(
             totalChannels = enabled.size,
             onlineChannels = onlineCount,
-            fetchedPosts = allNewPosts.size,
+            fetchedPosts = deltaPosts.size,
             liveAlertsCount = 0
         )
     }
