@@ -629,7 +629,13 @@ object UkrainianInfrastructureData {
         lowerText: String,
         explicitOblastIds: Set<String> = emptySet()
     ): List<Pair<Int, InfrastructureAnchor>> {
-        val cleaned = lowerText.replace('’', '\'').replace('«', ' ').replace('»', ' ').replace('"', ' ')
+        val cleaned = lowerText
+            .replace('’', '\'')
+            .replace('«', ' ')
+            .replace('»', ' ')
+            .replace('"', ' ')
+            .replace(Regex("""підстанці(?:ю|ї|єю|ям|ях)"""), "підстанція")
+            .replace(Regex("""подстанци(?:ю|и|ей|ям|ях)"""), "подстанция")
         val hits = ArrayList<Pair<Int, InfrastructureAnchor>>(4)
         for (anchor in anchors) {
             if (explicitOblastIds.isNotEmpty() && anchor.oblastId !in explicitOblastIds) {

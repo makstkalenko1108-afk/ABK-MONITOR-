@@ -58,8 +58,10 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.geo.CityBoundary
 import com.example.data.geo.CityGazetteerData
+import com.example.data.geo.CityMicrodistrictsData
 import com.example.data.geo.CityTier
 import com.example.data.geo.GeoMath
+import com.example.data.geo.InfrastructureKind
 import com.example.data.geo.LatLon
 import com.example.data.geo.OblastBoundary
 import com.example.data.geo.OblastPolygonsData
@@ -72,6 +74,7 @@ import com.example.data.geo.RaionBoundariesData
 import com.example.data.geo.RaionBoundary
 import com.example.data.geo.TileStyle
 import com.example.data.geo.UkrainianHighwaysData
+import com.example.data.geo.UkrainianInfrastructureData
 import com.example.data.model.AnimationQuality
 import com.example.data.model.CorridorStat
 import com.example.data.model.HeatmapPoint
@@ -651,7 +654,52 @@ fun RadarMapCanvas(
             shadow = if (isLightTheme) Shadow(color = Color(0xE8FFFFFF), blurRadius = 3f) else Shadow(color = Color(0xF0020612), blurRadius = 4f)
         )
     }
-    val occupiedCityRects = remember { ArrayList<Rect>(64) }
+    val microMajorStyle = remember(isLightTheme) {
+        TextStyle(
+            fontFamily = InterFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 7.8.sp,
+            color = if (isLightTheme) Color(0xE0334155) else Color(0xD8CBD5E1),
+            shadow = if (isLightTheme) Shadow(color = Color(0xEEFFFFFF), blurRadius = 3.2f) else Shadow(color = Color(0xFA020612), blurRadius = 4.5f)
+        )
+    }
+    val microSmallStyle = remember(isLightTheme) {
+        TextStyle(
+            fontFamily = InterFontFamily,
+            fontWeight = FontWeight.Normal,
+            fontSize = 7.1.sp,
+            color = if (isLightTheme) Color(0xD9475569) else Color(0xCC94A3B8),
+            shadow = if (isLightTheme) Shadow(color = Color(0xEEFFFFFF), blurRadius = 3f) else Shadow(color = Color(0xF5020612), blurRadius = 4.2f)
+        )
+    }
+    val bridgeLabelStyle = remember(isLightTheme) {
+        TextStyle(
+            fontFamily = InterFontFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 7.5.sp,
+            color = if (isLightTheme) Color(0xFF0369A1) else Color(0xEB7DD3FC),
+            shadow = if (isLightTheme) Shadow(color = Color(0xEEFFFFFF), blurRadius = 3.2f) else Shadow(color = Color(0xFA020612), blurRadius = 4.5f)
+        )
+    }
+    val powerLabelStyle = remember(isLightTheme) {
+        TextStyle(
+            fontFamily = InterFontFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 7.5.sp,
+            color = if (isLightTheme) Color(0xFF92400E) else Color(0xEBFCD34D),
+            shadow = if (isLightTheme) Shadow(color = Color(0xEEFFFFFF), blurRadius = 3.2f) else Shadow(color = Color(0xFA020612), blurRadius = 4.5f)
+        )
+    }
+    val substationLabelStyle = remember(isLightTheme) {
+        TextStyle(
+            fontFamily = InterFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 7.2.sp,
+            color = if (isLightTheme) Color(0xFF5B21B6) else Color(0xE6C4B5FD),
+            shadow = if (isLightTheme) Shadow(color = Color(0xEEFFFFFF), blurRadius = 3f) else Shadow(color = Color(0xFA020612), blurRadius = 4.2f)
+        )
+    }
+    val occupiedCityRects = remember { ArrayList<Rect>(128) }
 
     val scaleBarCache = remember(textMeasurer) { ScaleBarLayoutCache(textMeasurer) }
     val clusterBadgeCache = remember(textMeasurer) { ClusterBadgeLayoutCache(textMeasurer) }
@@ -1729,6 +1777,131 @@ fun RadarMapCanvas(
                         color = Color.Unspecified,
                         topLeft = Offset(sp.x - w * 0.5f, sp.y - h - 4f)
                     )
+                }
+
+                // Strategic bridges, HPPs/TPPs, and substations (zoom-tiered labels + tiny subtle markers)
+                if (z >= 2.8f) {
+                    val infraHaloColor = if (isLight) Color(0xE8FFFFFF) else Color(0xF0020612)
+                    val bridgeMarkerColor = if (isLight) Color(0xFF0284C7) else Color(0xFF38BDF8)
+                    val powerMarkerColor = if (isLight) Color(0xFFD97706) else Color(0xFFFBBF24)
+                    val substationMarkerColor = if (isLight) Color(0xFF7C3AED) else Color(0xFFA78BFA)
+                    var drawnInfraCount = 0
+                    val maxInfraLabels = if (z >= 6.0f) 48 else 28
+                    for (anchor in UkrainianInfrastructureData.anchors) {
+                        if (drawnInfraCount >= maxInfraLabels) break
+                        val minZ = when (anchor.kind) {
+                            InfrastructureKind.POWER_PLANT -> 2.8f
+                            InfrastructureKind.ENERGY_SUBSTATION -> 3.8f
+                            InfrastructureKind.BRIDGE -> when (anchor.id) {
+                                "infra_bridge_kerch",
+                                "infra_bridge_odesa_zatoka",
+                                "infra_bridge_odesa_maiaky",
+                                "infra_bridge_kherson_antonivskyi",
+                                "infra_bridge_cherkasy_damba" -> 3.2f
+                                else -> 4.8f
+                            }
+                        }
+                        if (z < minZ) continue
+                        val aNx = lonToNormXDouble(anchor.center.lon)
+                        val aNy = latToNormYDouble(anchor.center.lat)
+                        val sp = Offset(
+                            x = screenCx + ((aNx - cNx) * totalScaleD).toFloat(),
+                            y = screenCy + ((aNy - cNy) * mercRatioD * totalScaleD).toFloat()
+                        )
+                        if (!isInsideCanvas(sp, size, margin = 20f)) continue
+
+                        val shortName = anchor.nameUk.replace(Regex("""\s*\([^)]*\)\s*$"""), "").trim()
+                        val style = when (anchor.kind) {
+                            InfrastructureKind.BRIDGE -> bridgeLabelStyle
+                            InfrastructureKind.POWER_PLANT -> powerLabelStyle
+                            InfrastructureKind.ENERGY_SUBSTATION -> substationLabelStyle
+                        }
+                        val layout = getStaticLabelLayout("infra:${anchor.id}:$isLight", shortName, style)
+                        val w = layout.size.width.toFloat()
+                        val h = layout.size.height.toFloat()
+                        val rect = Rect(
+                            left = sp.x - w * 0.5f - 4f,
+                            top = sp.y + 3f,
+                            right = sp.x + w * 0.5f + 4f,
+                            bottom = sp.y + h + 7f
+                        )
+                        if (occupiedCityRects.any { it.overlaps(rect) }) continue
+                        occupiedCityRects.add(rect)
+                        drawnInfraCount++
+
+                        when (anchor.kind) {
+                            InfrastructureKind.BRIDGE -> {
+                                drawRect(
+                                    color = infraHaloColor,
+                                    topLeft = Offset(sp.x - 4.5f, sp.y - 2.3f),
+                                    size = androidx.compose.ui.geometry.Size(9.0f, 4.6f)
+                                )
+                                drawRect(
+                                    color = bridgeMarkerColor,
+                                    topLeft = Offset(sp.x - 3.3f, sp.y - 1.2f),
+                                    size = androidx.compose.ui.geometry.Size(6.6f, 2.4f)
+                                )
+                            }
+                            InfrastructureKind.POWER_PLANT -> {
+                                drawRect(
+                                    color = infraHaloColor,
+                                    topLeft = Offset(sp.x - 3.6f, sp.y - 3.6f),
+                                    size = androidx.compose.ui.geometry.Size(7.2f, 7.2f)
+                                )
+                                drawRect(
+                                    color = powerMarkerColor,
+                                    topLeft = Offset(sp.x - 2.4f, sp.y - 2.4f),
+                                    size = androidx.compose.ui.geometry.Size(4.8f, 4.8f)
+                                )
+                            }
+                            InfrastructureKind.ENERGY_SUBSTATION -> {
+                                drawCircle(color = infraHaloColor, radius = 3.2f, center = sp)
+                                drawCircle(color = substationMarkerColor, radius = 2.0f, center = sp)
+                            }
+                        }
+                        drawText(
+                            textLayoutResult = layout,
+                            color = Color.Unspecified,
+                            topLeft = Offset(sp.x - w * 0.5f, sp.y + 4.5f)
+                        )
+                    }
+                }
+
+                // Visual-only city microdistricts & small neighborhoods (e.g. Совки, Лук'янівка)
+                if (z >= 5.5f) {
+                    var drawnMicroCount = 0
+                    val maxMicroLabels = if (z >= 9.0f) 64 else 38
+                    for (md in CityMicrodistrictsData.sortedForDisplay) {
+                        if (drawnMicroCount >= maxMicroLabels) break
+                        if (z < md.minZoom) break // sortedForDisplay is ordered by minZoom ascending
+                        val mNx = lonToNormXDouble(md.center.lon)
+                        val mNy = latToNormYDouble(md.center.lat)
+                        val sp = Offset(
+                            x = screenCx + ((mNx - cNx) * totalScaleD).toFloat(),
+                            y = screenCy + ((mNy - cNy) * mercRatioD * totalScaleD).toFloat()
+                        )
+                        if (!isInsideCanvas(sp, size, margin = 16f)) continue
+
+                        val style = if (md.isMajor) microMajorStyle else microSmallStyle
+                        val layout = getStaticLabelLayout("md:${md.id}:$isLight", md.nameUk, style)
+                        val w = layout.size.width.toFloat()
+                        val h = layout.size.height.toFloat()
+                        val rect = Rect(
+                            left = sp.x - w * 0.5f - 4f,
+                            top = sp.y - h * 0.5f - 2f,
+                            right = sp.x + w * 0.5f + 4f,
+                            bottom = sp.y + h * 0.5f + 2f
+                        )
+                        if (occupiedCityRects.any { it.overlaps(rect) }) continue
+                        occupiedCityRects.add(rect)
+                        drawnMicroCount++
+
+                        drawText(
+                            textLayoutResult = layout,
+                            color = Color.Unspecified,
+                            topLeft = Offset(sp.x - w * 0.5f, sp.y - h * 0.5f)
+                        )
+                    }
                 }
             }
 

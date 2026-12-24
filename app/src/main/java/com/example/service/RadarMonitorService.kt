@@ -26,6 +26,7 @@ class RadarMonitorService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var pollingJob: Job? = null
+    private var alertPollingJob: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -48,7 +49,23 @@ class RadarMonitorService : Service() {
 
         val coordinator = RadarSyncCoordinator.getInstance(this)
         coordinator.alertEngine.ensureNotificationChannels()
-        startForeground(NOTIFICATION_ID, buildStatusNotification("Моніторинг каналів та тривог активний 24/7"))
+        startForeground(NOTIFICATION_ID, buildStatusNotification("Моніторинг каналів та тривог у реальному часі"))
+
+        if (alertPollingJob?.isActive != true) {
+            alertPollingJob = serviceScope.launch {
+                coordinator.repository.ensureInitialized()
+                while (isActive) {
+                    runCatching {
+                        coordinator.airAlertController.syncFromApi(
+                            isSuperadmin = false,
+                            uid = null,
+                            authorName = "fg_realtime"
+                        )
+                    }
+                    delay(1_500L)
+                }
+            }
+        }
 
         if (pollingJob?.isActive != true) {
             pollingJob = serviceScope.launch {
@@ -60,12 +77,13 @@ class RadarMonitorService : Service() {
                         break
                     }
                     val intervalSec = (settings?.refreshIntervalSeconds ?: 6).let {
-                        if (it <= 0) 60 else it.coerceAtLeast(5)
+                        if (it <= 0) 60 else it.coerceAtLeast(4)
                     }
                     val summary = runCatching { coordinator.performSync() }.getOrNull()
                     if (summary != null) {
-                        val notifText = if (summary.onlineChannels > 0 || summary.liveAlertsCount > 0) {
-                            "Онлайн: ${summary.onlineChannels}/${summary.totalChannels} кан. • Тривог: ${summary.liveAlertsCount}"
+                        val activeAlertsCount = coordinator.airAlertController.alerts.value.values.count { it.active }
+                        val notifText = if (summary.onlineChannels > 0 || activeAlertsCount > 0) {
+                            "Онлайн: ${summary.onlineChannels}/${summary.totalChannels} кан. • Тривог: $activeAlertsCount"
                         } else {
                             "Очікування з'єднання • авто-повтор"
                         }
@@ -120,6 +138,7 @@ class RadarMonitorService : Service() {
     }
 
     override fun onDestroy() {
+        alertPollingJob?.cancel()
         pollingJob?.cancel()
         serviceScope.cancel()
         super.onDestroy()

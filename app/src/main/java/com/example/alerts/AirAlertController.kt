@@ -26,11 +26,14 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Independent air-raid alert synchronization controller shared by UI and background service.
@@ -83,7 +86,9 @@ class AirAlertController(
     @Volatile private var lastMeasuredLatencyMs: Long = 0L
     @Volatile private var hasAlertBaseline: Boolean = false
     @Volatile private var lastSoundContext: Triple<HomeLocation, Set<String>, AlertSettings>? = null
+    private val apiFetchInFlight = AtomicBoolean(false)
     private var cloudStarted = false
+    private var realtimeLoopStarted = false
 
     init {
         scope.launch {
@@ -109,6 +114,26 @@ class AirAlertController(
             }
             refreshHealthState(isConnected = true, sourceLabel = "Локальний кеш", error = null)
             startCloudObservers()
+            startRealtimePollingLoop()
+        }
+    }
+
+    /**
+     * Independent near-real-time API polling loop (~1.5s interval, zero blocking on Telegram).
+     * Runs alongside Firestore realtime snapshot listener so whichever delivers first triggers
+     * the map fill and district-scoped siren instantaneously.
+     */
+    private fun startRealtimePollingLoop() {
+        if (realtimeLoopStarted) return
+        realtimeLoopStarted = true
+        scope.launch {
+            while (isActive) {
+                runCatching {
+                    syncFromApi(isSuperadmin = false, uid = null, authorName = "realtime_poll")
+                }
+                val intervalMs = if (lastSuccessfulSyncMillis == 0L) 1_000L else 1_500L
+                delay(intervalMs)
+            }
         }
     }
 
@@ -195,7 +220,12 @@ class AirAlertController(
         uid: String?,
         authorName: String
     ) = withContext(Dispatchers.IO) {
-        val apiSnap = runCatching { liveAlertsFetcher.fetchAlertsSnapshot() }.getOrNull()
+        if (!apiFetchInFlight.compareAndSet(false, true)) return@withContext
+        val apiSnap = try {
+            runCatching { liveAlertsFetcher.fetchAlertsSnapshot() }.getOrNull()
+        } finally {
+            apiFetchInFlight.set(false)
+        }
         if (apiSnap == null) {
             mutex.withLock {
                 refreshHealthState(

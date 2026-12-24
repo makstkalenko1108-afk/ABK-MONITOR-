@@ -930,7 +930,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             while (isActive) {
                 airAlertController.refreshHealthTick(System.currentTimeMillis())
-                delay(15_000L)
+                delay(3_000L)
             }
         }
         viewModelScope.launch {

@@ -2045,7 +2045,7 @@ fun RadarScreen(
                 LayerSwitchRow("Межі районів", layers.showRaionBorders) { checked ->
                     onUpdateLayers { it.copy(showRaionBorders = checked) }
                 }
-                LayerSwitchRow("Підписи міст і сіл", layers.showCityLabels) { checked ->
+                LayerSwitchRow("Підписи міст, районів і мостів", layers.showCityLabels) { checked ->
                     onUpdateLayers { it.copy(showCityLabels = checked) }
                 }
                 LayerSwitchRow("Координатна сітка та річки", layers.showRiversAndGrid) { checked ->

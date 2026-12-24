@@ -27,11 +27,13 @@ import com.example.data.repository.RadarRepository
 import com.example.data.repository.SyncSummary
 import com.example.data.telegram.TargetGeoParser
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -78,12 +80,25 @@ class RadarSyncCoordinator private constructor(private val appContext: Context) 
     suspend fun performSync(): SyncSummary {
         return syncMutex.withLock {
             _syncState.update { it.copy(isSyncing = true) }
-            val summary = runCatching {
-                withContext(Dispatchers.IO) {
-                    repository.syncEnabledChannels()
+            val summary = coroutineScope {
+                val alertJob = launch(Dispatchers.IO) {
+                    runCatching {
+                        airAlertController.syncFromApi(
+                            isSuperadmin = false,
+                            uid = null,
+                            authorName = "bg_sync"
+                        )
+                    }
                 }
-            }.getOrElse {
-                SyncSummary(0, 0, 0, 0)
+                val tgSummary = runCatching {
+                    withContext(Dispatchers.IO) {
+                        repository.syncEnabledChannels()
+                    }
+                }.getOrElse {
+                    SyncSummary(0, 0, 0, 0)
+                }
+                alertJob.join()
+                tgSummary
             }
             val isOnline = summary.onlineChannels > 0 || summary.liveAlertsCount > 0
             _syncState.update {
@@ -92,15 +107,6 @@ class RadarSyncCoordinator private constructor(private val appContext: Context) 
                     lastSyncMillis = System.currentTimeMillis(),
                     summary = summary,
                     hadSyncError = !isOnline
-                )
-            }
-
-            // Air-raid alerts come strictly from the API (alerts.in.ua v1 primary / Ubilling UkraineAlarm fallback)
-            runCatching {
-                airAlertController.syncFromApi(
-                    isSuperadmin = false,
-                    uid = null,
-                    authorName = "bg_sync"
                 )
             }
             // Immediately evaluate alerts right after sync so background service fires alerts instantly

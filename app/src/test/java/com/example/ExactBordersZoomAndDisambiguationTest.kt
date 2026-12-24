@@ -171,4 +171,43 @@ class ExactBordersZoomAndDisambiguationTest {
         assertNotNull(kyiv)
         assertTrue(kyiv!!.center.lat in 50.40..50.50 && kyiv.center.lon in 30.45..30.60)
     }
+
+    @Test
+    fun microdistrictsAndInfrastructureLabelsAreValidAndVisualOnly() {
+        val mds = com.example.data.geo.CityMicrodistrictsData.microdistricts
+        assertTrue("Expected at least 150 microdistricts, got ${mds.size}", mds.size >= 150)
+        assertEquals("Microdistrict IDs must be unique", mds.size, mds.map { it.id }.toSet().size)
+        mds.forEach { md ->
+            assertTrue("Microdistrict ${md.id} out of Ukraine bounds", md.center.lat in 44.0..52.6 && md.center.lon in 22.0..40.5)
+            assertTrue("Microdistrict ${md.id} must have positive minZoom", md.minZoom > 0f)
+        }
+
+        val sovky = mds.firstOrNull { it.cityId == "kyiv_city" && it.nameUk == "Совки" }
+        val lukianivka = mds.firstOrNull { it.cityId == "kyiv_city" && it.nameUk == "Лук'янівка" }
+        assertNotNull("Expected Совки in Kyiv microdistricts", sovky)
+        assertNotNull("Expected Лук'янівка in Kyiv microdistricts", lukianivka)
+
+        // Must stay strictly visual-only (never mixed into alert raions or city gazetteer)
+        val raionIds = RaionBoundariesData.raions.map { it.id }.toSet()
+        val cityIds = com.example.data.geo.CityGazetteerData.cities.map { it.id }.toSet()
+        assertTrue(mds.none { it.id in raionIds })
+        assertTrue(mds.none { it.id in cityIds })
+
+        // Verify sortedForDisplay ordering matches early-break loop in RadarMapCanvas
+        val sorted = com.example.data.geo.CityMicrodistrictsData.sortedForDisplay
+        for (i in 1 until sorted.size) {
+            assertTrue("sortedForDisplay must be ordered by minZoom asc", sorted[i].minZoom >= sorted[i - 1].minZoom)
+        }
+
+        // Verify all 3 infrastructure kinds are present with valid unique anchors
+        val anchors = com.example.data.geo.UkrainianInfrastructureData.anchors
+        assertEquals("Infrastructure IDs must be unique", anchors.size, anchors.map { it.id }.toSet().size)
+        val kinds = anchors.map { it.kind }.toSet()
+        assertTrue(com.example.data.geo.InfrastructureKind.BRIDGE in kinds)
+        assertTrue(com.example.data.geo.InfrastructureKind.POWER_PLANT in kinds)
+        assertTrue(com.example.data.geo.InfrastructureKind.ENERGY_SUBSTATION in kinds)
+        anchors.forEach { a ->
+            assertTrue("Infra ${a.id} out of Ukraine bounds", a.center.lat in 44.0..52.6 && a.center.lon in 22.0..40.5)
+        }
+    }
 }

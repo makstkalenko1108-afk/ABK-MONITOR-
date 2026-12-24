@@ -51,7 +51,8 @@ class LiveAlertsFetcher(
         private const val ALERTS_IN_UA_URL = "https://api.alerts.in.ua/v1/alerts/active.json"
         private const val UBILLING_RAW_URL = "https://ubilling.net.ua/aerialalerts/?source=ual&raw"
         private const val UBILLING_STATES_URL = "https://ubilling.net.ua/aerialalerts/"
-        private const val MIN_ALERTS_IN_UA_INTERVAL_MS = 8_000L
+        private const val MIN_ALERTS_IN_UA_INTERVAL_MS = 1_500L
+        private const val MIN_FALLBACK_INTERVAL_MS = 1_500L
 
         private val parserJson = Json { ignoreUnknownKeys = true; isLenient = true }
 
@@ -525,13 +526,24 @@ class LiveAlertsFetcher(
     }
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(7, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
+        .connectionPool(okhttp3.ConnectionPool(4, 5, TimeUnit.MINUTES))
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(4, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .followRedirects(true)
         .build()
 
     @Volatile private var lastAlertsInUaFetchMillis: Long = 0L
     @Volatile private var lastAlertsInUaSnapshot: AlertsFeedSnapshot? = null
+    @Volatile private var alertsInUaEtag: String? = null
+    @Volatile private var alertsInUaLastModified: String? = null
+    @Volatile private var alertsInUaBackoffUntilMillis: Long = 0L
+    @Volatile private var alertsInUaRateLimitStreak: Int = 0
+
+    @Volatile private var lastFallbackFetchMillis: Long = 0L
+    @Volatile private var lastFallbackSnapshot: AlertsFeedSnapshot? = null
+    @Volatile private var ubillingRawEtag: String? = null
+    @Volatile private var ubillingRawLastModified: String? = null
 
     fun hasAlertsInUaToken(): Boolean = resolveCleanToken() != null
 
@@ -549,40 +561,66 @@ class LiveAlertsFetcher(
         var apiWarning: String? = null
         val now = System.currentTimeMillis()
 
-        // 1. Primary: official alerts.in.ua v1 API when token is configured in AI Studio Secrets
+        // 1. Primary: official alerts.in.ua v1 API (ETag/304 conditional polling for ~1.5s latency)
         if (token != null) {
             val cached = lastAlertsInUaSnapshot
-            if (cached != null && (now - lastAlertsInUaFetchMillis) < MIN_ALERTS_IN_UA_INTERVAL_MS) {
-                return@withContext cached
-            }
-            val (parsed, err) = fetchAlertsInUa(token, now)
-            if (parsed != null) {
-                val snap = AlertsFeedSnapshot(
-                    alerts = parsed,
-                    source = AlertsFeedSource.ALERTS_IN_UA_API,
-                    isAuthoritative = true,
-                    fetchedAtMillis = now
-                )
-                lastAlertsInUaFetchMillis = now
-                lastAlertsInUaSnapshot = snap
-                return@withContext snap
+            if (now >= alertsInUaBackoffUntilMillis) {
+                if (cached != null && (now - lastAlertsInUaFetchMillis) < MIN_ALERTS_IN_UA_INTERVAL_MS) {
+                    return@withContext cached
+                }
+                val (parsed, err, notModified) = fetchAlertsInUa(token, now)
+                when {
+                    notModified && cached != null -> {
+                        val refreshed = cached.copy(fetchedAtMillis = now, warning = null)
+                        lastAlertsInUaFetchMillis = now
+                        lastAlertsInUaSnapshot = refreshed
+                        alertsInUaRateLimitStreak = 0
+                        return@withContext refreshed
+                    }
+                    parsed != null -> {
+                        val snap = AlertsFeedSnapshot(
+                            alerts = parsed,
+                            source = AlertsFeedSource.ALERTS_IN_UA_API,
+                            isAuthoritative = true,
+                            fetchedAtMillis = now
+                        )
+                        lastAlertsInUaFetchMillis = now
+                        lastAlertsInUaSnapshot = snap
+                        alertsInUaRateLimitStreak = 0
+                        return@withContext snap
+                    }
+                    else -> apiWarning = err
+                }
             } else {
-                apiWarning = err
+                apiWarning = "alerts.in.ua: авто-повтор після ліміту"
             }
         }
 
-        // 2. Fallback: granular district-level UkraineAlarm raw feed via Ubilling
-        val rawResult = runCatching {
+        // 2. Real-time fallback: granular district-level UkraineAlarm raw feed via Ubilling (with ETag/304)
+        val cachedFb = lastFallbackSnapshot
+        if (cachedFb != null && (now - lastFallbackFetchMillis) < MIN_FALLBACK_INTERVAL_MS) {
+            return@withContext cachedFb.copy(fetchedAtMillis = now, warning = apiWarning)
+        }
+        val (rawResult, rawNotModified) = runCatching {
             fetchUkraineAlarmRaw(UBILLING_RAW_URL)
-        }.getOrNull()
+        }.getOrDefault(null to false)
+        if (rawNotModified && cachedFb != null && cachedFb.source == AlertsFeedSource.UBILLING_RAW) {
+            val refreshed = cachedFb.copy(fetchedAtMillis = now, warning = apiWarning)
+            lastFallbackFetchMillis = now
+            lastFallbackSnapshot = refreshed
+            return@withContext refreshed
+        }
         if (rawResult != null) {
-            return@withContext AlertsFeedSnapshot(
+            val snap = AlertsFeedSnapshot(
                 alerts = rawResult,
                 source = AlertsFeedSource.UBILLING_RAW,
                 isAuthoritative = false,
                 fetchedAtMillis = now,
                 warning = apiWarning
             )
+            lastFallbackFetchMillis = now
+            lastFallbackSnapshot = snap
+            return@withContext snap
         }
 
         // 3. Fallback: unified oblast-level feed
@@ -590,47 +628,74 @@ class LiveAlertsFetcher(
             fetchUbillingStates(UBILLING_STATES_URL)
         }.getOrNull()
         if (statesResult != null) {
-            return@withContext AlertsFeedSnapshot(
+            val snap = AlertsFeedSnapshot(
                 alerts = statesResult,
                 source = AlertsFeedSource.UBILLING_STATES,
                 isAuthoritative = false,
                 fetchedAtMillis = now,
                 warning = apiWarning
             )
+            lastFallbackFetchMillis = now
+            lastFallbackSnapshot = snap
+            return@withContext snap
         }
 
         null
     }
 
-    private fun fetchAlertsInUa(token: String, now: Long): Pair<List<LiveRegionAlert>?, String?> {
+    private fun fetchAlertsInUa(token: String, now: Long): Triple<List<LiveRegionAlert>?, String?, Boolean> {
         return runCatching {
-            val req = Request.Builder()
+            val builder = Request.Builder()
                 .url(ALERTS_IN_UA_URL)
                 .header("Authorization", "Bearer $token")
-                .header("User-Agent", "ABK_MONITOR/1.0")
+                .header("User-Agent", "ABK_MONITOR/1.1")
                 .header("Accept", "application/json")
-                .build()
-            client.newCall(req).execute().use { resp ->
+                .header("Cache-Control", "no-cache")
+            alertsInUaEtag?.let { builder.header("If-None-Match", it) }
+            alertsInUaLastModified?.let { builder.header("If-Modified-Since", it) }
+            client.newCall(builder.build()).execute().use { resp ->
                 when (resp.code) {
+                    304 -> Triple(null, null, true)
                     in 200..299 -> {
+                        resp.header("ETag")?.let { alertsInUaEtag = it }
+                        resp.header("Last-Modified")?.let { alertsInUaLastModified = it }
                         val body = resp.body?.string().orEmpty()
                         val list = parseAlertsInUaJson(body, now)
-                        if (list != null) list to null else null to "alerts.in.ua: некоректна відповідь"
+                        if (list != null) Triple(list, null, false)
+                        else Triple(null, "alerts.in.ua: некоректна відповідь", false)
                     }
-                    401 -> null to "alerts.in.ua: недійсний токен (401)"
-                    403 -> null to "alerts.in.ua: доступ заборонено (403)"
-                    429 -> null to "alerts.in.ua: ліміт запитів (429)"
-                    else -> null to "alerts.in.ua: HTTP ${resp.code}"
+                    401 -> Triple(null, "alerts.in.ua: недійсний токен (401)", false)
+                    403 -> Triple(null, "alerts.in.ua: доступ заборонено (403)", false)
+                    429 -> {
+                        alertsInUaRateLimitStreak = (alertsInUaRateLimitStreak + 1).coerceAtMost(4)
+                        val backoffMs = (4_000L * alertsInUaRateLimitStreak).coerceAtMost(15_000L)
+                        alertsInUaBackoffUntilMillis = now + backoffMs
+                        Triple(null, "alerts.in.ua: ліміт запитів (429)", false)
+                    }
+                    else -> Triple(null, "alerts.in.ua: HTTP ${resp.code}", false)
                 }
             }
         }.getOrElse {
-            null to "alerts.in.ua: немає з'єднання"
+            Triple(null, "alerts.in.ua: немає з'єднання", false)
         }
     }
 
-    private fun fetchUkraineAlarmRaw(url: String): List<LiveRegionAlert>? {
-        val body = httpGet(url) ?: return null
-        return parseUkraineAlarmRawJson(body, System.currentTimeMillis())
+    private fun fetchUkraineAlarmRaw(url: String): Pair<List<LiveRegionAlert>?, Boolean> {
+        val builder = Request.Builder()
+            .url(url)
+            .header("User-Agent", "ABK_MONITOR/1.1")
+            .header("Accept", "application/json")
+            .header("Cache-Control", "no-cache")
+        ubillingRawEtag?.let { builder.header("If-None-Match", it) }
+        ubillingRawLastModified?.let { builder.header("If-Modified-Since", it) }
+        client.newCall(builder.build()).execute().use { resp ->
+            if (resp.code == 304) return null to true
+            if (!resp.isSuccessful) return null to false
+            resp.header("ETag")?.let { ubillingRawEtag = it }
+            resp.header("Last-Modified")?.let { ubillingRawLastModified = it }
+            val body = resp.body?.string() ?: return null to false
+            return parseUkraineAlarmRawJson(body, System.currentTimeMillis()) to false
+        }
     }
 
     private fun fetchUbillingStates(url: String): List<LiveRegionAlert>? {
