@@ -170,19 +170,28 @@ class TelegramBotSyncManager private constructor(context: Context) {
         val envToken = getBuildConfigToken()
         if (envToken.isBlank()) return@withContext
         if (_state.value.botUsername.isNotBlank() && _state.value.pairingCode.isNotBlank()) return@withContext
+        resolveAndSaveBotInfo(envToken, updateError = false)
+    }
 
+    private fun resolveAndSaveBotInfo(token: String, updateError: Boolean): Result<TelegramBotInfo> {
         val req = Request.Builder()
-            .url("https://api.telegram.org/bot$envToken/getMe")
+            .url("https://api.telegram.org/bot$token/getMe")
             .get()
             .build()
 
-        runCatching {
+        return runCatching {
             httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@use null
-                parseBotInfoJson(resp.body?.string().orEmpty())
+                val body = resp.body?.string().orEmpty()
+                if (resp.code == 401 || resp.code == 404) {
+                    throw IllegalStateException("Telegram відхилив токен. Перевірте його у @BotFather.")
+                }
+                if (!resp.isSuccessful) {
+                    throw IllegalStateException("Помилка Telegram API (HTTP ${resp.code})")
+                }
+                parseBotInfoJson(body)
+                    ?: throw IllegalStateException("Не вдалося прочитати дані бота з відповіді Telegram")
             }
         }.onSuccess { info ->
-            if (info == null) return@onSuccess
             val code = prefs.getString(KEY_PAIRING_CODE, "").orEmpty().ifBlank { generatePairingCode() }
             prefs.edit()
                 .putString(KEY_BOT_USERNAME, info.username)
@@ -198,6 +207,13 @@ class TelegramBotSyncManager private constructor(context: Context) {
                 lastSyncMessage = _state.value.lastSyncMessage
                     ?: "Бот @${info.username} готовий. Натисніть «Відкрити в Telegram» і Start."
             )
+        }.onFailure { t ->
+            if (updateError) {
+                _state.value = _state.value.copy(
+                    isBusy = false,
+                    errorMessage = sanitizeTelegramError(t.message)
+                )
+            }
         }
     }
 
@@ -274,6 +290,12 @@ class TelegramBotSyncManager private constructor(context: Context) {
         }
 
         _state.value = _state.value.copy(isBusy = true, errorMessage = null)
+        if (_state.value.botUsername.isBlank()) {
+            val infoRes = resolveAndSaveBotInfo(token, updateError = true)
+            if (infoRes.isFailure) {
+                return@withContext Result.failure(infoRes.exceptionOrNull() ?: IllegalStateException("Помилка Telegram API"))
+            }
+        }
         val url = "https://api.telegram.org/bot$token/getUpdates?limit=50"
         val req = Request.Builder().url(url).get().build()
 

@@ -51,6 +51,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.data.telegram.TelegramBotSyncState
+import com.example.ui.i18n.tr
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.RadarBorderSubtle
 import com.example.ui.theme.RadarCyan
@@ -112,16 +113,37 @@ fun TelegramBotSyncCard(
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Синхронізація через Telegram-бота",
+                        text = tr(
+                            "Синхронізація через Telegram-бота",
+                            "Синхронизация через Telegram-бота",
+                            "Sync via Telegram bot"
+                        ),
                         style = MaterialTheme.typography.titleMedium,
                         color = if (syncState.isPaired) RadarGreen else RadarCyan,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
                         text = when {
-                            syncState.isPaired -> "Підключено: ${syncState.linkedAccount?.displayLabel.orEmpty()}"
-                            syncState.hasToken -> "Бот @${syncState.botUsername} чекає на підтвердження"
-                            else -> "Замість Google-акаунта — ваша особиста прив'язка в Telegram"
+                            syncState.isPaired -> tr(
+                                "Підключено: ${syncState.linkedAccount?.displayLabel.orEmpty()}",
+                                "Подключено: ${syncState.linkedAccount?.displayLabel.orEmpty()}",
+                                "Linked: ${syncState.linkedAccount?.displayLabel.orEmpty()}"
+                            )
+                            syncState.hasToken && syncState.botUsername.isNotBlank() -> tr(
+                                "Бот @${syncState.botUsername} чекає на підтвердження",
+                                "Бот @${syncState.botUsername} ожидает подтверждения",
+                                "Bot @${syncState.botUsername} is waiting for confirmation"
+                            )
+                            syncState.hasToken -> tr(
+                                "Токен бота вже налаштовано — натисніть «Підключити»",
+                                "Токен бота уже настроен — нажмите «Подключить»",
+                                "Bot token is configured — tap Connect"
+                            )
+                            else -> tr(
+                                "Замість Google-акаунта — ваша особиста прив'язка в Telegram",
+                                "Вместо Google-аккаунта — ваша личная привязка в Telegram",
+                                "Personal Telegram pairing instead of Google Sign-In"
+                            )
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
@@ -213,7 +235,19 @@ fun TelegramBotSyncCard(
                             }
                         }
                         Text(
-                            text = "Натисніть «Відкрити в Telegram» → Start у чаті з @${syncState.botUsername}, потім «Перевірити».",
+                            text = if (syncState.botUsername.isNotBlank()) {
+                                tr(
+                                    "Натисніть «Відкрити в Telegram» → Start у чаті з @${syncState.botUsername}, потім «Перевірити».",
+                                    "Нажмите «Открыть в Telegram» → Start в чате с @${syncState.botUsername}, затем «Проверить».",
+                                    "Tap Open in Telegram → Start with @${syncState.botUsername}, then tap Verify."
+                                )
+                            } else {
+                                tr(
+                                    "Натисніть «Підключити», щоб отримати ім'я бота з Telegram (потрібен інтернет).",
+                                    "Нажмите «Подключить», чтобы получить имя бота из Telegram (нужен интернет).",
+                                    "Tap Connect to load your bot username from Telegram (internet required)."
+                                )
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
@@ -224,32 +258,46 @@ fun TelegramBotSyncCard(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Button(
-                        onClick = {
-                            val link = syncState.deepLinkUrl ?: return@Button
-                            runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
-                            }
-                        },
-                        enabled = syncState.deepLinkUrl != null && !syncState.isBusy,
-                        colors = ButtonDefaults.buttonColors(containerColor = RadarCyan, contentColor = RadarSurface),
-                        modifier = Modifier
-                            .weight(1f)
-                            .minimumInteractiveComponentSize()
-                            .testTag("telegram_open_bot_button")
-                    ) {
-                        Text("Відкрити в Telegram", maxLines = 1)
-                    }
-                    OutlinedButton(
-                        onClick = onCheckPairing,
-                        enabled = !syncState.isBusy,
-                        border = BorderStroke(1.dp, RadarGreen.copy(alpha = 0.7f)),
-                        modifier = Modifier
-                            .weight(1f)
-                            .minimumInteractiveComponentSize()
-                            .testTag("telegram_verify_pairing_button")
-                    ) {
-                        Text("Перевірити", color = RadarGreen, maxLines = 1)
+                    if (syncState.botUsername.isNotBlank()) {
+                        Button(
+                            onClick = {
+                                val link = syncState.deepLinkUrl ?: return@Button
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
+                                }
+                            },
+                            enabled = syncState.deepLinkUrl != null && !syncState.isBusy,
+                            colors = ButtonDefaults.buttonColors(containerColor = RadarCyan, contentColor = RadarSurface),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("telegram_open_bot_button")
+                        ) {
+                            Text(tr("Відкрити в Telegram", "Открыть в Telegram", "Open in Telegram"), maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = onCheckPairing,
+                            enabled = !syncState.isBusy,
+                            border = BorderStroke(1.dp, RadarGreen.copy(alpha = 0.7f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("telegram_verify_pairing_button")
+                        ) {
+                            Text(tr("Перевірити", "Проверить", "Verify"), color = RadarGreen, maxLines = 1)
+                        }
+                    } else {
+                        Button(
+                            onClick = onCheckPairing,
+                            enabled = !syncState.isBusy,
+                            colors = ButtonDefaults.buttonColors(containerColor = RadarCyan, contentColor = RadarSurface),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .testTag("telegram_verify_pairing_button")
+                        ) {
+                            Text(tr("Підключити бота", "Подключить бота", "Connect bot"), maxLines = 1)
+                        }
                     }
                 }
 

@@ -137,15 +137,23 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Configure optional API token from Secret
+      - name: Configure optional API tokens from Secrets
         env:
           ALERTS_IN_UA_TOKEN: ${{ secrets.ALERTS_IN_UA_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
         run: |
+          : > .env
           if [ -n "$ALERTS_IN_UA_TOKEN" ]; then
-            printf 'ALERTS_IN_UA_TOKEN=%s\n' "$ALERTS_IN_UA_TOKEN" > .env
+            printf 'ALERTS_IN_UA_TOKEN=%s\n' "$ALERTS_IN_UA_TOKEN" >> .env
             echo "Configured ALERTS_IN_UA_TOKEN from GitHub Secret."
           else
             echo "::notice::ALERTS_IN_UA_TOKEN secret not set; APK will use UkraineAlarm/Ubilling API with full yellow/red level parsing."
+          fi
+          if [ -n "$TELEGRAM_BOT_TOKEN" ]; then
+            printf 'TELEGRAM_BOT_TOKEN=%s\n' "$TELEGRAM_BOT_TOKEN" >> .env
+            echo "Configured TELEGRAM_BOT_TOKEN from GitHub Secret."
+          else
+            echo "::notice::TELEGRAM_BOT_TOKEN secret not set; APK will ask the user to enter a bot token in Settings."
           fi
 
       - name: Build Debug APK
