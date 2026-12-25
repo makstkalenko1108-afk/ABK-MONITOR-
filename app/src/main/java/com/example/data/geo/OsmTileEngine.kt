@@ -33,6 +33,8 @@ import kotlin.math.tan
 enum class TileStyle {
     DARK,
     LIGHT,
+    BUILDINGS_LIGHT,
+    BUILDINGS_DARK,
     SATELLITE,
     DARK_SATELLITE,
     MAPTILER_DARK,
@@ -79,10 +81,12 @@ class OsmTileEngine private constructor(context: Context) {
     private val appContext = context.applicationContext
     private val diskDir = File(appContext.cacheDir, "osm_tiles").apply { mkdirs() }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val netSemaphore = Semaphore(permits = 5)
+    private val netSemaphore = Semaphore(permits = 6)
     private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(7, TimeUnit.SECONDS)
-        .readTimeout(9, TimeUnit.SECONDS)
+        .connectionPool(okhttp3.ConnectionPool(8, 3, TimeUnit.MINUTES))
+        .retryOnConnectionFailure(true)
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
         .build()
 
     private val ramCache = LruCache<TileKey, CachedOsmTile>(256)
@@ -227,7 +231,7 @@ class OsmTileEngine private constructor(context: Context) {
                     _tileVersion.value = _tileVersion.value + 1
                     maybePruneDiskCache()
                 } else {
-                    failedUntil[key] = System.currentTimeMillis() + 25_000L
+                    failedUntil[key] = System.currentTimeMillis() + 8_000L
                 }
             } finally {
                 inFlight.remove(key)
@@ -239,6 +243,7 @@ class OsmTileEngine private constructor(context: Context) {
         val theme = when (key.style) {
             TileStyle.DARK -> "dark"
             TileStyle.LIGHT -> "light"
+            TileStyle.BUILDINGS_LIGHT, TileStyle.BUILDINGS_DARK -> "bld"
             TileStyle.SATELLITE, TileStyle.DARK_SATELLITE -> "sat"
             TileStyle.MAPTILER_DARK -> "mt_dark"
             TileStyle.MAPTILER_LIGHT -> "mt_light"
@@ -249,10 +254,11 @@ class OsmTileEngine private constructor(context: Context) {
     private fun readFromDisk(key: TileKey): CachedOsmTile? {
         val variants = when (key.style) {
             TileStyle.DARK -> listOf("carto_v2" to false, "osm_std_v2" to true)
-            TileStyle.LIGHT -> listOf("osm_std_v2" to true, "carto_v2" to false)
+            TileStyle.LIGHT -> listOf("osm_bld_v3" to true, "osm_std_v2" to true, "carto_v2" to false)
+            TileStyle.BUILDINGS_LIGHT, TileStyle.BUILDINGS_DARK -> listOf("osm_bld_v3" to true, "osm_std_v2" to true)
             TileStyle.SATELLITE, TileStyle.DARK_SATELLITE -> listOf("esri_v1" to false)
             TileStyle.MAPTILER_DARK -> listOf("maptiler_v1" to false, "carto_v2" to false)
-            TileStyle.MAPTILER_LIGHT -> listOf("maptiler_v1" to false, "osm_std_v2" to true)
+            TileStyle.MAPTILER_LIGHT -> listOf("maptiler_v1" to false, "osm_bld_v3" to true, "osm_std_v2" to true)
         }
         for ((variant, isRawOsm) in variants) {
             val file = diskFile(key, variant)
@@ -316,17 +322,22 @@ class OsmTileEngine private constructor(context: Context) {
                     "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${key.z}/${key.y}/${key.x}"
                 downloadAndDecode(esriUrl, key, variant = "esri_v1", isRawOsm = false)
             }
-            TileStyle.LIGHT -> {
-                val osmUrl = "https://tile.openstreetmap.org/${key.z}/${key.x}/${key.y}.png"
-                downloadAndDecode(osmUrl, key, variant = "osm_std_v2", isRawOsm = true)?.let { return it }
-                val voyagerFallback =
-                    "https://$sub.basemaps.cartocdn.com/rastertiles/voyager/${key.z}/${key.x}/${key.y}@2x.png"
-                downloadAndDecode(voyagerFallback, key, variant = "carto_v2", isRawOsm = false)
+            TileStyle.BUILDINGS_LIGHT, TileStyle.BUILDINGS_DARK, TileStyle.LIGHT -> {
+                val urls = buildBuildingTileUrls(key.z, key.x, key.y)
+                for ((idx, url) in urls.withIndex()) {
+                    val isVoyagerFallback = url.contains("cartocdn.com")
+                    val variant = if (isVoyagerFallback) "voyager_v3" else "osm_bld_v3"
+                    val tile = downloadAndDecode(url, key, variant = variant, isRawOsm = !isVoyagerFallback)
+                    if (tile != null) return tile
+                    // Small guard only on unexpected empty response; keep trying next mirror immediately
+                    if (idx == urls.lastIndex) return null
+                }
+                null
             }
             TileStyle.DARK -> {
                 val darkUrl = "https://$sub.basemaps.cartocdn.com/dark_all/${key.z}/${key.x}/${key.y}@2x.png"
                 downloadAndDecode(darkUrl, key, variant = "carto_v2", isRawOsm = false)?.let { return it }
-                val osmUrl = "https://tile.openstreetmap.org/${key.z}/${key.x}/${key.y}.png"
+                val osmUrl = "https://tile.openstreetmap.de/${key.z}/${key.x}/${key.y}.png"
                 downloadAndDecode(osmUrl, key, variant = "osm_std_v2", isRawOsm = true)
             }
         }
@@ -342,7 +353,8 @@ class OsmTileEngine private constructor(context: Context) {
         return runCatching {
             val req = Request.Builder()
                 .url(url)
-                .header("User-Agent", "ABK-Monitor-Radar/3.1 (Android; WebMercator)")
+                .header("User-Agent", "ABK-Monitor-Radar/3.2 (+https://t.me/UkraineAlarmSignal; Android)")
+                .header("Accept", "image/png,image/*;q=0.8")
                 .build()
             httpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null
@@ -412,9 +424,34 @@ class OsmTileEngine private constructor(context: Context) {
             return "https://api.maptiler.com/maps/$styleId/256/$z/$x/$y@2x.png?key=$cleanKey"
         }
 
+        /**
+         * Keyless OpenStreetMap raster mirrors that render streets, building footprints, and house numbers.
+         * Never falls back to Carto Dark Matter because Dark Matter strips building footprints.
+         */
+        fun buildBuildingTileUrls(z: Int, x: Int, y: Int): List<String> {
+            val hotSub = when ((x + y) % 3) {
+                0 -> "a"
+                1 -> "b"
+                else -> "c"
+            }
+            val cartoSub = when ((x + y) and 3) {
+                0 -> "a"
+                1 -> "b"
+                2 -> "c"
+                else -> "d"
+            }
+            return listOf(
+                "https://tile.openstreetmap.de/$z/$x/$y.png",
+                "https://$hotSub.tile.openstreetmap.fr/hot/$z/$x/$y.png",
+                "https://tile.openstreetmap.org/$z/$x/$y.png",
+                "https://$cartoSub.basemaps.cartocdn.com/rastertiles/voyager/$z/$x/$y@2x.png"
+            )
+        }
+
         fun maxNativeZoomFor(style: TileStyle): Int = when (style) {
             TileStyle.DARK -> 19
             TileStyle.LIGHT -> 19
+            TileStyle.BUILDINGS_LIGHT, TileStyle.BUILDINGS_DARK -> 19
             TileStyle.SATELLITE, TileStyle.DARK_SATELLITE -> 18
             TileStyle.MAPTILER_DARK -> 19
             TileStyle.MAPTILER_LIGHT -> 19

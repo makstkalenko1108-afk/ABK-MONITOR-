@@ -1374,7 +1374,8 @@ fun RadarScreen(
             if (layersNow.showSatelliteBase || layersNow.showOsmBaseMap) {
                 val attributionText = when {
                     layersNow.showSatelliteBase -> "Esri World Imagery"
-                    uiState.settings.mapTilerApiKey.isNotBlank() && mapTilerStatus == MapTilerStatus.ACTIVE -> OsmTileEngine.MAPTILER_ATTRIBUTION
+                    layersNow.showOsmBaseMap && uiState.settings.mapTilerApiKey.isNotBlank() && mapTilerStatus == MapTilerStatus.ACTIVE -> OsmTileEngine.MAPTILER_ATTRIBUTION
+                    layersNow.showOsmBaseMap -> "© OpenStreetMap (вулиці й будинки)"
                     else -> "© CARTO © OpenStreetMap"
                 }
                 Surface(
@@ -2025,10 +2026,20 @@ fun RadarScreen(
                     onToggleLightAppTheme(checked)
                 }
                 LayerSwitchRow("Темна супутникова карта (без ключа)", layers.showSatelliteBase) { checked ->
-                    onUpdateLayers { it.copy(showSatelliteBase = checked) }
+                    onUpdateLayers {
+                        it.copy(
+                            showSatelliteBase = checked,
+                            showOsmBaseMap = if (checked) false else it.showOsmBaseMap
+                        )
+                    }
                 }
                 LayerSwitchRow("Карта вулиць і будинків (без ключа)", layers.showOsmBaseMap) { checked ->
-                    onUpdateLayers { it.copy(showOsmBaseMap = checked) }
+                    onUpdateLayers {
+                        it.copy(
+                            showOsmBaseMap = checked,
+                            showSatelliteBase = if (checked) false else it.showSatelliteBase
+                        )
+                    }
                 }
                 LayerSwitchRow("Режим для дальтоніків (Okabe-Ito)", colorblindMode) { checked ->
                     onToggleColorblindMode(checked)

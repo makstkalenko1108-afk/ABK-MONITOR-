@@ -267,6 +267,10 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     val isAlertSoundPlayingState: StateFlow<Boolean> =
         airAlertController.soundPlayer.isPlaying
 
+    private val telegramSyncManager = com.example.data.telegram.TelegramBotSyncManager.getInstance(application)
+    val telegramSyncState: StateFlow<com.example.data.telegram.TelegramBotSyncState> =
+        telegramSyncManager.state
+
     companion object {
         const val CURRENT_CHANGELOG_VERSION = 3
     }
@@ -2142,6 +2146,142 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
                 showBanner("Помилка формату JSON списку каналів")
             }
         }
+    }
+
+    // --- Telegram Bot Sync (replaces Google Account sign-in for regular users) ---
+
+    fun connectTelegramBotToken(token: String) {
+        viewModelScope.launch {
+            val res = telegramSyncManager.validateAndSaveToken(token)
+            res.onSuccess { info ->
+                showBanner("Бот @${info.username} підключено! Тепер підтвердьте в Telegram.")
+            }.onFailure {
+                showBanner(it.message ?: "Не вдалося перевірити токен бота")
+            }
+        }
+    }
+
+    fun regenerateTelegramPairingCode() {
+        telegramSyncManager.regeneratePairingCode()
+    }
+
+    fun checkTelegramBotPairing() {
+        viewModelScope.launch {
+            val res = telegramSyncManager.checkPairing()
+            res.onSuccess { linked ->
+                if (linked != null) {
+                    showBanner("Telegram підключено: ${linked.displayLabel}")
+                } else {
+                    showBanner("Натисніть Start у боті та повторіть перевірку")
+                }
+            }.onFailure {
+                showBanner(it.message ?: "Помилка перевірки Telegram")
+            }
+        }
+    }
+
+    fun pushSettingsToTelegram() {
+        viewModelScope.launch {
+            val snap = uiState.value
+            val settings = snap.settings
+            val home = settings.homeLocation
+            val payload = com.example.data.telegram.TelegramSyncBackupPayload(
+                version = 1,
+                savedAtMillis = System.currentTimeMillis(),
+                homeOblastId = home.oblastId,
+                homeRaionId = home.raionId,
+                homeCityId = home.cityId,
+                homeDisplayLabel = home.displayLabel,
+                customAlertRadiusKm = settings.customAlertRadiusKm,
+                refreshIntervalSeconds = settings.refreshIntervalSeconds,
+                alertSoundSelectedRegionsOnly = settings.alerts.alertSoundSelectedRegionsOnly,
+                notifyOnAllClear = settings.alerts.notifyOnAllClear,
+                chatNickname = settings.chatNickname,
+                savedPlaces = settings.savedPlaces,
+                watchlist = snap.watchlist.map {
+                    com.example.data.telegram.TelegramSyncWatchlistEntry(
+                        kind = it.kind,
+                        refId = it.refId,
+                        displayName = it.displayName
+                    )
+                },
+                channels = snap.channels.filter { it.isEnabled }.map { it.username }
+            )
+            telegramSyncManager.pushSettingsBackup(payload).onSuccess {
+                showBanner("Копію налаштувань збережено у ваш Telegram")
+            }.onFailure {
+                showBanner(it.message ?: "Не вдалося зберегти копію в Telegram")
+            }
+        }
+    }
+
+    fun pullSettingsFromTelegram() {
+        viewModelScope.launch {
+            telegramSyncManager.pullLatestBackup().onSuccess { payload ->
+                if (payload != null) {
+                    applyTelegramBackup(payload)
+                } else {
+                    showBanner("Свіжу копію в чаті не знайдено")
+                }
+            }.onFailure {
+                showBanner(it.message ?: "Не вдалося завантажити копію з Telegram")
+            }
+        }
+    }
+
+    fun importTelegramBackupText(rawText: String) {
+        viewModelScope.launch {
+            telegramSyncManager.parseManualBackupText(rawText).onSuccess { payload ->
+                applyTelegramBackup(payload)
+            }.onFailure {
+                showBanner("Невірний формат резервної копії Telegram")
+            }
+        }
+    }
+
+    private suspend fun applyTelegramBackup(payload: com.example.data.telegram.TelegramSyncBackupPayload) {
+        val home = HomeLocation(
+            cityId = payload.homeCityId,
+            raionId = payload.homeRaionId,
+            oblastId = payload.homeOblastId,
+            displayLabel = payload.homeDisplayLabel
+        )
+        repository.updateHomeLocation(home, autoScope = true)
+        repository.updateCustomAlertRadiusKm(payload.customAlertRadiusKm)
+        repository.updateRefreshInterval(payload.refreshIntervalSeconds.coerceAtLeast(2))
+        if (payload.chatNickname.isNotBlank()) {
+            repository.updateChatNickname(payload.chatNickname.take(40))
+        }
+        repository.updateAlertSettings { current ->
+            current.copy(
+                alertSoundSelectedRegionsOnly = payload.alertSoundSelectedRegionsOnly,
+                notifyOnAllClear = payload.notifyOnAllClear
+            )
+        }
+        payload.savedPlaces.forEach { place ->
+            repository.addOrUpdateSavedPlace(place)
+        }
+        val existingKeys = uiState.value.watchlist.map { "${it.kind}:${it.refId}" }.toSet()
+        payload.watchlist.forEach { entry ->
+            val key = "${entry.kind}:${entry.refId}"
+            if (key !in existingKeys) {
+                repository.toggleWatchlist(entry.kind, entry.refId, entry.displayName, currentlyInList = false)
+            }
+        }
+        showBanner("Налаштування синхронізовано з Telegram")
+    }
+
+    fun setTelegramPushAlerts(enabled: Boolean) {
+        telegramSyncManager.setPushAlertsEnabled(enabled)
+        showBanner(
+            if (enabled) "Дублювання тривог у Telegram увімкнено"
+            else "Дублювання тривог у Telegram вимкнено"
+        )
+    }
+
+    fun disconnectTelegramBot(clearToken: Boolean = true) {
+        telegramSyncManager.disconnect(clearToken)
+        showBanner("Telegram-бота відв'язано")
     }
 
     fun dismissBanner() {

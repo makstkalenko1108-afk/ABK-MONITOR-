@@ -627,6 +627,19 @@ fun RadarMapCanvas(
             )
         )
     }
+    // Clean tactical inversion for OSM streets, building footprints & house numbers in dark mode
+    val darkBuildingsFilter = remember {
+        ColorFilter.colorMatrix(
+            ColorMatrix(
+                floatArrayOf(
+                    -0.88f, 0f, 0f, 0f, 225f,
+                    0f, -0.85f, 0f, 0f, 228f,
+                    0f, 0f, -0.75f, 0f, 222f,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+        )
+    }
     val cityMajorStyle = remember(labelShadow, isLightTheme) {
         TextStyle(
             fontFamily = InterFontFamily,
@@ -1102,14 +1115,18 @@ fun RadarMapCanvas(
     // All primary map layers (Dark Satellite, Street Map, Carto Dark) work keyless out of the box
     val hasMapTilerKey = mapTilerApiKey.isNotBlank()
     val useOsmTiles = layers.showSatelliteBase || layers.showOsmBaseMap
+    val isBuildingsMap = layers.showOsmBaseMap && !isSatellite
     val tileStyle = when {
         isDarkSatellite -> TileStyle.DARK_SATELLITE
         isSatellite -> TileStyle.SATELLITE
         layers.showOsmBaseMap && hasMapTilerKey && isLight -> TileStyle.MAPTILER_LIGHT
         layers.showOsmBaseMap && hasMapTilerKey -> TileStyle.MAPTILER_DARK
+        isBuildingsMap && isLight -> TileStyle.BUILDINGS_LIGHT
+        isBuildingsMap -> TileStyle.BUILDINGS_DARK
         isLight -> TileStyle.LIGHT
         else -> TileStyle.DARK
     }
+    val useDarkBuildingsFilter = tileStyle == TileStyle.BUILDINGS_DARK
     val containerBg = if (isLight) Color(0xFFF3F5F8) else Color(0xFF0A0F18)
     val themeWater = if (isLight) Color(0xFFE7EDF4) else Color(0xFF070C14)
     val themeLand = if (isLight) Color(0xFFFFFFFF) else Color(0xFF101722)
@@ -1360,14 +1377,20 @@ fun RadarMapCanvas(
                                 dstOffset = IntOffset(leftPx, topPx),
                                 dstSize = IntSize(dstW, dstH),
                                 alpha = if (isSatellite) 0.96f else 0.98f,
-                                colorFilter = if (isDarkSatellite) darkSatelliteFilter else null,
+                                colorFilter = when {
+                                    isDarkSatellite -> darkSatelliteFilter
+                                    useDarkBuildingsFilter -> darkBuildingsFilter
+                                    else -> null
+                                },
                                 filterQuality = FilterQuality.Medium
                             )
                         }
                     }
-                    // Subtle scrim on satellite layer so borders, city names & alert fills stay ultra-legible
+                    // Subtle scrim on satellite/buildings layer so borders, city names & alert fills stay ultra-legible
                     if (isDarkSatellite) {
                         drawRect(color = Color(0x22040812), size = size)
+                    } else if (useDarkBuildingsFilter) {
+                        drawRect(color = Color(0x14040A14), size = size)
                     } else if (isSatellite) {
                         drawRect(color = Color(0x18060B14), size = size)
                     }

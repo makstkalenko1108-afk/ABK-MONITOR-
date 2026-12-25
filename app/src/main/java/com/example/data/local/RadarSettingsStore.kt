@@ -605,7 +605,7 @@ class RadarSettingsStore(private val context: Context) {
             } ?: MapThemeMode.DARK_TACTICAL
             val isLight = prefs[Keys.IS_LIGHT_APP_THEME] ?: false
             val current = MapLayersConfig(
-                showOsmBaseMap = prefs[Keys.LAYER_OSM_BASEMAP] ?: true,
+                showOsmBaseMap = prefs[Keys.LAYER_OSM_BASEMAP] ?: false,
                 showSatelliteBase = prefs[Keys.LAYER_SATELLITE_BASE] ?: false,
                 showNationalBorder = prefs[Keys.LAYER_NATIONAL] ?: true,
                 showOblastBorders = prefs[Keys.LAYER_OBLASTS] ?: true,

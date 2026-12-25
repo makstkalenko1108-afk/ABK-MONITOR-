@@ -91,10 +91,11 @@ import com.example.data.model.AppLanguage
 import com.example.data.model.HomeLocation
 import com.example.data.model.MapThemeMode
 import com.example.data.model.SavedPlace
+import com.example.data.telegram.TelegramBotSyncState
 import com.example.ui.RadarUiState
-import com.example.ui.auth.GoogleSignInAccountCard
 import com.example.ui.auth.isMainAdminNickSpoof
 import com.example.ui.components.HomeLocationPickerSheet
+import com.example.ui.components.TelegramBotSyncCard
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.RadarAmber
 import com.example.ui.theme.RadarBorderSubtle
@@ -142,6 +143,15 @@ fun SettingsScreen(
     onSetAppLanguage: (AppLanguage) -> Unit = {},
     onGoogleSignIn: () -> Unit = {},
     onGoogleSignOut: () -> Unit = {},
+    telegramSyncState: TelegramBotSyncState = TelegramBotSyncState(),
+    onTelegramConnectToken: (String) -> Unit = {},
+    onTelegramCheckPairing: () -> Unit = {},
+    onTelegramRegenerateCode: () -> Unit = {},
+    onTelegramPushBackup: () -> Unit = {},
+    onTelegramPullBackup: () -> Unit = {},
+    onTelegramImportManualBackup: (String) -> Unit = {},
+    onTelegramTogglePushAlerts: (Boolean) -> Unit = {},
+    onTelegramDisconnect: (Boolean) -> Unit = {},
     onSetLightAppTheme: (Boolean) -> Unit = {},
     onSetColorblindMode: (Boolean) -> Unit = {},
     onSetMapTilerApiKey: (String) -> Unit = {},
@@ -216,13 +226,16 @@ fun SettingsScreen(
             color = TextSecondary
         )
 
-        GoogleSignInAccountCard(
-            authSession = uiState.authSession,
-            role = uiState.currentUserRole,
-            isLoading = uiState.isAuthLoading,
-            authError = uiState.authError,
-            onSignIn = onGoogleSignIn,
-            onSignOut = onGoogleSignOut
+        TelegramBotSyncCard(
+            syncState = telegramSyncState,
+            onConnectToken = onTelegramConnectToken,
+            onCheckPairing = onTelegramCheckPairing,
+            onRegenerateCode = onTelegramRegenerateCode,
+            onPushBackup = onTelegramPushBackup,
+            onPullBackup = onTelegramPullBackup,
+            onImportManualBackup = onTelegramImportManualBackup,
+            onTogglePushAlerts = onTelegramTogglePushAlerts,
+            onDisconnect = onTelegramDisconnect
         )
 
         // 00. Chat Nickname Card (with strict main admin anti-spoofing guard)

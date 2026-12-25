@@ -575,6 +575,7 @@ fun SkyRadarApp(
                             )
                         }
                         composable<RouteSettings> {
+                            val telegramSyncState by viewModel.telegramSyncState.collectAsStateWithLifecycle()
                             SettingsScreen(
                                 uiState = uiState,
                                 onSetHomeCity = { viewModel.setHomeCity(it) },
@@ -603,6 +604,15 @@ fun SkyRadarApp(
                                 onSetAppLanguage = { viewModel.setAppLanguage(it) },
                                 onGoogleSignIn = { viewModel.signInWithGoogle(context) },
                                 onGoogleSignOut = { viewModel.signOutGoogle(context) },
+                                telegramSyncState = telegramSyncState,
+                                onTelegramConnectToken = { viewModel.connectTelegramBotToken(it) },
+                                onTelegramCheckPairing = { viewModel.checkTelegramBotPairing() },
+                                onTelegramRegenerateCode = { viewModel.regenerateTelegramPairingCode() },
+                                onTelegramPushBackup = { viewModel.pushSettingsToTelegram() },
+                                onTelegramPullBackup = { viewModel.pullSettingsFromTelegram() },
+                                onTelegramImportManualBackup = { viewModel.importTelegramBackupText(it) },
+                                onTelegramTogglePushAlerts = { viewModel.setTelegramPushAlerts(it) },
+                                onTelegramDisconnect = { viewModel.disconnectTelegramBot(it) },
                                 onSetLightAppTheme = { viewModel.setLightAppTheme(it) },
                                 onSetColorblindMode = { viewModel.setColorblindMode(it) },
                                 onSetMapTilerApiKey = { viewModel.setMapTilerApiKey(it) },

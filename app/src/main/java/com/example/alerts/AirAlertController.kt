@@ -88,6 +88,7 @@ class AirAlertController(
     private val mutex = Mutex()
     private val liveAlertsFetcher = LiveAlertsFetcher()
     val soundPlayer = AlertSoundQueuePlayer(appContext)
+    private val telegramSyncManager = com.example.data.telegram.TelegramBotSyncManager.getInstance(appContext)
 
     private val cloudRepo: CloudAlertsRepository? = if (isFirebaseConfigured(appContext)) {
         runCatching { CloudAlertsRepository(appContext) }.getOrNull()
@@ -673,33 +674,48 @@ class AirAlertController(
             val escalatedToRed = wasActive && curr.active &&
                 prev?.alertLevel == AirAlertLevel.YELLOW && curr.alertLevel == AirAlertLevel.RED
             if ((!wasActive && curr.active || escalatedToRed) && matchesScope(curr)) {
+                val tgEventKey: String
+                val tgText: String
                 if (curr.alertLevel == AirAlertLevel.YELLOW && !escalatedToRed) {
+                    tgEventKey = "yellow_${key}_${curr.startedAtMillis}"
+                    tgText = "🟡 Увага! Повітряна тривога (жовтий рівень)\nРегіон: ${curr.regionName}"
                     soundPlayer.enqueueAlertYellow(
-                        eventKey = "yellow_${key}_${curr.startedAtMillis}",
+                        eventKey = tgEventKey,
                         volumePercent = settings.alertVolumePercent,
                         customUrl = "",
                         regionName = curr.regionName
                     )
                 } else {
-                    val eventKey = if (escalatedToRed) {
+                    tgEventKey = if (escalatedToRed) {
                         "escalate_red_${key}_${curr.receivedAtMillis}"
                     } else {
                         "start_${key}_${curr.startedAtMillis}"
                     }
+                    tgText = "🔴 Увага! Повітряна тривога (червоний рівень)\nРегіон: ${curr.regionName}"
                     soundPlayer.enqueueAlertStart(
-                        eventKey = eventKey,
+                        eventKey = tgEventKey,
                         volumePercent = settings.alertVolumePercent,
                         customUrl = cfg.alertSoundUrl,
                         regionName = curr.regionName
                     )
                 }
+                scope.launch {
+                    telegramSyncManager.sendAlertNotification(tgEventKey, tgText)
+                }
             } else if (wasActive && !curr.active && matchesScope(curr) && settings.notifyOnAllClear) {
+                val clearKey = "clear_${key}_${curr.endedAtMillis ?: curr.receivedAtMillis}"
                 soundPlayer.enqueueAlertClear(
-                    eventKey = "clear_${key}_${curr.endedAtMillis ?: curr.receivedAtMillis}",
+                    eventKey = clearKey,
                     volumePercent = settings.alertVolumePercent,
                     customUrl = cfg.clearSoundUrl,
                     regionName = curr.regionName
                 )
+                scope.launch {
+                    telegramSyncManager.sendAlertNotification(
+                        clearKey,
+                        "🟢 Відбій повітряної тривоги\nРегіон: ${curr.regionName}"
+                    )
+                }
             }
         }
     }
