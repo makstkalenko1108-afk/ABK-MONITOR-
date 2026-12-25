@@ -3,6 +3,8 @@ package com.example.alerts
 import android.content.Context
 import android.util.Log
 import com.example.data.alerts.AlertMessageParser
+import com.example.data.alerts.AlertParseOutcome
+import com.example.data.alerts.ParsedAlertEvent
 import com.example.data.firebase.CloudAlertsRepository
 import com.example.data.model.ActiveRegionAlertRecord
 import com.example.data.model.AirAlertConfigHistoryEntry
@@ -81,6 +83,40 @@ class AirAlertController(
                 return true
             }
             return false
+        }
+
+        const val EARLY_SOURCE_CHANNEL = "tg_early"
+        const val EARLY_ALERT_MAX_POST_AGE_MS = 90_000L
+        const val EARLY_ALERT_TTL_MS = 45_000L
+
+        internal fun extractEarlyDistrictAlertEvents(
+            messages: List<com.example.data.model.ParsedTelegramMessage>,
+            nowMillis: Long = System.currentTimeMillis()
+        ): List<ParsedAlertEvent> {
+            val freshEvents = mutableListOf<ParsedAlertEvent>()
+            val seenKeys = HashSet<String>()
+            for (msg in messages) {
+                val ageMs = nowMillis - msg.timestampMillis
+                if (ageMs < -15_000L || ageMs > EARLY_ALERT_MAX_POST_AGE_MS) continue
+                val outcome = AlertMessageParser.parseAlertMessage(
+                    rawText = msg.rawText,
+                    channelUsername = msg.channelUsername,
+                    publishedAtMillis = msg.timestampMillis,
+                    receivedAtMillis = nowMillis,
+                    channelPriority = 90
+                )
+                if (outcome !is AlertParseOutcome.Events) continue
+                for (ev in outcome.events) {
+                    // Only trigger early pre-alerts for explicit district / Kyiv-city alert starts
+                    if (!ev.isStart) continue
+                    if (ev.raionId == null && ev.oblastId != "kyiv_city") continue
+                    if (isStandingAlertRegion(ev.regionKey, ev.oblastId)) continue
+                    if (seenKeys.add(ev.regionKey)) {
+                        freshEvents.add(ev)
+                    }
+                }
+            }
+            return freshEvents
         }
     }
 
@@ -168,8 +204,64 @@ class AirAlertController(
                 runCatching {
                     syncFromApi(isSuperadmin = false, uid = null, authorName = "realtime_poll")
                 }
-                val intervalMs = if (lastSuccessfulSyncMillis == 0L) 1_000L else 1_500L
+                val intervalMs = if (lastSuccessfulSyncMillis == 0L) 700L else 1_000L
                 delay(intervalMs)
+            }
+        }
+    }
+
+    /**
+     * Applies fresh district-level air-raid alerts parsed from real Telegram monitoring posts
+     * seconds before the official REST API updates. Promotes seamlessly to authoritative once
+     * the API confirms without double-firing the siren, and expires after 45s if unconfirmed.
+     */
+    suspend fun applyEarlyTelegramAlertHints(events: List<ParsedAlertEvent>) {
+        if (events.isEmpty()) return
+        mutex.withLock {
+            val now = System.currentTimeMillis()
+            val prevMap = _alerts.value
+            val nextMap = LinkedHashMap(prevMap)
+            var changed = false
+            for (ev in events) {
+                if (!ev.isStart) continue
+                if (isStandingAlertRegion(ev.regionKey, ev.oblastId)) continue
+                val existing = nextMap[ev.regionKey]
+                if (existing?.manualOverride == true) continue
+                if (existing?.active == true) continue
+                nextMap[ev.regionKey] = ActiveRegionAlertRecord(
+                    regionKey = ev.regionKey,
+                    regionKind = ev.regionKind,
+                    regionName = ev.regionName,
+                    oblastId = ev.oblastId,
+                    raionId = ev.raionId,
+                    active = true,
+                    alertLevel = ev.alertLevel,
+                    startedAtMillis = ev.publishedAtMillis.coerceAtMost(now),
+                    endedAtMillis = null,
+                    sourceChannel = EARLY_SOURCE_CHANNEL,
+                    messageText = if (ev.alertLevel == AirAlertLevel.YELLOW) {
+                        "Ранній сигнал TG (жовтий рівень): ${ev.regionName}"
+                    } else {
+                        "Ранній сигнал TG (тривога): ${ev.regionName}"
+                    },
+                    publishedAtMillis = ev.publishedAtMillis,
+                    receivedAtMillis = now,
+                    latencyMs = (now - ev.publishedAtMillis).coerceAtLeast(0L),
+                    manualOverride = false,
+                    updatedByName = "Ранній сигнал TG"
+                )
+                changed = true
+            }
+            if (changed) {
+                _alerts.value = nextMap
+                if (hasAlertBaseline) {
+                    dispatchAudioForTransitions(prevMap, nextMap)
+                }
+                refreshHealthState(
+                    isConnected = true,
+                    sourceLabel = "Ранній сигнал TG + API (1с)",
+                    error = null
+                )
             }
         }
     }
@@ -384,19 +476,24 @@ class AirAlertController(
         // Anti-flap reconciliation: never instantly clear standing alerts (Luhansk/Crimea) or transient API blips
         prevMap.forEach { (k, prev) ->
             if (prev.active && !prev.manualOverride && k !in activeKeys) {
-                val firstMissing = missingSinceByKey.getOrPut(k) { now }
-                val polls = (missingPollsByKey[k] ?: 0) + 1
-                missingPollsByKey[k] = polls
-                val missingDurMs = (now - firstMissing).coerceAtLeast(0L)
-                val suppress = shouldSuppressAutoClear(
-                    regionKey = k,
-                    oblastId = prev.oblastId,
-                    isAuthoritativeSource = isAuthoritativeSource,
-                    sourceSwitched = inSourceSwitchWindow,
-                    missingDurationMs = missingDurMs,
-                    consecutiveMissingPolls = polls
-                )
-                if (suppress) return@forEach
+                // Early TG pre-alerts expire automatically after 45s if official API does not confirm them
+                if (prev.sourceChannel == EARLY_SOURCE_CHANNEL) {
+                    if ((now - prev.receivedAtMillis) < EARLY_ALERT_TTL_MS) return@forEach
+                } else {
+                    val firstMissing = missingSinceByKey.getOrPut(k) { now }
+                    val polls = (missingPollsByKey[k] ?: 0) + 1
+                    missingPollsByKey[k] = polls
+                    val missingDurMs = (now - firstMissing).coerceAtLeast(0L)
+                    val suppress = shouldSuppressAutoClear(
+                        regionKey = k,
+                        oblastId = prev.oblastId,
+                        isAuthoritativeSource = isAuthoritativeSource,
+                        sourceSwitched = inSourceSwitchWindow,
+                        missingDurationMs = missingDurMs,
+                        consecutiveMissingPolls = polls
+                    )
+                    if (suppress) return@forEach
+                }
 
                 missingSinceByKey.remove(k)
                 missingPollsByKey.remove(k)

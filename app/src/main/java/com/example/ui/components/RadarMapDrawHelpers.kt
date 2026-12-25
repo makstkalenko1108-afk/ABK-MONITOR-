@@ -205,87 +205,30 @@ internal fun projectCoordinate(origin: LatLon, headingDeg: Float, distanceKm: Do
 internal fun computeTargetMotionState(
     target: RadarTarget,
     @Suppress("UNUSED_PARAMETER") globalMotionPhase: Float,
-    animate: Boolean,
+    @Suppress("UNUSED_PARAMETER") animate: Boolean,
     nowMillis: Long = System.currentTimeMillis()
 ): TargetMotionState {
     val heading = target.headingDegrees
-    if (!animate ||
-        target.isDowned ||
-        target.isFalling ||
-        target.status == TrackStatus.STALE ||
-        target.threatType == ThreatType.ALL_CLEAR ||
-        target.threatType == ThreatType.AIR_ALERT ||
-        target.threatType == ThreatType.INFO ||
-        heading == null
-    ) {
-        return TargetMotionState(
-            coord = target.coordinate,
-            headingDeg = heading,
-            opacity = 1f
-        )
-    }
-
     val elapsedMs = (nowMillis - target.lastSeenMillis).coerceAtLeast(0L)
-    val uncertaintyKm = if (elapsedMs >= TrackingConfig.EXTRAPOLATION_START_AFTER_MS) {
-        val cappedMinutes = min(elapsedMs, TrackingConfig.EXTRAPOLATION_MAX_AGE_MS) / 60_000.0
-        TrackingConfig.UNCERTAINTY_BASE_KM + cappedMinutes * TrackingConfig.UNCERTAINTY_GROWTH_KM_PER_MIN
-    } else {
-        0.0
-    }
+    val isUnknownPos = !target.isDowned &&
+        !target.isFalling &&
+        target.status != TrackStatus.STALE &&
+        target.threatType != ThreatType.ALL_CLEAR &&
+        target.threatType != ThreatType.AIR_ALERT &&
+        target.threatType != ThreatType.INFO &&
+        elapsedMs > TrackingConfig.EXTRAPOLATION_MAX_AGE_MS
 
-    if (elapsedMs > TrackingConfig.EXTRAPOLATION_MAX_AGE_MS) {
-        return TargetMotionState(
-            coord = target.coordinate,
-            headingDeg = heading,
-            opacity = 1f,
-            isExtrapolated = true,
-            isDashedExtrapolated = true,
-            uncertaintyRadiusKm = uncertaintyKm,
-            isUnknownPosition = true
-        )
-    }
-
-    if (elapsedMs < TrackingConfig.EXTRAPOLATION_START_AFTER_MS) {
-        return TargetMotionState(coord = target.coordinate, headingDeg = heading, opacity = 1f)
-    }
-
-    val rawSpeed = if (target.calculatedSpeedKmh > 0) {
-        target.calculatedSpeedKmh.toDouble()
-    } else {
-        TrackingConfig.defaultCruiseSpeedKmh(target.threatType, target.isReactiveUav).toDouble()
-    }
-    val speedKmh = rawSpeed.coerceAtMost(
-        TrackingConfig.maxTrackSpeedKmh(target.threatType, target.isReactiveUav, target.isHighSpeed)
-    )
-    val extraHours = (elapsedMs - TrackingConfig.EXTRAPOLATION_START_AFTER_MS) / 3_600_000.0
-    val rawDistanceKm = speedKmh * extraHours
-    var candidate = projectCoordinate(target.coordinate, heading, rawDistanceKm)
-    var exitedBorder = false
-    if (!UkrainianHighwaysData.isInsideUkraineBounds(candidate)) {
-        exitedBorder = true
-        var lo = 0.0
-        var hi = rawDistanceKm
-        repeat(7) {
-            val mid = (lo + hi) * 0.5
-            val probe = projectCoordinate(target.coordinate, heading, mid)
-            if (UkrainianHighwaysData.isInsideUkraineBounds(probe)) {
-                lo = mid
-            } else {
-                hi = mid
-            }
-        }
-        candidate = projectCoordinate(target.coordinate, heading, lo)
-    }
-
+    // Targets always stay anchored strictly at their real reported coordinate —
+    // never projected/moved across Ukraine by dead-reckoning timers.
     return TargetMotionState(
-        coord = candidate,
+        coord = target.coordinate,
         headingDeg = heading,
         opacity = 1f,
-        isExtrapolated = true,
-        isDashedExtrapolated = elapsedMs >= TrackingConfig.EXTRAPOLATION_DASHED_AFTER_MS,
-        uncertaintyRadiusKm = uncertaintyKm,
-        isUnknownPosition = false,
-        exitedBorder = exitedBorder
+        isExtrapolated = false,
+        isDashedExtrapolated = false,
+        uncertaintyRadiusKm = 0.0,
+        isUnknownPosition = isUnknownPos,
+        exitedBorder = false
     )
 }
 

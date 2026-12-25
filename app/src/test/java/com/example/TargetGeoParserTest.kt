@@ -1399,12 +1399,12 @@ class TargetGeoParserTest {
             calculatedSpeedKmh = 180
         )
 
-        val activeExtra = computeTargetMotionState(target, 0f, animate = true, nowMillis = now)
-        assertTrue(activeExtra.isExtrapolated)
-        assertTrue(activeExtra.isDashedExtrapolated)
-        assertFalse(activeExtra.isUnknownPosition)
-        assertTrue(activeExtra.uncertaintyRadiusKm > TrackingConfig.UNCERTAINTY_BASE_KM)
-        assertTrue("Target moving west should decrease longitude", activeExtra.coord.lon < target.coordinate.lon)
+        val activePinned = computeTargetMotionState(target, 0f, animate = true, nowMillis = now)
+        assertFalse(activePinned.isExtrapolated)
+        assertFalse(activePinned.isDashedExtrapolated)
+        assertFalse(activePinned.isUnknownPosition)
+        assertEquals(target.coordinate, activePinned.coord)
+        assertEquals(target.headingDegrees, activePinned.headingDeg)
 
         val fallingStopped = computeTargetMotionState(
             target.copy(isFalling = true),
@@ -1422,6 +1422,7 @@ class TargetGeoParserTest {
             nowMillis = now
         )
         assertTrue(unknownOld.isUnknownPosition)
+        assertEquals(target.coordinate, unknownOld.coord)
 
         val borderTarget = target.copy(
             coordinate = LatLon(51.45, 23.68),
@@ -1429,9 +1430,9 @@ class TargetGeoParserTest {
             calculatedSpeedKmh = 600,
             lastSeenMillis = now - 300_000L
         )
-        val clamped = computeTargetMotionState(borderTarget, 0f, animate = true, nowMillis = now)
-        assertTrue(clamped.exitedBorder)
-        assertTrue(UkrainianHighwaysData.isInsideUkraineBounds(clamped.coord))
+        val borderPinned = computeTargetMotionState(borderTarget, 0f, animate = true, nowMillis = now)
+        assertEquals(borderTarget.coordinate, borderPinned.coord)
+        assertTrue(UkrainianHighwaysData.isInsideUkraineBounds(borderPinned.coord))
     }
 
     @Test

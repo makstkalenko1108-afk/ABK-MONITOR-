@@ -1,6 +1,7 @@
 <resources>
     <string name="app_name">ABK_MONITOR</string>
     <string name="nav_radar">Радар</string>
+    <string name="nav_warnings">Поперед.</string>
     <string name="nav_feed">Стрічка</string>
     <string name="nav_chat">Чат</string>
     <string name="nav_channels">Канали</string>

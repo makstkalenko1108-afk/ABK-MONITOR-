@@ -144,6 +144,7 @@ class RadarSettingsStore(private val context: Context) {
         val AIR_ALERT_LAST_SYNC_MS = longPreferencesKey("air_alert_last_sync_ms")
         val MIGRATED_ALERT_FILLS_ON_V9 = booleanPreferencesKey("migrated_alert_fills_on_v9")
         val MIGRATED_INSTANT_SYNC_V10 = booleanPreferencesKey("migrated_instant_sync_v10")
+        val MIGRATED_BUILDINGS_DEFAULT_V11 = booleanPreferencesKey("migrated_buildings_default_v11")
     }
 
     val settingsFlow: Flow<RadarSettings> = context.radarDataStore.data.map { prefs ->
@@ -224,7 +225,11 @@ class RadarSettingsStore(private val context: Context) {
             targetRetentionMinutes = if (realisticWhiteV8) (prefs[Keys.RETENTION_MINUTES] ?: 60) else 60,
             vibrateOnWatchlistThreat = prefs[Keys.VIBRATE_WATCHLIST] ?: true,
             targetScale = (prefs[Keys.TARGET_SCALE] ?: 1.25f).coerceIn(0.8f, 2.2f),
-            animateTargetMotion = prefs[Keys.ANIMATE_TARGET_MOTION] ?: true,
+            animateTargetMotion = if (prefs[Keys.MIGRATED_BUILDINGS_DEFAULT_V11] == true) {
+                prefs[Keys.ANIMATE_TARGET_MOTION] ?: false
+            } else {
+                false
+            },
             homeLocation = homeLocation,
             customAlertRadiusKm = (prefs[Keys.CUSTOM_ALERT_RADIUS_KM] ?: 35).coerceIn(10, 120),
             savedPlaces = savedPlaces,
@@ -246,8 +251,16 @@ class RadarSettingsStore(private val context: Context) {
             } ?: com.example.data.model.AdminTargetConfig(),
             onlyMyRegionsFilter = prefs[Keys.ONLY_MY_REGIONS_FILTER] ?: false,
             layers = MapLayersConfig(
-                showOsmBaseMap = if (bordersOnlyV7) (prefs[Keys.LAYER_OSM_BASEMAP] ?: false) else false,
-                showSatelliteBase = prefs[Keys.LAYER_SATELLITE_BASE] ?: false,
+                showOsmBaseMap = if (prefs[Keys.MIGRATED_BUILDINGS_DEFAULT_V11] == true) {
+                    prefs[Keys.LAYER_OSM_BASEMAP] ?: true
+                } else {
+                    true
+                },
+                showSatelliteBase = if (prefs[Keys.MIGRATED_BUILDINGS_DEFAULT_V11] == true) {
+                    prefs[Keys.LAYER_SATELLITE_BASE] ?: false
+                } else {
+                    false
+                },
                 showNationalBorder = prefs[Keys.LAYER_NATIONAL] ?: true,
                 showOblastBorders = prefs[Keys.LAYER_OBLASTS] ?: true,
                 showRaionBorders = prefs[Keys.LAYER_RAIONS] ?: true,
@@ -605,7 +618,7 @@ class RadarSettingsStore(private val context: Context) {
             } ?: MapThemeMode.DARK_TACTICAL
             val isLight = prefs[Keys.IS_LIGHT_APP_THEME] ?: false
             val current = MapLayersConfig(
-                showOsmBaseMap = prefs[Keys.LAYER_OSM_BASEMAP] ?: false,
+                showOsmBaseMap = prefs[Keys.LAYER_OSM_BASEMAP] ?: true,
                 showSatelliteBase = prefs[Keys.LAYER_SATELLITE_BASE] ?: false,
                 showNationalBorder = prefs[Keys.LAYER_NATIONAL] ?: true,
                 showOblastBorders = prefs[Keys.LAYER_OBLASTS] ?: true,
@@ -695,6 +708,12 @@ class RadarSettingsStore(private val context: Context) {
                     prefs[Keys.REFRESH_INTERVAL] = 3
                 }
                 prefs[Keys.MIGRATED_INSTANT_SYNC_V10] = true
+            }
+            if (prefs[Keys.MIGRATED_BUILDINGS_DEFAULT_V11] != true) {
+                prefs[Keys.LAYER_OSM_BASEMAP] = true
+                prefs[Keys.LAYER_SATELLITE_BASE] = false
+                prefs[Keys.ANIMATE_TARGET_MOTION] = false
+                prefs[Keys.MIGRATED_BUILDINGS_DEFAULT_V11] = true
             }
         }
     }

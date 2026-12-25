@@ -151,6 +151,13 @@ class RadarSyncCoordinator private constructor(private val appContext: Context) 
             val now = System.currentTimeMillis()
             val filterResult = repository.filterCachedPosts(cachedPosts, channels)
             val combinedMessages = filterResult.parsedMessages
+            val earlyDistrictAlerts = com.example.alerts.AirAlertController.extractEarlyDistrictAlertEvents(
+                messages = combinedMessages,
+                nowMillis = now
+            )
+            if (earlyDistrictAlerts.isNotEmpty()) {
+                airAlertController.applyEarlyTelegramAlertHints(earlyDistrictAlerts)
+            }
             val weights = channels.associate { it.username to it.reliabilityWeight }
             val fusion = TargetGeoParser.fuseTargets(
                 messages = combinedMessages,

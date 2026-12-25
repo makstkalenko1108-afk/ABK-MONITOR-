@@ -96,6 +96,7 @@ import com.example.ui.RadarUiState
 import com.example.ui.auth.isMainAdminNickSpoof
 import com.example.ui.components.HomeLocationPickerSheet
 import com.example.ui.components.TelegramBotSyncCard
+import com.example.ui.i18n.tr
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.RadarAmber
 import com.example.ui.theme.RadarBorderSubtle
@@ -219,9 +220,17 @@ fun SettingsScreen(
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("Налаштування ABK_MONITOR", style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
         Text(
-            text = "Локація, мульти-точки фільтрації, тема мапи, мова та аудіо-профілі",
+            text = tr("Налаштування ABK_MONITOR", "Настройки ABK_MONITOR", "ABK_MONITOR Settings"),
+            style = MaterialTheme.typography.headlineSmall,
+            color = TextPrimary
+        )
+        Text(
+            text = tr(
+                "Локація, мульти-точки фільтрації, тема мапи, мова та аудіо-профілі",
+                "Локация, мульти-точки фильтрации, тема карты, язык и аудио-профили",
+                "Location, filter zones, map theme, language, and audio profiles"
+            ),
             style = MaterialTheme.typography.bodySmall,
             color = TextSecondary
         )
@@ -240,7 +249,7 @@ fun SettingsScreen(
 
         // 00. Chat Nickname Card (with strict main admin anti-spoofing guard)
         SettingsCard(
-            title = "Нік у чаті (без авторизації)",
+            title = tr("Нік у чаті (без авторизації)", "Ник в чате (без авторизации)", "Chat nickname (no sign-in)"),
             icon = Icons.Default.Person
         ) {
             Text(
@@ -305,7 +314,7 @@ fun SettingsScreen(
 
         // 0. My Location & Corridor Alert Scope Card
         SettingsCard(
-            title = "Моя локація та фільтрація загроз",
+            title = tr("Моя локація та фільтрація загроз", "Моя локация и фильтрация угроз", "My location & threat filtering"),
             icon = Icons.Default.Home
         ) {
             Surface(
@@ -479,7 +488,7 @@ fun SettingsScreen(
 
         // Theme, Economy & Language Card
         SettingsCard(
-            title = "Тема мапи, економія та мова",
+            title = tr("Тема мапи, економія та мова", "Тема карты, экономия и язык", "Map theme, economy & language"),
             icon = Icons.Default.Palette
         ) {
             Text("Вигляд мапи", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
@@ -574,7 +583,11 @@ fun SettingsScreen(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.Language, contentDescription = null, tint = RadarCyan, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Мова інтерфейсу", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                Text(
+                    text = tr("Мова інтерфейсу", "Язык интерфейса", "Interface language"),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = TextPrimary
+                )
             }
             Spacer(modifier = Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -597,7 +610,7 @@ fun SettingsScreen(
 
         // 0b. Target Size & Motion Display Card
         SettingsCard(
-            title = "Відображення цілей на мапі",
+            title = tr("Відображення цілей на мапі", "Отображение целей на карте", "Target display on map"),
             icon = Icons.Default.Radar
         ) {
             Row(
@@ -664,7 +677,7 @@ fun SettingsScreen(
 
         // 1. Audio Alerts & Notification Triggers
         SettingsCard(
-            title = "Звукові сповіщення та пуші",
+            title = tr("Звукові сповіщення та пуші", "Звуковые оповещения и пуши", "Sound alerts & notifications"),
             icon = Icons.Default.NotificationsActive
         ) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotifPermission) {
@@ -1133,7 +1146,7 @@ fun SettingsScreen(
 
         // 2. Refresh & Retention
         SettingsCard(
-            title = "Опитування каналів і час життя цілей",
+            title = tr("Опитування каналів і час життя цілей", "Опрос каналов и время жизни целей", "Channel polling & target lifetime"),
             icon = Icons.Default.Tune
         ) {
             Text("Інтервал автооновлення", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
@@ -1200,7 +1213,7 @@ fun SettingsScreen(
 
         // 3. HUD Branding
         SettingsCard(
-            title = "Назва HUD",
+            title = tr("Назва HUD", "Название HUD", "HUD Title"),
             icon = Icons.Default.Settings
         ) {
             OutlinedTextField(
@@ -1224,7 +1237,7 @@ fun SettingsScreen(
 
         // 4. Backup JSON
         SettingsCard(
-            title = "Резервна копія каналів",
+            title = tr("Резервна копія каналів", "Резервная копия каналов", "Channel backup"),
             icon = Icons.Default.Share
         ) {
             Text(
@@ -1259,7 +1272,7 @@ fun SettingsScreen(
 
         // 5. Disclaimer, Privacy & Attribution
         SettingsCard(
-            title = "Інформація, конфіденційність та джерела",
+            title = tr("Інформація, конфіденційність та джерела", "Информация, конфиденциальность и источники", "About, privacy & sources"),
             icon = Icons.Default.Shield
         ) {
             Text(

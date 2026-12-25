@@ -51,8 +51,8 @@ class LiveAlertsFetcher(
         private const val ALERTS_IN_UA_URL = "https://api.alerts.in.ua/v1/alerts/active.json"
         private const val UBILLING_RAW_URL = "https://ubilling.net.ua/aerialalerts/?source=ual&raw"
         private const val UBILLING_STATES_URL = "https://ubilling.net.ua/aerialalerts/"
-        private const val MIN_ALERTS_IN_UA_INTERVAL_MS = 1_500L
-        private const val MIN_FALLBACK_INTERVAL_MS = 1_500L
+        private const val MIN_ALERTS_IN_UA_INTERVAL_MS = 1_000L
+        private const val MIN_FALLBACK_INTERVAL_MS = 1_000L
 
         private val parserJson = Json { ignoreUnknownKeys = true; isLenient = true }
 

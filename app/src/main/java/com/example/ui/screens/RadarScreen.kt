@@ -127,6 +127,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.R
+import com.example.ui.components.TacticalGlassIconButton
+import com.example.ui.components.TacticalGlassPillSurface
 import com.example.data.geo.CityBoundary
 import com.example.data.geo.GeoMath
 import com.example.data.geo.LatLon
@@ -1114,30 +1116,29 @@ fun RadarScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
 
-                        Surface(
-                            color = TacticalPanelBg,
-                            shape = RoundedCornerShape(999.dp),
-                            border = BorderStroke(1.dp, RadarBorderSubtle),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(999.dp))
-                                .clickable(onClick = onOpenAnalytics)
-                                .testTag("open_analytics_button")
+                        TacticalGlassPillSurface(
+                            accent = RadarCyan,
+                            cornerRadius = 999.dp,
+                            glow = true,
+                            onClick = onOpenAnalytics,
+                            testTag = "open_analytics_button",
+                            modifier = Modifier.minimumInteractiveComponentSize()
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Analytics,
                                     contentDescription = "Аналітика та теплова карта",
                                     tint = RadarCyan,
-                                    modifier = Modifier.size(14.dp)
+                                    modifier = Modifier.size(15.dp)
                                 )
                                 Text(
                                     text = "Аналітика",
                                     style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = TextPrimary
                                 )
                             }
@@ -1397,15 +1398,14 @@ fun RadarScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Bottom
             ) {
-                // Bottom-Left: єТривога-style (+ / - pill) + Center / Home circles
+                // Bottom-Left: Glassmorphic Zoom Pill (+ / -) + Compass / GPS / Center / Home circles
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(9.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Surface(
-                        color = TacticalPanelBg,
-                        shape = RoundedCornerShape(24.dp),
-                        border = BorderStroke(1.dp, RadarBorderSubtle)
+                    TacticalGlassPillSurface(
+                        accent = RadarAmber,
+                        cornerRadius = 26.dp
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             IconButton(
@@ -1414,14 +1414,20 @@ fun RadarScreen(
                                     .minimumInteractiveComponentSize()
                                     .testTag("zoom_in_button")
                             ) {
-                                Icon(Icons.Default.Add, contentDescription = stringResource(R.string.action_zoom_in), tint = TextPrimary)
+                                Icon(
+                                    Icons.Default.Add,
+                                    contentDescription = stringResource(R.string.action_zoom_in),
+                                    tint = TextPrimary
+                                )
                             }
                             Text(
                                 text = String.format(Locale.US, "%.1fx", displayedZoom),
                                 style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = JetBrainsMonoFontFamily
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.Bold
                                 ),
-                                color = RadarAmber
+                                color = RadarAmber,
+                                modifier = Modifier.padding(vertical = 1.dp)
                             )
                             IconButton(
                                 onClick = { zoomTrigger = 0.72f },
@@ -1429,90 +1435,77 @@ fun RadarScreen(
                                     .minimumInteractiveComponentSize()
                                     .testTag("zoom_out_button")
                             ) {
-                                Icon(Icons.Default.Remove, contentDescription = stringResource(R.string.action_zoom_out), tint = TextPrimary)
-                            }
-                        }
-                    }
-
-                    // Compass / North Up button (rotates with map bearing, resets to 0° on tap — Idea #5)
-                    if (kotlin.math.abs(mapBearing) > 1.0f) {
-                        Surface(
-                            color = glassPanelBg,
-                            shape = CircleShape,
-                            border = BorderStroke(1.dp, cs.primary.copy(alpha = 0.72f))
-                        ) {
-                            IconButton(
-                                onClick = { resetBearingTrigger++ },
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("compass_north_up_button")
-                            ) {
                                 Icon(
-                                    imageVector = Icons.Default.Explore,
-                                    contentDescription = "Повернути на північ",
-                                    tint = cs.primary,
-                                    modifier = Modifier.graphicsLayer { rotationZ = mapBearing }
+                                    Icons.Default.Remove,
+                                    contentDescription = stringResource(R.string.action_zoom_out),
+                                    tint = TextPrimary
                                 )
                             }
                         }
                     }
 
-                    // My Location (live GPS dot with fallback to home sector — Idea #4)
-                    Surface(
-                        color = glassPanelBg,
-                        shape = CircleShape,
-                        border = BorderStroke(1.dp, if (userGpsLocation != null) cs.primary else glassBorder)
-                    ) {
-                        IconButton(
-                            onClick = { handleMyLocationTap() },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("my_location_gps_button")
+                    // Compass / North Up button
+                    if (kotlin.math.abs(mapBearing) > 1.0f) {
+                        TacticalGlassIconButton(
+                            onClick = { resetBearingTrigger++ },
+                            accent = cs.primary,
+                            active = true,
+                            testTag = "compass_north_up_button"
                         ) {
                             Icon(
-                                imageVector = Icons.Default.MyLocation,
-                                contentDescription = "Моє місцезнаходження",
-                                tint = if (userGpsLocation != null) cs.primary else onPanelPrimary
+                                imageVector = Icons.Default.Explore,
+                                contentDescription = "Повернути на північ",
+                                tint = cs.primary,
+                                modifier = Modifier.graphicsLayer { rotationZ = mapBearing }
                             )
                         }
                     }
 
-                    Surface(
-                        color = glassPanelBg,
-                        shape = CircleShape,
-                        border = BorderStroke(1.dp, glassBorder)
+                    // My Location (live GPS dot with fallback to home sector)
+                    TacticalGlassIconButton(
+                        onClick = { handleMyLocationTap() },
+                        accent = cs.primary,
+                        active = userGpsLocation != null,
+                        testTag = "my_location_gps_button"
                     ) {
-                        IconButton(
-                            onClick = onCenterMap,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("center_map_button")
-                        ) {
-                            Icon(Icons.Default.GpsFixed, contentDescription = stringResource(R.string.action_center_map), tint = onPanelPrimary)
-                        }
+                        Icon(
+                            imageVector = Icons.Default.MyLocation,
+                            contentDescription = "Моє місцезнаходження",
+                            tint = if (userGpsLocation != null) cs.primary else TextPrimary
+                        )
+                    }
+
+                    TacticalGlassIconButton(
+                        onClick = onCenterMap,
+                        accent = RadarCyan,
+                        testTag = "center_map_button"
+                    ) {
+                        Icon(
+                            Icons.Default.GpsFixed,
+                            contentDescription = stringResource(R.string.action_center_map),
+                            tint = TextPrimary
+                        )
                     }
 
                     if (home.isConfigured) {
-                        Surface(
-                            color = glassPanelBg,
-                            shape = CircleShape,
-                            border = BorderStroke(1.dp, RadarGreen.copy(alpha = 0.75f))
+                        TacticalGlassIconButton(
+                            onClick = onFocusHome,
+                            accent = RadarGreen,
+                            glow = true,
+                            testTag = "focus_home_button"
                         ) {
-                            IconButton(
-                                onClick = onFocusHome,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("focus_home_button")
-                            ) {
-                                Icon(Icons.Default.Home, contentDescription = "До мого міста", tint = RadarGreen)
-                            }
+                            Icon(
+                                Icons.Default.Home,
+                                contentDescription = "До мого міста",
+                                tint = RadarGreen
+                            )
                         }
                     }
                 }
 
-                // Bottom-Right: Active Threats Drawer, 1-Tap Map Theme, Search + Київ focus
+                // Bottom-Right: Glowing Threats Counter, Ruler, Search, Summary, Kyiv focus
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(9.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     val hasBallistic = uiState.allTargets.any { it.threatType == ThreatType.BALLISTIC }
@@ -1521,22 +1514,18 @@ fun RadarScreen(
                         uiState.totalTargetUnits > 0 -> ThreatUavAmber
                         else -> RadarCyan
                     }
-                    Surface(
-                        color = TacticalPanelBg,
-                        shape = RoundedCornerShape(24.dp),
-                        border = BorderStroke(
-                            1.dp,
-                            if (uiState.totalTargetUnits > 0) drawerAccent.copy(alpha = 0.72f) else RadarBorderSubtle
-                        ),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(24.dp))
-                            .clickable { showThreatsSheet = true }
-                            .testTag("active_targets_drawer_button")
+                    TacticalGlassPillSurface(
+                        accent = drawerAccent,
+                        active = uiState.totalTargetUnits > 0,
+                        glow = uiState.totalTargetUnits > 0,
+                        cornerRadius = 26.dp,
+                        onClick = { showThreatsSheet = true },
+                        testTag = "active_targets_drawer_button"
                     ) {
                         Column(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
@@ -1544,7 +1533,7 @@ fun RadarScreen(
                                 imageVector = Icons.Default.Radar,
                                 contentDescription = "Список активних цілей та тривог",
                                 tint = drawerAccent,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(21.dp)
                             )
                             Text(
                                 text = "${uiState.totalTargetUnits}",
@@ -1557,88 +1546,63 @@ fun RadarScreen(
                         }
                     }
 
-                    Surface(
-                        color = if (isRulerActive) RadarCyan.copy(alpha = 0.22f) else TacticalPanelBg,
-                        shape = CircleShape,
-                        border = BorderStroke(1.dp, if (isRulerActive) RadarCyan else RadarBorderSubtle)
+                    TacticalGlassIconButton(
+                        onClick = {
+                            if (isRulerActive) {
+                                isRulerActive = false
+                                rulerPointA = null
+                                rulerPointB = null
+                            } else {
+                                isRulerActive = true
+                            }
+                        },
+                        accent = RadarCyan,
+                        active = isRulerActive,
+                        testTag = "pvo_ruler_toggle_button"
                     ) {
-                        IconButton(
-                            onClick = {
-                                if (isRulerActive) {
-                                    isRulerActive = false
-                                    rulerPointA = null
-                                    rulerPointB = null
-                                } else {
-                                    isRulerActive = true
-                                }
-                            },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("pvo_ruler_toggle_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Straighten,
-                                contentDescription = "Тактична лінійка ППО (відстань та азимут)",
-                                tint = if (isRulerActive) RadarCyan else TextPrimary
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Default.Straighten,
+                            contentDescription = "Тактична лінійка ППО (відстань та азимут)",
+                            tint = if (isRulerActive) RadarCyan else TextPrimary
+                        )
                     }
 
-                    Surface(
-                        color = TacticalPanelBg,
-                        shape = CircleShape,
-                        border = BorderStroke(1.dp, RadarBorderSubtle)
+                    TacticalGlassIconButton(
+                        onClick = { showMapSearch = true },
+                        accent = RadarCyan,
+                        testTag = "map_search_button"
                     ) {
-                        IconButton(
-                            onClick = { showMapSearch = true },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("map_search_button")
-                        ) {
-                            Icon(Icons.Default.Search, contentDescription = "Знайти село або місто", tint = TextPrimary)
-                        }
+                        Icon(
+                            Icons.Default.Search,
+                            contentDescription = "Знайти село або місто",
+                            tint = TextPrimary
+                        )
                     }
 
-                    // One-tap Summary button ("Зведення" — Idea #10)
-                    Surface(
-                        color = glassPanelBg,
-                        shape = CircleShape,
-                        border = BorderStroke(1.dp, glassBorder)
+                    TacticalGlassIconButton(
+                        onClick = { showSummaryDialog = true },
+                        accent = cs.primary,
+                        testTag = "summary_button"
                     ) {
-                        IconButton(
-                            onClick = { showSummaryDialog = true },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("summary_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Summarize,
-                                contentDescription = "Зведення цілей у повітрі",
-                                tint = cs.primary
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Default.Summarize,
+                            contentDescription = "Зведення цілей у повітрі",
+                            tint = cs.primary
+                        )
                     }
 
-                    Surface(
-                        color = glassPanelBg,
-                        shape = CircleShape,
-                        border = BorderStroke(1.dp, RadarAmber.copy(alpha = 0.58f)),
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable(onClick = onFocusKyiv)
-                            .testTag("kyiv_focus_button")
+                    TacticalGlassIconButton(
+                        onClick = onFocusKyiv,
+                        accent = RadarAmber,
+                        glow = true,
+                        testTag = "kyiv_focus_button"
                     ) {
-                        Box(
-                            modifier = Modifier.size(48.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "Київ",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = RadarAmber
-                            )
-                        }
+                        Text(
+                            text = "Київ",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = RadarAmber
+                        )
                     }
                 }
             }
@@ -2322,25 +2286,25 @@ private fun HudUtilityPill(
     testTag: String,
     onClick: () -> Unit
 ) {
-    Surface(
-        color = if (active) accent.copy(alpha = 0.2f) else TacticalPanelBg,
-        shape = RoundedCornerShape(999.dp),
-        border = BorderStroke(1.dp, if (active) accent else RadarBorderSubtle),
-        modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(999.dp))
-            .clickable(onClick = onClick)
-            .testTag(testTag)
+    TacticalGlassPillSurface(
+        accent = accent,
+        active = active,
+        glow = active,
+        cornerRadius = 999.dp,
+        onClick = onClick,
+        testTag = testTag,
+        modifier = Modifier.minimumInteractiveComponentSize()
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            Icon(icon, contentDescription = label, tint = accent, modifier = Modifier.size(13.dp))
+            Icon(icon, contentDescription = label, tint = if (active) accent else accent.copy(alpha = 0.9f), modifier = Modifier.size(14.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                 color = if (active) TextPrimary else TextSecondary
             )
         }
@@ -2681,20 +2645,14 @@ private fun HudCircleAction(
     testTag: String,
     content: @Composable () -> Unit
 ) {
-    IconButton(
+    TacticalGlassIconButton(
         onClick = onClick,
-        modifier = Modifier.testTag(testTag)
+        accent = RadarAmber,
+        active = active,
+        size = 42.dp,
+        testTag = testTag
     ) {
-        Surface(
-            color = if (active) RadarAmber.copy(alpha = 0.22f) else RadarSurfaceHighlight.copy(alpha = 0.78f),
-            shape = CircleShape,
-            border = BorderStroke(1.dp, if (active) RadarAmber else RadarBorderSubtle),
-            modifier = Modifier.size(38.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                content()
-            }
-        }
+        content()
     }
 }
 

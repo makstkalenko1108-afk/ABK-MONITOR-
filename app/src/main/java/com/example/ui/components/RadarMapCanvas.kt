@@ -2176,57 +2176,10 @@ fun RadarMapCanvas(
                         val isSelected = target.id == selectedTargetId
                         val motionState = computeTargetMotionState(target, activeMotion, animateTargetMotion, nowDrawMillis)
                         motionStates[i] = motionState
-                        val rawDisplay = motionState.coord
-                        val prevCoord = prevCoordByTrack[pt.stableTrackKey]
-
-                        val tuning = TargetFlightPhysics.defaultTuning(
-                            threatType = target.threatType,
-                            isReactiveFlag = target.isReactiveUav,
-                            speedOverrides = targetSpeedsByType
-                        )
-                        // Great-circle + type-dependent fly-around turn arc between prevCoord and latest display
-                        val flyProgress = when (target.motionCue) {
-                            MotionCue.NEXT_CITY_FLY_FIRST -> easeOutCubic((glideT / 0.80f).coerceIn(0f, 1f))
-                            MotionCue.TOWARD_ARROW_FIRST -> easeOutCubic(((glideT - 0.30f) / 0.70f).coerceIn(0f, 1f))
-                            else -> glideT
-                        }
-                        val smoothCoord = if (flyProgress < 0.999f && prevCoord != null) {
-                            val gcPoint = TargetFlightPhysics.greatCircleInterpolate(
-                                prevCoord,
-                                rawDisplay,
-                                flyProgress.toDouble()
-                            )
-                            val arcOffset = TargetFlightPhysics.computeTurnArcOffsetFactor(
-                                prevHeadingByTrack[pt.stableTrackKey],
-                                target.headingDegrees,
-                                tuning.turnRadiusKm
-                            )
-                            if (arcOffset > 0.005 && animationQuality == AnimationQuality.FULL) {
-                                val dLat = rawDisplay.lat - prevCoord.lat
-                                val dLon = rawDisplay.lon - prevCoord.lon
-                                val sign = if (i % 2 == 0) arcOffset else -arcOffset
-                                val arcBell = sin(flyProgress.toDouble() * PI)
-                                LatLon(
-                                    lat = gcPoint.lat - dLon * sign * arcBell,
-                                    lon = gcPoint.lon + dLat * sign * arcBell
-                                )
-                            } else {
-                                gcPoint
-                            }
-                        } else {
-                            rawDisplay
-                        }
-                        val orbitState = if (target.isCircling && !target.isDowned && animationQuality != AnimationQuality.OFF) {
-                            com.example.data.geo.TargetAccuracyEngine.computeOrbitState(
-                                center = target.coordinate,
-                                radiusKm = target.precisionRadiusKm.coerceIn(2.5, 10.0),
-                                nowMillis = nowDrawMillis,
-                                periodSeconds = 30.0
-                            )
-                        } else null
-                        val finalCoord = orbitState?.coord ?: smoothCoord
+                        // Targets remain pinned precisely at their reported coordinates (no gliding/drifting across Ukraine)
+                        val smoothCoord = target.coordinate
+                        val finalCoord = smoothCoord
                         val pos = screenOfDouble(finalCoord)
-                        // Record exact live animated screen position so tapping a far-flying target always opens its card
                         renderedTargetPositions[pt.stableTrackKey] = pos
 
                         // Render Ballistic Launcher Vehicle (ОТРК TEL) at launch origin; draw full launch arc ONLY on tap

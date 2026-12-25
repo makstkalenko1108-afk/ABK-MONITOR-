@@ -547,7 +547,7 @@ data class RaionStatus(
 )
 
 data class MapLayersConfig(
-    val showOsmBaseMap: Boolean = false,
+    val showOsmBaseMap: Boolean = true,
     val showSatelliteBase: Boolean = false,
     val showNationalBorder: Boolean = true,
     val showOblastBorders: Boolean = true,
@@ -637,7 +637,7 @@ data class RadarSettings(
     val targetRetentionMinutes: Int = 60,
     val vibrateOnWatchlistThreat: Boolean = true,
     val targetScale: Float = 1.25f,
-    val animateTargetMotion: Boolean = true,
+    val animateTargetMotion: Boolean = false,
     val homeLocation: HomeLocation = HomeLocation(),
     val customAlertRadiusKm: Int = 35,
     val savedPlaces: List<SavedPlace> = emptyList(),

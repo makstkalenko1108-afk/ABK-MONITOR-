@@ -1,6 +1,7 @@
 package com.example
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.RssFeed
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.DynamicFeed
 import androidx.compose.material.icons.outlined.Forum
@@ -36,6 +38,7 @@ import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.Radar
 import androidx.compose.material.icons.outlined.RssFeed
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.HorizontalDivider
@@ -54,9 +57,12 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,6 +76,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -95,11 +102,15 @@ import com.example.ui.screens.AnalyticsScreen
 import com.example.ui.screens.ChannelsScreen
 import com.example.ui.screens.ChatScreen
 import com.example.ui.screens.FeedScreen
+import com.example.data.alerts.WarningsParser
 import com.example.data.firebase.UserRoleKind
+import com.example.ui.i18n.LocalAppLanguage
+import com.example.ui.i18n.toLocale
 import com.example.ui.screens.AdminConsoleScreen
 import com.example.ui.screens.RadarScreen
 import com.example.ui.screens.RegionsScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.WarningsScreen
 import com.example.ui.theme.RadarAmber
 import com.example.ui.theme.RadarAmberDim
 import com.example.ui.theme.RadarBorderBright
@@ -114,8 +125,10 @@ import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.ThreatBallisticRed
 import kotlinx.serialization.Serializable
+import java.util.Locale
 
 @Serializable data object RouteRadar
+@Serializable data object RouteWarnings
 @Serializable data object RouteFeed
 @Serializable data object RouteChat
 @Serializable data object RouteChannels
@@ -143,13 +156,38 @@ class MainActivity : ComponentActivity() {
         setContent {
             val sharedVm: RadarViewModel = viewModel()
             val appState by sharedVm.uiState.collectAsStateWithLifecycle()
-            SkyRadarTheme(isLightTheme = appState.settings.isLightAppTheme) {
-                SkyRadarApp(
-                    viewModel = sharedVm,
-                    initialDeepLinkLat = initialLat,
-                    initialDeepLinkLon = initialLon,
-                    initialDeepLinkZoom = initialZoom
-                )
+            val appLanguage = appState.settings.appLanguage
+            val baseConfig = LocalConfiguration.current
+            val activityContext = LocalContext.current
+            val localizedConfig = remember(baseConfig, appLanguage) {
+                Configuration(baseConfig).apply {
+                    setLocale(appLanguage.toLocale())
+                }
+            }
+            SideEffect {
+                val targetLocale = appLanguage.toLocale()
+                Locale.setDefault(targetLocale)
+                @Suppress("DEPRECATION")
+                runCatching {
+                    val res = activityContext.resources
+                    val updated = Configuration(res.configuration).apply { setLocale(targetLocale) }
+                    res.updateConfiguration(updated, res.displayMetrics)
+                }
+            }
+            CompositionLocalProvider(
+                LocalAppLanguage provides appLanguage,
+                LocalConfiguration provides localizedConfig
+            ) {
+                key(appLanguage) {
+                    SkyRadarTheme(isLightTheme = appState.settings.isLightAppTheme) {
+                        SkyRadarApp(
+                            viewModel = sharedVm,
+                            initialDeepLinkLat = initialLat,
+                            initialDeepLinkLon = initialLon,
+                            initialDeepLinkZoom = initialZoom
+                        )
+                    }
+                }
             }
         }
     }
@@ -195,6 +233,7 @@ fun SkyRadarApp(
     LaunchedEffect(currentDestination) {
         val screenName = when {
             currentDestination?.hasRoute(RouteRadar::class) == true -> "radar"
+            currentDestination?.hasRoute(RouteWarnings::class) == true -> "warnings"
             currentDestination?.hasRoute(RouteFeed::class) == true -> "feed"
             currentDestination?.hasRoute(RouteChat::class) == true -> "chat"
             currentDestination?.hasRoute(RouteRegions::class) == true -> "regions"
@@ -223,6 +262,7 @@ fun SkyRadarApp(
     val tabs = remember(isSuperadmin) {
         buildList {
             add(NavTabItem(RouteRadar, R.string.nav_radar, Icons.Filled.Radar, Icons.Outlined.Radar, "nav_radar"))
+            add(NavTabItem(RouteWarnings, R.string.nav_warnings, Icons.Filled.WarningAmber, Icons.Outlined.WarningAmber, "nav_warnings"))
             add(NavTabItem(RouteFeed, R.string.nav_feed, Icons.Filled.DynamicFeed, Icons.Outlined.DynamicFeed, "nav_feed"))
             add(NavTabItem(RouteChat, R.string.nav_chat, Icons.Filled.Forum, Icons.Outlined.Forum, "nav_chat"))
             add(NavTabItem(RouteRegions, R.string.nav_regions, Icons.Filled.Map, Icons.Outlined.Map, "nav_regions"))
@@ -257,6 +297,10 @@ fun SkyRadarApp(
         } else {
             uiState.totalTargetUnits
         }
+    }
+    val currentLanguage = LocalAppLanguage.current
+    val warningsBadgeCount = remember(uiState.parsedMessages, currentLanguage) {
+        WarningsParser.extractWarningsFromMessages(uiState.parsedMessages, currentLanguage).size
     }
 
     val isOnSecondaryScreen = currentDestination != null && currentDestination.hasRoute(RouteRadar::class) == false
@@ -327,6 +371,7 @@ fun SkyRadarApp(
                                         uiState.pendingMapReportsCount
                                     val badgeCount = when (tab.route) {
                                         RouteRadar -> radarBadgeCount
+                                        RouteWarnings -> warningsBadgeCount
                                         RouteAdmin -> adminBadgeCount
                                         else -> 0
                                     }
@@ -344,8 +389,8 @@ fun SkyRadarApp(
                                             Text(
                                                 text = stringResource(tab.labelRes),
                                                 style = MaterialTheme.typography.labelSmall.copy(
-                                                    fontSize = 9.sp,
-                                                    letterSpacing = 0.sp
+                                                    fontSize = 8.sp,
+                                                    letterSpacing = (-0.1).sp
                                                 ),
                                                 softWrap = false,
                                                 maxLines = 1,
@@ -385,6 +430,7 @@ fun SkyRadarApp(
                                 uiState.pendingMapReportsCount
                             val badgeCount = when (tab.route) {
                                 RouteRadar -> radarBadgeCount
+                                RouteWarnings -> warningsBadgeCount
                                 RouteAdmin -> adminBadgeCount
                                 else -> 0
                             }
@@ -513,6 +559,12 @@ fun SkyRadarApp(
                                 onManualSetRegionAlert = { key, kind, name, obId, rId, active ->
                                     viewModel.manualSetRegionAlert(key, kind, name, obId, rId, active)
                                 }
+                            )
+                        }
+                        composable<RouteWarnings> {
+                            WarningsScreen(
+                                uiState = uiState,
+                                onRefresh = { viewModel.refreshNow() }
                             )
                         }
                         composable<RouteFeed> {

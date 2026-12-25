@@ -133,4 +133,111 @@ class TelegramBotSyncAndBuildingsMapTest {
         assertEquals(35, decoded.customAlertRadiusKm)
         assertEquals(3, decoded.refreshIntervalSeconds)
     }
+
+    @Test
+    fun targetsStayPinnedToReportedCoordinateWithoutDrift() {
+        val now = 1_735_000_600_000L
+        val origin = com.example.data.geo.LatLon(50.4501, 30.5234)
+        val target = com.example.data.model.RadarTarget(
+            id = "t_pin",
+            threatType = com.example.data.model.ThreatType.CRUISE_MISSILE,
+            quantity = 1,
+            coordinate = origin,
+            oblastId = "kyiv_city",
+            raionId = null,
+            cityId = "kyiv",
+            locationLabel = "Київ",
+            destinationLabel = null,
+            headingDegrees = 270f,
+            headingLabel = "З",
+            confidence = 0.9f,
+            corroboratingChannels = listOf("@test"),
+            latestSummary = "КР на Київ",
+            calculatedSpeedKmh = 850,
+            lastSeenMillis = now - 600_000L, // 10 minutes ago!
+            expiresAtMillis = now + 600_000L
+        )
+        val state = com.example.ui.components.computeTargetMotionState(
+            target = target,
+            globalMotionPhase = 0.5f,
+            animate = true,
+            nowMillis = now
+        )
+        assertEquals(origin.lat, state.coord.lat, 1e-6)
+        assertEquals(origin.lon, state.coord.lon, 1e-6)
+        assertFalse(state.isExtrapolated)
+    }
+
+    @Test
+    fun earlyDistrictAlertExtractorFiltersFreshRaionStartsOnly() {
+        val now = 1_735_000_000_000L
+        val msgs = listOf(
+            com.example.data.model.ParsedTelegramMessage(
+                id = "m1",
+                channelUsername = "air_alert_ua",
+                channelTitle = "Alert",
+                rawText = "🔴 Повітряна тривога в Броварський район",
+                timestampMillis = now - 10_000L,
+                threatType = com.example.data.model.ThreatType.AIR_ALERT,
+                quantity = 1,
+                cityNameRu = null,
+                cityId = null,
+                oblastId = null,
+                raionId = null,
+                targetCityNameRu = null,
+                targetCityId = null,
+                coordinate = null,
+                headingDegrees = null,
+                headingLabel = null
+            ),
+            com.example.data.model.ParsedTelegramMessage(
+                id = "m2",
+                channelUsername = "air_alert_ua",
+                channelTitle = "Alert",
+                rawText = "🔴 Повітряна тривога в Фастівський район",
+                timestampMillis = now - 180_000L, // stale > 90s
+                threatType = com.example.data.model.ThreatType.AIR_ALERT,
+                quantity = 1,
+                cityNameRu = null,
+                cityId = null,
+                oblastId = null,
+                raionId = null,
+                targetCityNameRu = null,
+                targetCityId = null,
+                coordinate = null,
+                headingDegrees = null,
+                headingLabel = null
+            ),
+            com.example.data.model.ParsedTelegramMessage(
+                id = "m3",
+                channelUsername = "air_alert_ua",
+                channelTitle = "Alert",
+                rawText = "🟢 Відбій повітряної тривоги в Броварський район",
+                timestampMillis = now - 5_000L,
+                threatType = com.example.data.model.ThreatType.ALL_CLEAR,
+                quantity = 1,
+                cityNameRu = null,
+                cityId = null,
+                oblastId = null,
+                raionId = null,
+                targetCityNameRu = null,
+                targetCityId = null,
+                coordinate = null,
+                headingDegrees = null,
+                headingLabel = null
+            )
+        )
+        val events = com.example.alerts.AirAlertController.extractEarlyDistrictAlertEvents(msgs, nowMillis = now)
+        assertTrue(events.any { it.regionName.contains("Бровар") && it.isStart && it.raionId != null })
+        assertFalse(events.any { it.regionName.contains("Фастів") })
+    }
+
+    @Test
+    fun buildingsMapIsDefaultAndTargetMotionIsOffByDefault() {
+        val layers = com.example.data.model.MapLayersConfig()
+        val settings = com.example.data.model.RadarSettings()
+        assertTrue(layers.showOsmBaseMap)
+        assertFalse(layers.showSatelliteBase)
+        assertFalse(settings.animateTargetMotion)
+    }
 }

@@ -932,6 +932,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             authController.attemptAutoSignIn(getApplication())
         }
         viewModelScope.launch {
+            telegramSyncManager.autoInitializeFromBuildConfigIfNeeded()
+        }
+        viewModelScope.launch {
             while (isActive) {
                 airAlertController.refreshHealthTick(System.currentTimeMillis())
                 delay(3_000L)
@@ -1886,7 +1889,12 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     fun setAppLanguage(language: AppLanguage) {
         viewModelScope.launch {
             repository.updateAppLanguage(language)
-            showBanner("Мова інтерфейсу: ${language.labelNative}")
+            val msg = when (language) {
+                AppLanguage.UK -> "Мова інтерфейсу: ${language.labelNative}"
+                AppLanguage.RU -> "Язык интерфейса: ${language.labelNative}"
+                AppLanguage.EN -> "Interface language: ${language.labelNative}"
+            }
+            showBanner(msg)
         }
     }
 

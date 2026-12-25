@@ -124,11 +124,19 @@ class TelegramBotSyncManager private constructor(context: Context) {
     @Volatile
     private var lastAlertPushKey: String? = null
 
+    private fun getBuildConfigToken(): String {
+        val raw = runCatching { com.example.BuildConfig.TELEGRAM_BOT_TOKEN }.getOrDefault("").trim()
+        if (raw.contains("DEFAULT_VALUE") || raw.contains("YOUR_")) return ""
+        return if (isValidBotTokenFormat(raw)) raw else ""
+    }
+
     private fun loadStateFromPrefs(): TelegramBotSyncState {
-        val token = prefs.getString(KEY_BOT_TOKEN, "").orEmpty()
+        val token = prefs.getString(KEY_BOT_TOKEN, "").orEmpty().ifBlank { getBuildConfigToken() }
         val botUsername = prefs.getString(KEY_BOT_USERNAME, "").orEmpty()
         val botFirstName = prefs.getString(KEY_BOT_FIRST_NAME, "").orEmpty()
-        val pairingCode = prefs.getString(KEY_PAIRING_CODE, "").orEmpty()
+        val pairingCode = prefs.getString(KEY_PAIRING_CODE, "").orEmpty().ifBlank {
+            if (token.isNotBlank() && isValidBotTokenFormat(token)) generatePairingCode() else ""
+        }
         val chatId = prefs.getLong(KEY_CHAT_ID, 0L)
         val linked = if (chatId != 0L) {
             TelegramLinkedAccount(
@@ -149,7 +157,49 @@ class TelegramBotSyncManager private constructor(context: Context) {
         )
     }
 
-    private fun getToken(): String = prefs.getString(KEY_BOT_TOKEN, "").orEmpty().trim()
+    private fun getToken(): String = prefs.getString(KEY_BOT_TOKEN, "").orEmpty().trim().ifBlank { getBuildConfigToken() }
+
+    /**
+     * Automatically resolves bot metadata (username & pairing code) when a token
+     * is supplied via AI Studio Secrets (BuildConfig.TELEGRAM_BOT_TOKEN) and no manual
+     * override is stored in SharedPreferences.
+     */
+    suspend fun autoInitializeFromBuildConfigIfNeeded() = withContext(Dispatchers.IO) {
+        val manualToken = prefs.getString(KEY_BOT_TOKEN, "").orEmpty().trim()
+        if (manualToken.isNotBlank()) return@withContext
+        val envToken = getBuildConfigToken()
+        if (envToken.isBlank()) return@withContext
+        if (_state.value.botUsername.isNotBlank() && _state.value.pairingCode.isNotBlank()) return@withContext
+
+        val req = Request.Builder()
+            .url("https://api.telegram.org/bot$envToken/getMe")
+            .get()
+            .build()
+
+        runCatching {
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                parseBotInfoJson(resp.body?.string().orEmpty())
+            }
+        }.onSuccess { info ->
+            if (info == null) return@onSuccess
+            val code = prefs.getString(KEY_PAIRING_CODE, "").orEmpty().ifBlank { generatePairingCode() }
+            prefs.edit()
+                .putString(KEY_BOT_USERNAME, info.username)
+                .putString(KEY_BOT_FIRST_NAME, info.firstName)
+                .putString(KEY_PAIRING_CODE, code)
+                .apply()
+            _state.value = _state.value.copy(
+                hasToken = true,
+                botUsername = info.username,
+                botFirstName = info.firstName,
+                pairingCode = code,
+                errorMessage = null,
+                lastSyncMessage = _state.value.lastSyncMessage
+                    ?: "Бот @${info.username} готовий. Натисніть «Відкрити в Telegram» і Start."
+            )
+        }
+    }
 
     suspend fun validateAndSaveToken(rawToken: String): Result<TelegramBotInfo> = withContext(Dispatchers.IO) {
         val clean = rawToken.trim()
