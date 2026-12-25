@@ -26,7 +26,6 @@ class RadarMonitorService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var pollingJob: Job? = null
-    private var alertPollingJob: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -50,22 +49,6 @@ class RadarMonitorService : Service() {
         val coordinator = RadarSyncCoordinator.getInstance(this)
         coordinator.alertEngine.ensureNotificationChannels()
         startForeground(NOTIFICATION_ID, buildStatusNotification("Моніторинг каналів та тривог у реальному часі"))
-
-        if (alertPollingJob?.isActive != true) {
-            alertPollingJob = serviceScope.launch {
-                coordinator.repository.ensureInitialized()
-                while (isActive) {
-                    runCatching {
-                        coordinator.airAlertController.syncFromApi(
-                            isSuperadmin = false,
-                            uid = null,
-                            authorName = "fg_realtime"
-                        )
-                    }
-                    delay(1_500L)
-                }
-            }
-        }
 
         if (pollingJob?.isActive != true) {
             pollingJob = serviceScope.launch {
@@ -138,7 +121,6 @@ class RadarMonitorService : Service() {
     }
 
     override fun onDestroy() {
-        alertPollingJob?.cancel()
         pollingJob?.cancel()
         serviceScope.cancel()
         super.onDestroy()

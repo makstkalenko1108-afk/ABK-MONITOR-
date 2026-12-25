@@ -152,6 +152,7 @@ class AirAlertController(
     val syncHealth: StateFlow<AlertSyncHealth> = _syncHealth.asStateFlow()
 
     @Volatile private var lastSuccessfulSyncMillis: Long = 0L
+    @Volatile private var lastDiskSaveMillis: Long = 0L
     @Volatile private var lastMeasuredLatencyMs: Long = 0L
     @Volatile private var hasAlertBaseline: Boolean = false
     @Volatile private var lastSoundContext: Triple<HomeLocation, Set<String>, AlertSettings>? = null
@@ -192,9 +193,8 @@ class AirAlertController(
     }
 
     /**
-     * Independent near-real-time API polling loop (~1.5s interval, zero blocking on Telegram).
-     * Runs alongside Firestore realtime snapshot listener so whichever delivers first triggers
-     * the map fill and district-scoped siren instantaneously.
+     * Independent API polling loop paced strictly to devs.alerts.in.ua official limits
+     * (7.5s = 8 req/min soft limit) with If-Modified-Since / 304 caching and Firestore push.
      */
     private fun startRealtimePollingLoop() {
         if (realtimeLoopStarted) return
@@ -204,7 +204,7 @@ class AirAlertController(
                 runCatching {
                     syncFromApi(isSuperadmin = false, uid = null, authorName = "realtime_poll")
                 }
-                val intervalMs = if (lastSuccessfulSyncMillis == 0L) 700L else 1_000L
+                val intervalMs = liveAlertsFetcher.recommendedPollDelayMs()
                 delay(intervalMs)
             }
         }
@@ -259,7 +259,7 @@ class AirAlertController(
                 }
                 refreshHealthState(
                     isConnected = true,
-                    sourceLabel = "Ранній сигнал TG + API (1с)",
+                    sourceLabel = "Ранній сигнал TG + alerts.in.ua",
                     error = null
                 )
             }
@@ -375,6 +375,27 @@ class AirAlertController(
             AlertsFeedSource.UBILLING_RAW -> "ubilling_raw_api" to "UkraineAlarm API (Ubilling)"
             AlertsFeedSource.UBILLING_STATES -> "ubilling_api" to "Ubilling API"
         }
+
+        // Fast path for HTTP 304 Not Modified / rate-limit cached hits:
+        // skip full reconcile, JSON serialization, disk write, and map recomposition.
+        if (apiSnap.notModified && hasAlertBaseline) {
+            val now = System.currentTimeMillis()
+            val hasExpiredEarly = _alerts.value.values.any {
+                it.active && !it.manualOverride &&
+                    it.sourceChannel == EARLY_SOURCE_CHANNEL &&
+                    (now - it.receivedAtMillis) >= EARLY_ALERT_TTL_MS
+            }
+            if (!hasExpiredEarly) {
+                if (apiSnap.fetchedAtMillis > lastSuccessfulSyncMillis) {
+                    lastSuccessfulSyncMillis = apiSnap.fetchedAtMillis
+                }
+                mutex.withLock {
+                    refreshHealthState(isConnected = true, sourceLabel = sourceLabel, error = apiSnap.warning)
+                }
+                return@withContext
+            }
+        }
+
         reconcileAuthoritativeApiSnapshot(
             apiAlerts = apiSnap.alerts,
             sourceChannel = sourceChannel,
@@ -429,32 +450,41 @@ class AirAlertController(
                 existing?.latencyMs ?: 0L
             }
             if (!wasActive && lat > 0L) freshestLatencyMs = lat
-            val rec = ActiveRegionAlertRecord(
-                regionKey = key,
-                regionKind = when {
-                    la.raionId != null -> AlertRegionKind.RAION
-                    obId == "kyiv_city" -> AlertRegionKind.CITY
-                    else -> AlertRegionKind.OBLAST
-                },
-                regionName = la.regionName,
-                oblastId = obId,
-                raionId = la.raionId,
-                active = true,
-                alertLevel = la.alertLevel,
-                startedAtMillis = existing?.takeIf { it.active }?.startedAtMillis ?: la.startedAtMillis,
-                endedAtMillis = null,
-                sourceChannel = sourceChannel,
-                messageText = if (la.alertLevel == AirAlertLevel.YELLOW) {
-                    "Жовта тривога (дрони): ${la.regionName}"
-                } else {
-                    "Червона тривога: ${la.regionName}"
-                },
-                publishedAtMillis = la.startedAtMillis,
-                receivedAtMillis = now,
-                latencyMs = lat,
-                manualOverride = false,
-                updatedByName = sourceLabel
-            )
+            val unchanged = existing != null &&
+                wasActive &&
+                existing.alertLevel == la.alertLevel &&
+                existing.sourceChannel == sourceChannel &&
+                existing.regionName == la.regionName
+            val rec = if (unchanged) {
+                existing!!
+            } else {
+                ActiveRegionAlertRecord(
+                    regionKey = key,
+                    regionKind = when {
+                        la.raionId != null -> AlertRegionKind.RAION
+                        obId == "kyiv_city" -> AlertRegionKind.CITY
+                        else -> AlertRegionKind.OBLAST
+                    },
+                    regionName = la.regionName,
+                    oblastId = obId,
+                    raionId = la.raionId,
+                    active = true,
+                    alertLevel = la.alertLevel,
+                    startedAtMillis = existing?.takeIf { it.active }?.startedAtMillis ?: la.startedAtMillis,
+                    endedAtMillis = null,
+                    sourceChannel = sourceChannel,
+                    messageText = if (la.alertLevel == AirAlertLevel.YELLOW) {
+                        "Жовта тривога (дрони): ${la.regionName}"
+                    } else {
+                        "Червона тривога: ${la.regionName}"
+                    },
+                    publishedAtMillis = la.startedAtMillis,
+                    receivedAtMillis = now,
+                    latencyMs = lat,
+                    manualOverride = false,
+                    updatedByName = sourceLabel
+                )
+            }
             nextMap[key] = rec
             if (!wasActive || existing?.alertLevel != la.alertLevel) changedRecords.add(rec)
         }
@@ -538,8 +568,14 @@ class AirAlertController(
             cfg.staleThresholdSeconds,
             cfg.overdueAlertMinutes
         )
-        _alerts.value = flagged
-        repository.saveActiveAirAlerts(flagged, lastSuccessfulSyncMillis)
+        val alertsChanged = flagged != prevMap
+        if (alertsChanged || !hasAlertBaseline) {
+            _alerts.value = flagged
+        }
+        if (alertsChanged || !hasAlertBaseline || (now - lastDiskSaveMillis) >= 60_000L) {
+            lastDiskSaveMillis = now
+            repository.saveActiveAirAlerts(flagged, lastSuccessfulSyncMillis)
+        }
 
         if (newHistoryEntries.isNotEmpty()) {
             val trimmed = updatedHistory.take(300)
@@ -567,14 +603,17 @@ class AirAlertController(
 
     fun refreshHealthTick(nowMillis: Long = System.currentTimeMillis()) {
         val cfg = _config.value
+        val prev = _alerts.value
         val flagged = AlertMessageParser.applyHealthFlags(
-            _alerts.value,
+            prev,
             lastSuccessfulSyncMillis,
             nowMillis,
             cfg.staleThresholdSeconds,
             cfg.overdueAlertMinutes
         )
-        _alerts.value = flagged
+        if (flagged != prev) {
+            _alerts.value = flagged
+        }
         refreshHealthState(
             isConnected = !flagged.values.any { it.isStale } && lastSuccessfulSyncMillis > 0L,
             sourceLabel = _syncHealth.value.sourceLabel,
@@ -826,7 +865,7 @@ class AirAlertController(
         val overdue = activeList.count { it.isOverdue }
         val stale = lastSuccessfulSyncMillis <= 0L ||
             (now - lastSuccessfulSyncMillis) > cfg.staleThresholdSeconds.coerceAtLeast(30) * 1000L
-        _syncHealth.value = AlertSyncHealth(
+        val next = AlertSyncHealth(
             isConnected = isConnected && !stale,
             isStale = stale,
             lastUpdateMillis = lastSuccessfulSyncMillis,
@@ -838,6 +877,18 @@ class AirAlertController(
             overdueAlertsCount = overdue,
             sourceLabel = sourceLabel
         )
+        val prev = _syncHealth.value
+        val semanticSame = prev.isConnected == next.isConnected &&
+            prev.isStale == next.isStale &&
+            prev.lastError == next.lastError &&
+            prev.measuredLatencyMs == next.measuredLatencyMs &&
+            prev.activeOblastsCount == next.activeOblastsCount &&
+            prev.activeRaionsCount == next.activeRaionsCount &&
+            prev.overdueAlertsCount == next.overdueAlertsCount &&
+            prev.sourceLabel == next.sourceLabel
+        if (!semanticSame || (next.lastUpdateMillis - prev.lastUpdateMillis) >= 5_000L) {
+            _syncHealth.value = next
+        }
     }
 
     fun release() {
