@@ -1,6 +1,7 @@
 package com.example.data.geo
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
@@ -10,17 +11,20 @@ import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.PI
 import kotlin.math.atan
 import kotlin.math.cos
@@ -81,17 +85,38 @@ class OsmTileEngine private constructor(context: Context) {
     private val appContext = context.applicationContext
     private val diskDir = File(appContext.cacheDir, "osm_tiles").apply { mkdirs() }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val netSemaphore = Semaphore(permits = 6)
+    private val netSemaphore = Semaphore(permits = 12)
     private val httpClient = OkHttpClient.Builder()
-        .connectionPool(okhttp3.ConnectionPool(8, 3, TimeUnit.MINUTES))
+        .dispatcher(
+            Dispatcher().apply {
+                maxRequests = 32
+                maxRequestsPerHost = 12
+            }
+        )
+        .connectionPool(okhttp3.ConnectionPool(16, 4, TimeUnit.MINUTES))
         .retryOnConnectionFailure(true)
-        .connectTimeout(6, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
+        .connectTimeout(3500, TimeUnit.MILLISECONDS)
+        .readTimeout(4500, TimeUnit.MILLISECONDS)
         .build()
 
-    private val ramCache = LruCache<TileKey, CachedOsmTile>(256)
+    // RGB_565 tiles use half the RAM, so 420 tiles stay warm with lower memory pressure
+    private val ramCache = LruCache<TileKey, CachedOsmTile>(420)
     private val inFlight = ConcurrentHashMap.newKeySet<TileKey>()
     private val failedUntil = ConcurrentHashMap<TileKey, Long>()
+    private val mirrorBlockedUntil = ConcurrentHashMap<String, Long>()
+    private val notifyScheduled = AtomicBoolean(false)
+
+    private data class ActiveTileViewport(
+        val style: TileStyle,
+        val z: Int,
+        val minX: Int,
+        val maxX: Int,
+        val minY: Int,
+        val maxY: Int
+    )
+
+    @Volatile
+    private var activeViewport: ActiveTileViewport? = null
 
     private val _tileVersion = MutableStateFlow(0)
     val tileVersion: StateFlow<Int> = _tileVersion.asStateFlow()
@@ -104,6 +129,53 @@ class OsmTileEngine private constructor(context: Context) {
 
     @Volatile
     private var lastPruneTimeMillis = 0L
+
+    private fun notifyTileReady() {
+        if (notifyScheduled.compareAndSet(false, true)) {
+            scope.launch {
+                delay(55L)
+                notifyScheduled.set(false)
+                _tileVersion.value = _tileVersion.value + 1
+            }
+        }
+    }
+
+    fun updateViewport(style: TileStyle, z: Int, minX: Int, maxX: Int, minY: Int, maxY: Int) {
+        val prev = activeViewport
+        if (prev != null &&
+            prev.style == style &&
+            prev.z == z &&
+            prev.minX == minX &&
+            prev.maxX == maxX &&
+            prev.minY == minY &&
+            prev.maxY == maxY
+        ) {
+            return
+        }
+        activeViewport = ActiveTileViewport(style, z, minX, maxX, minY, maxY)
+    }
+
+    /**
+     * Warms Ukraine overview tiles (z=6 and z=7) immediately on launch/style switch
+     * so the map appears fast and zooming never hits empty backdrop squares.
+     */
+    fun prefetchUkraineOverview(style: TileStyle, economyMode: Boolean = false) {
+        val zooms = if (economyMode) listOf(6) else listOf(6, 7)
+        for (z in zooms) {
+            val minX = lonToTileX(22.0, z)
+            val maxX = lonToTileX(40.3, z)
+            val minY = latToTileY(52.4, z)
+            val maxY = latToTileY(44.3, z)
+            for (x in minX..maxX) {
+                for (y in minY..maxY) {
+                    val key = TileKey(style, z, x, y)
+                    if (ramCache.get(key) == null) {
+                        requestTileAsync(key, economyMode = economyMode, isOverviewPrefetch = true)
+                    }
+                }
+            }
+        }
+    }
 
     fun setMapTilerApiKey(apiKey: String) {
         val clean = apiKey.trim()
@@ -204,7 +276,22 @@ class OsmTileEngine private constructor(context: Context) {
         )
     }
 
-    private fun requestTileAsync(key: TileKey, economyMode: Boolean) {
+    private fun isKeyRelevantToViewport(key: TileKey, isOverviewPrefetch: Boolean): Boolean {
+        if (isOverviewPrefetch || key.z <= 7) return true
+        val vp = activeViewport ?: return true
+        if (vp.style != key.style) return false
+        if (kotlin.math.abs(vp.z - key.z) > 1) return false
+        if (vp.z == key.z) {
+            return key.x in (vp.minX - 1)..(vp.maxX + 1) && key.y in (vp.minY - 1)..(vp.maxY + 1)
+        }
+        return true
+    }
+
+    private fun requestTileAsync(
+        key: TileKey,
+        economyMode: Boolean,
+        isOverviewPrefetch: Boolean = false
+    ) {
         val retryAfter = failedUntil[key] ?: 0L
         if (System.currentTimeMillis() < retryAfter) return
         if (!inFlight.add(key)) return
@@ -215,23 +302,26 @@ class OsmTileEngine private constructor(context: Context) {
                 val diskHit = readFromDisk(key)
                 if (diskHit != null) {
                     ramCache.put(key, diskHit)
-                    _tileVersion.value = _tileVersion.value + 1
+                    notifyTileReady()
                     return@launch
                 }
 
                 // 2. Skip network download when economyMode throttles deep detail > z=14
                 if (economyMode && key.z > 14) return@launch
 
-                // 3. Fetch over HTTPS under concurrency semaphore
+                // 3. Drop stale off-screen / old-zoom requests immediately before waiting on network
+                if (!isKeyRelevantToViewport(key, isOverviewPrefetch)) return@launch
+
+                // 4. Fetch over HTTPS under concurrency semaphore
                 val fetched = netSemaphore.withPermit {
+                    if (!isKeyRelevantToViewport(key, isOverviewPrefetch)) return@withPermit null
                     fetchTileFromNetwork(key)
                 }
                 if (fetched != null) {
-                    ramCache.put(key, fetched)
-                    _tileVersion.value = _tileVersion.value + 1
+                    // Already inserted into ramCache & notified inside downloadAndDecode
                     maybePruneDiskCache()
-                } else {
-                    failedUntil[key] = System.currentTimeMillis() + 8_000L
+                } else if (isKeyRelevantToViewport(key, isOverviewPrefetch)) {
+                    failedUntil[key] = System.currentTimeMillis() + 6_000L
                 }
             } finally {
                 inFlight.remove(key)
@@ -263,7 +353,7 @@ class OsmTileEngine private constructor(context: Context) {
         for ((variant, isRawOsm) in variants) {
             val file = diskFile(key, variant)
             if (file.exists() && file.length() > 128L) {
-                val bmp = BitmapFactory.decodeFile(file.absolutePath)
+                val bmp = decodeTileBitmapFast { opts -> BitmapFactory.decodeFile(file.absolutePath, opts) }
                 if (bmp != null) {
                     val usedMt = variant == "maptiler_v1"
                     return CachedOsmTile(
@@ -324,13 +414,18 @@ class OsmTileEngine private constructor(context: Context) {
             }
             TileStyle.BUILDINGS_LIGHT, TileStyle.BUILDINGS_DARK, TileStyle.LIGHT -> {
                 val urls = buildBuildingTileUrls(key.z, key.x, key.y)
-                for ((idx, url) in urls.withIndex()) {
+                val now = System.currentTimeMillis()
+                // Try healthy mirrors first; keep blocked mirrors as last-resort fallback
+                val ordered = urls.sortedBy { url ->
+                    val blockedUntil = mirrorBlockedUntil[hostOf(url)] ?: 0L
+                    if (now < blockedUntil) 1 else 0
+                }
+                for ((idx, url) in ordered.withIndex()) {
                     val isVoyagerFallback = url.contains("cartocdn.com")
                     val variant = if (isVoyagerFallback) "voyager_v3" else "osm_bld_v3"
                     val tile = downloadAndDecode(url, key, variant = variant, isRawOsm = !isVoyagerFallback)
                     if (tile != null) return tile
-                    // Small guard only on unexpected empty response; keep trying next mirror immediately
-                    if (idx == urls.lastIndex) return null
+                    if (idx == ordered.lastIndex) return null
                 }
                 null
             }
@@ -343,6 +438,18 @@ class OsmTileEngine private constructor(context: Context) {
         }
     }
 
+    private fun hostOf(url: String): String =
+        url.substringAfter("://", url).substringBefore('/')
+
+    private fun decodeTileBitmapFast(decoder: (BitmapFactory.Options) -> Bitmap?): Bitmap? {
+        val fastOpts = BitmapFactory.Options().apply {
+            inPreferredConfig = Bitmap.Config.RGB_565
+            @Suppress("DEPRECATION")
+            inDither = true
+        }
+        return decoder(fastOpts) ?: decoder(BitmapFactory.Options())
+    }
+
     private fun downloadAndDecode(
         url: String,
         key: TileKey,
@@ -350,6 +457,7 @@ class OsmTileEngine private constructor(context: Context) {
         isRawOsm: Boolean,
         isMapTiler: Boolean = false
     ): CachedOsmTile? {
+        val host = hostOf(url)
         return runCatching {
             val req = Request.Builder()
                 .url(url)
@@ -357,18 +465,34 @@ class OsmTileEngine private constructor(context: Context) {
                 .header("Accept", "image/png,image/*;q=0.8")
                 .build()
             httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@use null
+                if (!resp.isSuccessful) {
+                    if (resp.code == 403 || resp.code == 429 || resp.code >= 500) {
+                        mirrorBlockedUntil[host] = System.currentTimeMillis() + 60_000L
+                    }
+                    return@use null
+                }
                 val bytes = resp.body?.bytes() ?: return@use null
                 if (bytes.size < 128) return@use null
-                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@use null
-                runCatching { diskFile(key, variant).writeBytes(bytes) }
-                CachedOsmTile(
+                val bmp = decodeTileBitmapFast { opts ->
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                } ?: return@use null
+                mirrorBlockedUntil.remove(host)
+                val cached = CachedOsmTile(
                     bitmap = bmp.asImageBitmap(),
                     fromRawOsm = isRawOsm,
                     style = key.style,
                     isMapTiler = isMapTiler
                 )
+                // Publish immediately to RAM & schedule coalesced redraw BEFORE disk write
+                ramCache.put(key, cached)
+                notifyTileReady()
+                scope.launch {
+                    runCatching { diskFile(key, variant).writeBytes(bytes) }
+                }
+                cached
             }
+        }.onFailure {
+            mirrorBlockedUntil[host] = System.currentTimeMillis() + 45_000L
         }.getOrNull()
     }
 

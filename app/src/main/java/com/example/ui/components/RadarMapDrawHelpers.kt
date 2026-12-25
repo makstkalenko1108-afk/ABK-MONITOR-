@@ -252,6 +252,7 @@ internal class ScaleBarLayoutCache(textMeasurer: TextMeasurer) {
         )
     )
     val candidatesKm = floatArrayOf(200f, 100f, 50f, 25f, 10f, 5f, 2f, 1f, 0.5f, 0.25f)
+    val arrowPath: Path = Path()
     val distanceLayouts: Map<Float, TextLayoutResult> = candidatesKm
         .associateWith { km ->
             val label = if (km >= 1f) "${km.toInt()} км" else "${(km * 1000f).toInt()} м"
@@ -536,7 +537,8 @@ internal fun DrawScope.drawGeodesicScaleBarAndCompassCached(
 
     val compassX = startX + 7.dp.toPx()
     val compassY = baseY - 7f
-    val arrow = Path().apply {
+    val arrow = cache.arrowPath.apply {
+        reset()
         moveTo(compassX, compassY - 8f)
         lineTo(compassX + 4f, compassY + 2.5f)
         lineTo(compassX, compassY + 0.5f)

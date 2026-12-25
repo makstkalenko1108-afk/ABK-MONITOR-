@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -225,13 +226,46 @@ private data class PreparedCityLabel(
     val nameUk: String,
     val lat: Double,
     val lon: Double,
+    val normX: Double,
+    val normY: Double,
     val planarPos: Offset,
-    val tier: CityTier
+    val tier: CityTier,
+    val lightKey: String,
+    val darkKey: String
+)
+
+private data class PreparedInfraLabel(
+    val id: String,
+    val shortName: String,
+    val kind: InfrastructureKind,
+    val minZoom: Float,
+    val normX: Double,
+    val normY: Double,
+    val lightKey: String,
+    val darkKey: String
+)
+
+private data class PreparedMicroLabel(
+    val id: String,
+    val nameUk: String,
+    val isMajor: Boolean,
+    val minZoom: Float,
+    val normX: Double,
+    val normY: Double,
+    val lightKey: String,
+    val darkKey: String
+)
+
+private data class PreparedAlertState(
+    val oblastWideLevels: Map<String, com.example.data.model.AirAlertLevel>,
+    val raionLevels: Map<String, com.example.data.model.AirAlertLevel>
 )
 
 private data class PreparedTarget(
     val target: RadarTarget,
     val stableTrackKey: String,
+    val coordNormX: Double,
+    val coordNormY: Double,
     val waypointPlanar: List<Offset>,
     val waypointPath: Path?,
     val waypointLabelLayouts: List<TextLayoutResult?>,
@@ -359,6 +393,8 @@ fun RadarMapCanvas(
     val renderedTargetPositions = remember { mutableMapOf<String, Offset>() }
     val clusterScreenX = remember { FloatArray(128) }
     val clusterScreenY = remember { FloatArray(128) }
+    val origClusterX = remember { FloatArray(128) }
+    val origClusterY = remember { FloatArray(128) }
     val clusterUnits = remember { IntArray(128) }
     val clusterLeadIdx = remember { IntArray(128) }
 
@@ -508,10 +544,55 @@ fun RadarMapCanvas(
                         nameUk = c.nameUk,
                         lat = c.center.lat,
                         lon = c.center.lon,
+                        normX = lonToNormXDouble(c.center.lon),
+                        normY = latToNormYDouble(c.center.lat),
                         planarPos = toPlanarOffset(c.center.lat, c.center.lon),
-                        tier = c.tier
+                        tier = c.tier,
+                        lightKey = "city:${c.id}:true",
+                        darkKey = "city:${c.id}:false"
                     )
                 }
+
+            val trailingParenRegex = Regex("""\s*\([^)]*\)\s*$""")
+            val infraLabels = UkrainianInfrastructureData.anchors.map { anchor ->
+                val minZ = when (anchor.kind) {
+                    InfrastructureKind.POWER_PLANT -> 2.8f
+                    InfrastructureKind.ENERGY_SUBSTATION -> 3.8f
+                    InfrastructureKind.BRIDGE -> when (anchor.id) {
+                        "infra_bridge_kerch",
+                        "infra_bridge_odesa_zatoka",
+                        "infra_bridge_odesa_maiaky",
+                        "infra_bridge_kherson_antonivskyi",
+                        "infra_bridge_cherkasy_damba" -> 3.2f
+                        else -> 4.8f
+                    }
+                }
+                PreparedInfraLabel(
+                    id = anchor.id,
+                    shortName = anchor.nameUk.replace(trailingParenRegex, "").trim(),
+                    kind = anchor.kind,
+                    minZoom = minZ,
+                    normX = lonToNormXDouble(anchor.center.lon),
+                    normY = latToNormYDouble(anchor.center.lat),
+                    lightKey = "infra:${anchor.id}:true",
+                    darkKey = "infra:${anchor.id}:false"
+                )
+            }
+
+            val microLabels = CityMicrodistrictsData.sortedForDisplay.map { md ->
+                PreparedMicroLabel(
+                    id = md.id,
+                    nameUk = md.nameUk,
+                    isMajor = md.isMajor,
+                    minZoom = md.minZoom,
+                    normX = lonToNormXDouble(md.center.lon),
+                    normY = latToNormYDouble(md.center.lat),
+                    lightKey = "md:${md.id}:true",
+                    darkKey = "md:${md.id}:false"
+                )
+            }
+
+            val orderedOblasts = oblasts.sortedBy { if (it.oblast.id == "kyiv_city") 1 else 0 }
 
             val latGridLines = listOf(45.0, 46.5, 48.0, 49.5, 51.0, 52.5).map { lat ->
                 Triple(
@@ -537,11 +618,14 @@ fun RadarMapCanvas(
                 blackSeaPos = blackSeaPos,
                 azovSeaPos = azovSeaPos,
                 oblasts = oblasts,
+                orderedOblasts = orderedOblasts,
                 raions = raions,
                 rivers = rivers,
                 highwayPaths = highwayPaths,
                 highwayAnchors = highwayAnchors,
                 cityLabels = cityLabels,
+                infraLabels = infraLabels,
+                microLabels = microLabels,
                 latGridLines = latGridLines,
                 lonGridLines = lonGridLines,
                 ukraineRadarOrigin = toPlanarOffset(48.62, 31.35),
@@ -801,6 +885,8 @@ fun RadarMapCanvas(
             PreparedTarget(
                 target = target,
                 stableTrackKey = trackKey,
+                coordNormX = lonToNormXDouble(target.coordinate.lon),
+                coordNormY = latToNormYDouble(target.coordinate.lat),
                 waypointPlanar = wpPlanar,
                 waypointPath = wpPath,
                 waypointLabelLayouts = wpLayouts,
@@ -1126,6 +1212,30 @@ fun RadarMapCanvas(
         isLight -> TileStyle.LIGHT
         else -> TileStyle.DARK
     }
+    LaunchedEffect(osmTileEngine, tileStyle, useOsmTiles, economyModeEnabled) {
+        if (useOsmTiles) {
+            osmTileEngine.prefetchUkraineOverview(tileStyle, economyModeEnabled)
+        }
+    }
+    val preparedAlerts = remember(airAlerts) {
+        val obLevels = HashMap<String, com.example.data.model.AirAlertLevel>(32)
+        val rLevels = HashMap<String, com.example.data.model.AirAlertLevel>(64)
+        for (rec in airAlerts.values) {
+            if (!rec.active) continue
+            if (rec.raionId == null) {
+                val cur = obLevels[rec.oblastId]
+                if (cur == null || rec.alertLevel == com.example.data.model.AirAlertLevel.RED) {
+                    obLevels[rec.oblastId] = rec.alertLevel
+                }
+            } else {
+                val cur = rLevels[rec.raionId]
+                if (cur == null || rec.alertLevel == com.example.data.model.AirAlertLevel.RED) {
+                    rLevels[rec.raionId] = rec.alertLevel
+                }
+            }
+        }
+        PreparedAlertState(obLevels, rLevels)
+    }
     val useDarkBuildingsFilter = tileStyle == TileStyle.BUILDINGS_DARK
     val containerBg = if (isLight) Color(0xFFF3F5F8) else Color(0xFF0A0F18)
     val themeWater = if (isLight) Color(0xFFE7EDF4) else Color(0xFF070C14)
@@ -1307,8 +1417,8 @@ fun RadarMapCanvas(
                 )
             }
     ) {
-        // LAYER 1: Live Web Mercator Tiles (Dark / Light / Satellite up to z=20) + Cartographic Vectors
-        Canvas(modifier = Modifier.fillMaxSize()) {
+        // LAYER 1: Isolated hardware-accelerated layer for Web Mercator Tiles + Cartographic Vectors
+        Canvas(modifier = Modifier.fillMaxSize().graphicsLayer()) {
             val geo = staticGeo ?: return@Canvas
             val z = zoomState.floatValue
             val bearing = bearingState.floatValue
@@ -1352,8 +1462,17 @@ fun RadarMapCanvas(
                     val cx = size.width.toDouble() / 2.0
                     val cy = size.height.toDouble() / 2.0
 
+                    // Tell tile loader the active viewport so stale off-screen requests cancel fast
+                    osmTileEngine.updateViewport(tileStyle, tileZ, minTx, maxTx, minTy, maxTy)
+
                     // Draw sea backdrop behind unloaded tiles
                     drawRect(color = containerBg, size = size)
+                    val activeTileFilter = when {
+                        isDarkSatellite -> darkSatelliteFilter
+                        useDarkBuildingsFilter -> darkBuildingsFilter
+                        else -> null
+                    }
+                    val tileAlpha = if (isSatellite) 0.96f else 0.98f
 
                     for (txIdx in minTx..maxTx) {
                         for (tyIdx in minTy..maxTy) {
@@ -1376,13 +1495,9 @@ fun RadarMapCanvas(
                                 srcSize = match.srcSize,
                                 dstOffset = IntOffset(leftPx, topPx),
                                 dstSize = IntSize(dstW, dstH),
-                                alpha = if (isSatellite) 0.96f else 0.98f,
-                                colorFilter = when {
-                                    isDarkSatellite -> darkSatelliteFilter
-                                    useDarkBuildingsFilter -> darkBuildingsFilter
-                                    else -> null
-                                },
-                                filterQuality = FilterQuality.Medium
+                                alpha = tileAlpha,
+                                colorFilter = activeTileFilter,
+                                filterQuality = FilterQuality.Low
                             )
                         }
                     }
@@ -1447,27 +1562,21 @@ fun RadarMapCanvas(
                 val independentAlertColor = parseHexAlertColor(alertFillColorHex)
                 val yellowAlertColor = parseHexAlertColor(yellowAlertFillColorHex)
                 val independentBaseAlpha = alertFillOpacity.coerceIn(0.08f, 0.65f)
-                val activeAlertsList = airAlerts.values.filter { it.active }
-                val oblastWideLevels = HashMap<String, com.example.data.model.AirAlertLevel>()
-                val raionLevels = HashMap<String, com.example.data.model.AirAlertLevel>()
-                activeAlertsList.forEach { rec ->
-                    if (rec.raionId == null) {
-                        val cur = oblastWideLevels[rec.oblastId]
-                        if (cur == null || rec.alertLevel == com.example.data.model.AirAlertLevel.RED) {
-                            oblastWideLevels[rec.oblastId] = rec.alertLevel
-                        }
-                    } else {
-                        val cur = raionLevels[rec.raionId]
-                        if (cur == null || rec.alertLevel == com.example.data.model.AirAlertLevel.RED) {
-                            raionLevels[rec.raionId] = rec.alertLevel
-                        }
-                    }
-                }
+                val oblastWideLevels = preparedAlerts.oblastWideLevels
+                val raionLevels = preparedAlerts.raionLevels
                 fun alertColorFor(level: com.example.data.model.AirAlertLevel?): Color {
                     return if (level == com.example.data.model.AirAlertLevel.YELLOW) yellowAlertColor else independentAlertColor
                 }
-                val hasActiveAirAlerts = activeAlertsList.isNotEmpty()
                 val staleHatchColor = Color(0xFFF59E0B).copy(alpha = if (isLight) 0.42f else 0.34f)
+                val strokeRaionNeutral = Stroke(width = 0.88f * invScale, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                val strokeRaionParentAlert = Stroke(width = 1.0f * invScale, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                val strokeRaionWatch = Stroke(width = 1.8f * invScale, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                val strokeRaionAlert = Stroke(width = 1.9f * invScale, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                val strokeRaionEmphasis = Stroke(width = 2.3f * invScale, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                val strokeOblastNeutral = Stroke(width = 1.45f * invScale, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                val strokeOblastWatch = Stroke(width = 2.0f * invScale, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                val strokeOblastAlert = Stroke(width = 2.2f * invScale, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                val strokeOblastSelected = Stroke(width = 2.6f * invScale, cap = StrokeCap.Round, join = StrokeJoin.Round)
 
                 // 5. Independent Oblast Alert Fills (always ON; kyiv_city is unified; targets do NOT activate alert fill!)
                 run {
@@ -1542,25 +1651,24 @@ fun RadarMapCanvas(
                             isParentOblastAlert -> alertColorFor(pLevel).copy(alpha = 0.45f)
                             else -> baseRaionStroke.copy(alpha = neutralAlpha)
                         }
-                        val strokeW = when {
-                            isSelected || isHomeRaion -> 2.3f
-                            isWatchlisted -> 1.8f
-                            isRaionAlertActive -> 1.9f
-                            isParentOblastAlert -> 1.0f
-                            else -> 0.88f
+                        val raionStroke = when {
+                            isSelected || isHomeRaion -> strokeRaionEmphasis
+                            isWatchlisted -> strokeRaionWatch
+                            isRaionAlertActive -> strokeRaionAlert
+                            isParentOblastAlert -> strokeRaionParentAlert
+                            else -> strokeRaionNeutral
                         }
                         drawPath(
                             path = pr.path,
                             color = strokeColor,
-                            style = Stroke(width = strokeW * invScale, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                            style = raionStroke
                         )
                     }
                 }
 
                 // 8. Oblast Borders (unified kyiv_city outline without internal district slices)
                 if (layers.showOblastBorders || (layers.showNationalBorder && geo.hasOsmOblastPolygons)) {
-                    val orderedOblasts = geo.oblasts.sortedBy { if (it.oblast.id == "kyiv_city") 1 else 0 }
-                    orderedOblasts.forEach { po ->
+                    geo.orderedOblasts.forEach { po ->
                         if (!vp.overlaps(po.bounds)) return@forEach
                         val isSelected = po.oblast.id == selectedOblastId
                         val isWatchlisted = watchlistKeys.contains("oblast:${po.oblast.id}")
@@ -1573,11 +1681,16 @@ fun RadarMapCanvas(
                             isObAlert -> alertColorFor(obLevel).copy(alpha = 0.92f)
                             else -> themeOblastStroke
                         }
-                        val strokeWidth = if (isSelected) 2.6f else if (isObAlert) 2.2f else if (isWatchlisted) 2.0f else 1.45f
+                        val oblastStroke = when {
+                            isSelected -> strokeOblastSelected
+                            isObAlert -> strokeOblastAlert
+                            isWatchlisted -> strokeOblastWatch
+                            else -> strokeOblastNeutral
+                        }
                         drawPath(
                             path = po.path,
                             color = strokeColor,
-                            style = Stroke(width = strokeWidth * invScale, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                            style = oblastStroke
                         )
                     }
                 }
@@ -1766,11 +1879,9 @@ fun RadarMapCanvas(
                         CityTier.VILLAGE -> z >= 3.80f
                     }
                     if (!visibleAtTier) break // cityLabels are sorted by tier.ordinal ascending
-                    val cityNx = lonToNormXDouble(city.lon)
-                    val cityNy = latToNormYDouble(city.lat)
                     val sp = Offset(
-                        x = screenCx + ((cityNx - cNx) * totalScaleD).toFloat(),
-                        y = screenCy + ((cityNy - cNy) * mercRatioD * totalScaleD).toFloat()
+                        x = screenCx + ((city.normX - cNx) * totalScaleD).toFloat(),
+                        y = screenCy + ((city.normY - cNy) * mercRatioD * totalScaleD).toFloat()
                     )
                     if (!isInsideCanvas(sp, size, margin = 12f)) continue
                     val style = when (city.tier) {
@@ -1778,7 +1889,7 @@ fun RadarMapCanvas(
                         CityTier.DISTRICT_TOWN -> cityTownStyle
                         CityTier.VILLAGE -> cityVillageStyle
                     }
-                    val layout = getStaticLabelLayout("city:${city.id}:$isLight", city.nameUk, style)
+                    val layout = getStaticLabelLayout(if (isLight) city.lightKey else city.darkKey, city.nameUk, style)
                     val w = layout.size.width.toFloat()
                     val h = layout.size.height.toFloat()
                     val rect = Rect(
@@ -1810,36 +1921,21 @@ fun RadarMapCanvas(
                     val substationMarkerColor = if (isLight) Color(0xFF7C3AED) else Color(0xFFA78BFA)
                     var drawnInfraCount = 0
                     val maxInfraLabels = if (z >= 6.0f) 48 else 28
-                    for (anchor in UkrainianInfrastructureData.anchors) {
+                    for (anchor in geo.infraLabels) {
                         if (drawnInfraCount >= maxInfraLabels) break
-                        val minZ = when (anchor.kind) {
-                            InfrastructureKind.POWER_PLANT -> 2.8f
-                            InfrastructureKind.ENERGY_SUBSTATION -> 3.8f
-                            InfrastructureKind.BRIDGE -> when (anchor.id) {
-                                "infra_bridge_kerch",
-                                "infra_bridge_odesa_zatoka",
-                                "infra_bridge_odesa_maiaky",
-                                "infra_bridge_kherson_antonivskyi",
-                                "infra_bridge_cherkasy_damba" -> 3.2f
-                                else -> 4.8f
-                            }
-                        }
-                        if (z < minZ) continue
-                        val aNx = lonToNormXDouble(anchor.center.lon)
-                        val aNy = latToNormYDouble(anchor.center.lat)
+                        if (z < anchor.minZoom) continue
                         val sp = Offset(
-                            x = screenCx + ((aNx - cNx) * totalScaleD).toFloat(),
-                            y = screenCy + ((aNy - cNy) * mercRatioD * totalScaleD).toFloat()
+                            x = screenCx + ((anchor.normX - cNx) * totalScaleD).toFloat(),
+                            y = screenCy + ((anchor.normY - cNy) * mercRatioD * totalScaleD).toFloat()
                         )
                         if (!isInsideCanvas(sp, size, margin = 20f)) continue
 
-                        val shortName = anchor.nameUk.replace(Regex("""\s*\([^)]*\)\s*$"""), "").trim()
                         val style = when (anchor.kind) {
                             InfrastructureKind.BRIDGE -> bridgeLabelStyle
                             InfrastructureKind.POWER_PLANT -> powerLabelStyle
                             InfrastructureKind.ENERGY_SUBSTATION -> substationLabelStyle
                         }
-                        val layout = getStaticLabelLayout("infra:${anchor.id}:$isLight", shortName, style)
+                        val layout = getStaticLabelLayout(if (isLight) anchor.lightKey else anchor.darkKey, anchor.shortName, style)
                         val w = layout.size.width.toFloat()
                         val h = layout.size.height.toFloat()
                         val rect = Rect(
@@ -1894,19 +1990,17 @@ fun RadarMapCanvas(
                 if (z >= 5.5f) {
                     var drawnMicroCount = 0
                     val maxMicroLabels = if (z >= 9.0f) 64 else 38
-                    for (md in CityMicrodistrictsData.sortedForDisplay) {
+                    for (md in geo.microLabels) {
                         if (drawnMicroCount >= maxMicroLabels) break
-                        if (z < md.minZoom) break // sortedForDisplay is ordered by minZoom ascending
-                        val mNx = lonToNormXDouble(md.center.lon)
-                        val mNy = latToNormYDouble(md.center.lat)
+                        if (z < md.minZoom) break // sorted by minZoom ascending
                         val sp = Offset(
-                            x = screenCx + ((mNx - cNx) * totalScaleD).toFloat(),
-                            y = screenCy + ((mNy - cNy) * mercRatioD * totalScaleD).toFloat()
+                            x = screenCx + ((md.normX - cNx) * totalScaleD).toFloat(),
+                            y = screenCy + ((md.normY - cNy) * mercRatioD * totalScaleD).toFloat()
                         )
                         if (!isInsideCanvas(sp, size, margin = 16f)) continue
 
                         val style = if (md.isMajor) microMajorStyle else microSmallStyle
-                        val layout = getStaticLabelLayout("md:${md.id}:$isLight", md.nameUk, style)
+                        val layout = getStaticLabelLayout(if (isLight) md.lightKey else md.darkKey, md.nameUk, style)
                         val w = layout.size.width.toFloat()
                         val h = layout.size.height.toFloat()
                         val rect = Rect(
@@ -2178,8 +2272,10 @@ fun RadarMapCanvas(
                         motionStates[i] = motionState
                         // Targets remain pinned precisely at their reported coordinates (no gliding/drifting across Ukraine)
                         val smoothCoord = target.coordinate
-                        val finalCoord = smoothCoord
-                        val pos = screenOfDouble(finalCoord)
+                        val pos = Offset(
+                            x = cx + ((pt.coordNormX - cNx) * totalScaleD).toFloat(),
+                            y = cy + ((pt.coordNormY - cNy) * MERCATOR_HEIGHT_RATIO.toDouble() * totalScaleD).toFloat()
+                        )
                         renderedTargetPositions[pt.stableTrackKey] = pos
 
                         // Render Ballistic Launcher Vehicle (ОТРК TEL) at launch origin; draw full launch arc ONLY on tap
@@ -2240,10 +2336,9 @@ fun RadarMapCanvas(
                         }
                     }
 
-                    // Anti-overlap de-confliction: close white silhouettes never overlap each other,
-                    // while keeping a crisp hairline tick back to the true geographic point when nudged.
-                    val origClusterX = FloatArray(clusterCount) { clusterScreenX[it] }
-                    val origClusterY = FloatArray(clusterCount) { clusterScreenY[it] }
+                    // Anti-overlap de-confliction using reusable buffers (zero per-frame array allocation)
+                    System.arraycopy(clusterScreenX, 0, origClusterX, 0, clusterCount)
+                    System.arraycopy(clusterScreenY, 0, origClusterY, 0, clusterCount)
                     com.example.data.geo.TargetAccuracyEngine.resolveAntiOverlapPositions(
                         xs = clusterScreenX,
                         ys = clusterScreenY,
@@ -2658,11 +2753,14 @@ private class StaticGeoBundle(
     val blackSeaPos: Offset,
     val azovSeaPos: Offset,
     val oblasts: List<PreparedOblast>,
+    val orderedOblasts: List<PreparedOblast>,
     val raions: List<PreparedRaion>,
     val rivers: List<Pair<Boolean, Path>>,
     val highwayPaths: List<Pair<String, Path>>,
     val highwayAnchors: List<Pair<String, Offset>>,
     val cityLabels: List<PreparedCityLabel>,
+    val infraLabels: List<PreparedInfraLabel>,
+    val microLabels: List<PreparedMicroLabel>,
     val latGridLines: List<Triple<Offset, Offset, String>>,
     val lonGridLines: List<Triple<Offset, Offset, String>>,
     val ukraineRadarOrigin: Offset,
