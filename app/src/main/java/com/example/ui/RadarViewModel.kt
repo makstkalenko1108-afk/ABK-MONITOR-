@@ -633,7 +633,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         val analyticsSnapshot = AnalyticsEngine.computeAnalyticsSnapshot(
             rawEvents = effectiveHistory,
             nowMillis = now,
-            channels = channels
+            channels = channels,
+            activeTargetsFallback = fusion.targets
         )
 
         val home = settings.homeLocation

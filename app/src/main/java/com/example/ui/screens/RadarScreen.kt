@@ -260,6 +260,7 @@ fun RadarScreen(
     onToggleColorblindMode: (Boolean) -> Unit = {},
     onCompleteOnboarding: () -> Unit = {},
     airAlerts: Map<String, com.example.data.model.ActiveRegionAlertRecord> = emptyMap(),
+    airAlertHistory: List<com.example.data.model.AlertHistoryEntry> = emptyList(),
     airAlertConfig: com.example.data.model.AirAlertSystemConfig = com.example.data.model.AirAlertSystemConfig(),
     alertSyncHealth: com.example.data.model.AlertSyncHealth = com.example.data.model.AlertSyncHealth(),
     isSystemSoundMuted: Boolean = false,
@@ -1810,6 +1811,7 @@ fun RadarScreen(
                             raionStatus = uiState.raionStatuses[uiState.selectedCity.raionId],
                             airAlertRecord = airAlerts[uiState.selectedCity.raionId]
                                 ?: airAlerts[uiState.selectedCity.oblastId],
+                            alertHistory = airAlertHistory,
                             isSuperadmin = isSuperadmin,
                             onManualSetAlert = { active ->
                                 val isKyiv = uiState.selectedCity.oblastId == "kyiv_city"
@@ -1838,6 +1840,7 @@ fun RadarScreen(
                             status = uiState.raionStatuses[uiState.selectedRaion.id],
                             airAlertRecord = airAlerts[uiState.selectedRaion.id]
                                 ?: airAlerts[uiState.selectedRaion.oblastId],
+                            alertHistory = airAlertHistory,
                             isSuperadmin = isSuperadmin,
                             onManualSetAlert = { active ->
                                 onManualSetRegionAlert(
@@ -1861,6 +1864,7 @@ fun RadarScreen(
                             oblast = uiState.selectedOblast,
                             status = uiState.regionStatuses[uiState.selectedOblast.id],
                             airAlertRecord = airAlerts[uiState.selectedOblast.id],
+                            alertHistory = airAlertHistory,
                             isSuperadmin = isSuperadmin,
                             onManualSetAlert = { active ->
                                 val kind = if (uiState.selectedOblast.id == "kyiv_city") {

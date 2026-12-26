@@ -1399,12 +1399,20 @@ class TargetGeoParserTest {
             calculatedSpeedKmh = 180
         )
 
-        val activePinned = computeTargetMotionState(target, 0f, animate = true, nowMillis = now)
-        assertFalse(activePinned.isExtrapolated)
-        assertFalse(activePinned.isDashedExtrapolated)
-        assertFalse(activePinned.isUnknownPosition)
-        assertEquals(target.coordinate, activePinned.coord)
-        assertEquals(target.headingDegrees, activePinned.headingDeg)
+        val staticPinned = computeTargetMotionState(target, 0f, animate = false, nowMillis = now)
+        assertFalse(staticPinned.isExtrapolated)
+        assertFalse(staticPinned.isDashedExtrapolated)
+        assertFalse(staticPinned.isUnknownPosition)
+        assertEquals(target.coordinate, staticPinned.coord)
+        assertEquals(target.headingDegrees, staticPinned.headingDeg)
+
+        val animatedGlide = computeTargetMotionState(target, 0f, animate = true, nowMillis = now)
+        assertTrue(animatedGlide.isExtrapolated)
+        assertTrue(animatedGlide.isDashedExtrapolated)
+        assertFalse(animatedGlide.isUnknownPosition)
+        val glideDistKm = com.example.data.geo.GeoMath.distanceKm(target.coordinate, animatedGlide.coord)
+        assertTrue("Expected bounded visual glide <= 8 km, got $glideDistKm", glideDistKm in 0.5..8.01)
+        assertEquals(target.headingDegrees, animatedGlide.headingDeg)
 
         val fallingStopped = computeTargetMotionState(
             target.copy(isFalling = true),

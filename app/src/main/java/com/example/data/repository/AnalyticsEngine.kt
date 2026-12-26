@@ -42,7 +42,8 @@ object AnalyticsEngine {
     fun computeAnalyticsSnapshot(
         rawEvents: List<HistoricalEventEntity>,
         nowMillis: Long,
-        channels: List<TelegramChannelInfo> = emptyList()
+        channels: List<TelegramChannelInfo> = emptyList(),
+        activeTargetsFallback: List<RadarTarget> = emptyList()
     ): AnalyticsSnapshot {
         val sevenDaysAgo = nowMillis - 7L * 24 * 60 * 60_000L
         val oneDayAgo = nowMillis - 24L * 60 * 60_000L
@@ -77,6 +78,31 @@ object AnalyticsEngine {
                 bucket.label = ev.locationLabel
             }
         }
+        // Supplement with active live targets (and their real waypoints) when history is still warming up
+        // or to ensure active hotspots appear immediately when the user enables the heatmap layer.
+        for (target in activeTargetsFallback) {
+            if (target.threatType == ThreatType.ALL_CLEAR || target.threatType == ThreatType.INFO) continue
+            val pts = if (target.waypoints.isNotEmpty()) target.waypoints.takeLast(4) else listOf(target.coordinate)
+            val baseWeight = when (target.threatType) {
+                ThreatType.BALLISTIC -> 3
+                ThreatType.CRUISE_MISSILE, ThreatType.CAB_GLIDE_BOMB -> 2
+                else -> target.quantity.coerceIn(1, 4)
+            }
+            for ((idx, pt) in pts.withIndex()) {
+                val latKey = (pt.lat * 4.2).roundToInt()
+                val lonKey = (pt.lon * 3.0).roundToInt()
+                val weight = if (idx == pts.lastIndex) baseWeight else 1
+                val bucket = buckets.getOrPut(latKey to lonKey) {
+                    HeatBucket(label = target.locationLabel)
+                }
+                bucket.weightedLatSum += pt.lat * weight
+                bucket.weightedLonSum += pt.lon * weight
+                bucket.count += weight
+                if (bucket.label.isBlank() && target.locationLabel.isNotBlank()) {
+                    bucket.label = target.locationLabel
+                }
+            }
+        }
         val maxHeat = buckets.values.maxOfOrNull { it.count }?.coerceAtLeast(1) ?: 1
         val heatmapPoints = buckets.values
             .sortedByDescending { it.count }
@@ -84,7 +110,7 @@ object AnalyticsEngine {
             .map { b ->
                 HeatmapPoint(
                     coordinate = LatLon(b.weightedLatSum / b.count, b.weightedLonSum / b.count),
-                    intensity = (b.count.toFloat() / maxHeat.toFloat()).coerceIn(0.18f, 1.0f),
+                    intensity = (b.count.toFloat() / maxHeat.toFloat()).coerceIn(0.22f, 1.0f),
                     count = b.count,
                     label = b.label
                 )

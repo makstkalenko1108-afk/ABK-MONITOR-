@@ -255,8 +255,27 @@ object TargetFlightPhysics {
     }
 
     /**
+     * Strict physical maximum speed per threat type (km/h) used to block impossible teleports
+     * across oblasts (e.g. reactive Shahed max 660 km/h, piston Shahed max 260 km/h).
+     */
+    fun strictMaxSpeedKmh(
+        threatType: ThreatType,
+        isReactiveFlag: Boolean = false
+    ): Double = when {
+        threatType == ThreatType.REACTIVE_UAV || (threatType == ThreatType.UAV && isReactiveFlag) -> 660.0
+        threatType == ThreatType.UAV -> 260.0
+        threatType == ThreatType.RECON_DRONE -> 180.0
+        threatType == ThreatType.HELICOPTER -> 360.0
+        threatType == ThreatType.CAB_GLIDE_BOMB -> 780.0
+        threatType == ThreatType.CRUISE_MISSILE -> 980.0
+        threatType == ThreatType.AVIATION -> 1600.0
+        threatType == ThreatType.BALLISTIC -> 4500.0
+        else -> 260.0
+    }
+
+    /**
      * Filters physically impossible outlier teleports between consecutive observations.
-     * Returns true if the step is plausible for the target type; false if likely a spike.
+     * Uses strict real-world speed limits (reactive UAV <= 660 km/h, piston UAV <= 260 km/h).
      */
     fun isPlausibleStep(
         from: LatLon,
@@ -264,16 +283,33 @@ object TargetFlightPhysics {
         elapsedMillis: Long,
         threatType: ThreatType,
         isReactiveFlag: Boolean = false,
-        speedOverrides: Map<String, Int> = emptyMap()
+        speedOverrides: Map<String, Int> = emptyMap(),
+        knownSpeedKmh: Int? = null
     ): Boolean {
         val distKm = GeoMath.distanceKm(from, to)
         if (distKm <= 1.5) return true
         val elapsedHours = (elapsedMillis.coerceAtLeast(1_000L)) / 3_600_000.0
-        val tuning = defaultTuning(threatType, isReactiveFlag, speedOverrides)
-        val maxPlausibleKmh = (tuning.speedKmh.coerceAtLeast(180) * 2.4).coerceAtLeast(450.0)
-        // Also allow late batched reports up to 85 km if elapsed time is short
-        val impliedSpeed = distKm / elapsedHours
-        return impliedSpeed <= maxPlausibleKmh || (elapsedMillis < 25_000L && distKm <= 12.0)
+        val hardMaxKmh = strictMaxSpeedKmh(threatType, isReactiveFlag)
+        val overrideCap = if (threatType == ThreatType.UAV && isReactiveFlag) {
+            speedOverrides[ThreatType.REACTIVE_UAV.name]?.toDouble()
+        } else {
+            speedOverrides[threatType.name]?.toDouble()
+        }
+        val baseCap = when {
+            overrideCap != null && overrideCap > 0.0 -> minOf(hardMaxKmh, overrideCap * 1.15)
+            else -> hardMaxKmh
+        }
+        // If we already have a real measured speed (e.g. 520 km/h Desna -> Oster),
+        // tightly bound reachability around that speed without exceeding the type max.
+        val effectiveMaxKmh = if (knownSpeedKmh != null && knownSpeedKmh > 40) {
+            minOf(baseCap, maxOf(knownSpeedKmh * 1.25, baseCap * 0.85))
+        } else {
+            baseCap
+        }
+        // Small localization slack (5 km for city center rounding) prevents false rejects on short hops
+        // while strictly blocking cross-oblast jumps like Desna -> Zhytomyr.
+        val maxReachableKm = elapsedHours * effectiveMaxKmh + 5.0
+        return distKm <= maxReachableKm
     }
 
     /**
@@ -292,6 +328,113 @@ object TargetFlightPhysics {
         val radiusScale = (turnRadiusKm / 4.5f).coerceIn(0.45f, 1.85f)
         return (0.06 + 0.16 * turnFrac * radiusScale).coerceIn(0.0, 0.30)
     }
+
+    /**
+     * Computes a smooth quadratic Bezier control point so a flying target visibly curves out of
+     * its previous heading and banks smoothly into the new course toward [to].
+     */
+    fun computeTurnControlPoint(
+        from: LatLon,
+        to: LatLon,
+        prevHeadingDeg: Float?,
+        turnRadiusKm: Float
+    ): LatLon {
+        val distKm = GeoMath.distanceKm(from, to)
+        val mid = greatCircleInterpolate(from, to, 0.5)
+        if (distKm < 0.3 || prevHeadingDeg == null) return mid
+
+        val directBearing = initialBearingDegrees(from, to)
+        val turnDeg = shortestAngleDelta(prevHeadingDeg, directBearing)
+        val absTurn = abs(turnDeg)
+        if (absTurn < 3f) return mid
+
+        // Project control point along the previous heading tangent so the aircraft starts flying
+        // in its old direction and smoothly curves onto the new line toward [to].
+        val handleFactor = (0.34 + (absTurn / 180.0) * 0.20) * (turnRadiusKm / 3.5f).coerceIn(0.75f, 1.45f)
+        val handleDistKm = (distKm * handleFactor).coerceAtMost(distKm * 0.65)
+        val tangentPoint = destinationPoint(from, prevHeadingDeg, handleDistKm)
+        // Blend with midpoint for wide turns (> 110°) so the arc never loops awkwardly backward
+        val blend = if (absTurn > 110f) ((absTurn - 110f) / 70f).coerceIn(0f, 0.55f).toDouble() else 0.0
+        return lerpCoord(tangentPoint, mid, blend)
+    }
+
+    /**
+     * Evaluates a point along a quadratic Bezier curve from [p0] via [p1] to [p2] at parameter [t].
+     */
+    fun quadraticBezierPoint(
+        p0: LatLon,
+        p1: LatLon,
+        p2: LatLon,
+        t: Double
+    ): LatLon {
+        val u = t.coerceIn(0.0, 1.0)
+        val inv = 1.0 - u
+        return LatLon(
+            lat = inv * inv * p0.lat + 2.0 * inv * u * p1.lat + u * u * p2.lat,
+            lon = inv * inv * p0.lon + 2.0 * inv * u * p1.lon + u * u * p2.lon
+        )
+    }
+
+    /**
+     * Computes the instantaneous forward bearing tangent of a quadratic Bezier curve at [t],
+     * so target icons smoothly rotate while banking through turns.
+     */
+    fun quadraticBezierTangentBearingDeg(
+        p0: LatLon,
+        p1: LatLon,
+        p2: LatLon,
+        t: Double
+    ): Float {
+        val u = t.coerceIn(0.001, 0.999)
+        val dLat = 2.0 * (1.0 - u) * (p1.lat - p0.lat) + 2.0 * u * (p2.lat - p1.lat)
+        val dLon = 2.0 * (1.0 - u) * (p1.lon - p0.lon) + 2.0 * u * (p2.lon - p1.lon)
+        if (abs(dLat) < 1e-8 && abs(dLon) < 1e-8) {
+            return initialBearingDegrees(p0, p2)
+        }
+        val curr = quadraticBezierPoint(p0, p1, p2, u)
+        val step = 0.002
+        val ahead = quadraticBezierPoint(p0, p1, p2, (u + step).coerceAtMost(1.0))
+        return if (GeoMath.distanceKm(curr, ahead) > 0.001) {
+            initialBearingDegrees(curr, ahead)
+        } else {
+            initialBearingDegrees(p0, p2)
+        }
+    }
+
+    /**
+     * Subtle, strictly-bounded forward cruise advance along the known heading between reports.
+     * Prevents targets from ever drifting blindly across oblasts while keeping radar flight alive.
+     */
+    fun computeBoundedVisualCruiseCoord(
+        origin: LatLon,
+        headingDeg: Float,
+        speedKmh: Int,
+        elapsedSinceReportMs: Long,
+        threatType: ThreatType,
+        isReactiveFlag: Boolean = false
+    ): Pair<LatLon, Double> {
+        if (speedKmh <= 0 || elapsedSinceReportMs <= 0L) return origin to 0.0
+        val maxVisualWindowMs = 240_000L // gentle live advance only during first 4 minutes after report
+        val effectiveElapsedMs = elapsedSinceReportMs.coerceIn(0L, maxVisualWindowMs)
+        val hardSpeedCap = strictMaxSpeedKmh(threatType, isReactiveFlag)
+        val safeSpeedKmh = speedKmh.toDouble().coerceIn(0.0, hardSpeedCap)
+        val maxVisualDistKm = when {
+            threatType == ThreatType.BALLISTIC -> 30.0
+            threatType == ThreatType.CRUISE_MISSILE -> 22.0
+            threatType == ThreatType.AVIATION -> 22.0
+            threatType == ThreatType.CAB_GLIDE_BOMB -> 18.0
+            threatType == ThreatType.REACTIVE_UAV || (threatType == ThreatType.UAV && isReactiveFlag) -> 16.0
+            threatType == ThreatType.HELICOPTER -> 8.0
+            threatType == ThreatType.RECON_DRONE -> 5.0
+            else -> 8.0
+        }
+        val rawDistKm = safeSpeedKmh * (effectiveElapsedMs / 3_600_000.0)
+        // Soft ease-out saturation toward maxVisualDistKm so movement decelerates gently instead of halting abruptly
+        val easedDistKm = maxVisualDistKm * (1.0 - kotlin.math.exp(-rawDistKm / (maxVisualDistKm * 0.65)))
+        val finalDistKm = easedDistKm.coerceIn(0.0, maxVisualDistKm)
+        return destinationPoint(origin, headingDeg, finalDistKm) to finalDistKm
+    }
+
 
     private fun chordLen(a: LatLon, b: LatLon): Double {
         val dx = a.lon - b.lon

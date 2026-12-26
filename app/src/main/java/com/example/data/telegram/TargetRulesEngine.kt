@@ -57,13 +57,93 @@ object TargetRulesEngine {
                 ttlMinutes = 35
             )
 
+    private val generalBallisticWarningRegex = Regex(
+        """(?:загроза\s+застосування\s+балістичн\S*(?:\s+озброєння|\s+ракет\S*)?|угроза\s+применения\s+баллистическ\S*(?:\s+вооружения|\s+ракет\S*)?|загроза\s+балістичн\S*(?:\s+(?:удару|ударів|ракети|ракет|озброєння))?|угроза\s+баллистическ\S*(?:\s+(?:удара|ударов|ракеты|ракет|вооружения))?|загроза\s+балістики|угроза\s+баллистики|балістична\s+(?:загроза|небезпека|тривога)|баллистическая\s+(?:угроза|опасность|тревога)|підвищена\s+балістична\s+небезпека|повышенная\s+баллистическая\s+опасность|можливе\s+застосування\s+балістики|можлива\s+балістика|возможна\s+баллистика|ballistic\s+threat)""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val concreteBallisticWeaponWords = listOf(
+        "іскандер-м", "искандер-м", "іскандер", "искандер",
+        "кинджал", "кинжал", "х-47", "kn-23", "циркон",
+        "с-300", "с-400", "точка-у"
+    )
+
+    private val genericSpeedBallisticWords = listOf(
+        "високошвидкісн", "высокоскоростн", "швидкісна ціль", "швидкісні цілі",
+        "быстрая цель", "скоростная цель"
+    )
+
+    /**
+     * Strips general ballistic threat warning headers/clauses so they never hijack
+     * the classification of specific drones, CABs, cruise missiles, or aircraft
+     * mentioned in the same post.
+     */
+    fun stripGeneralBallisticWarnings(lower: String): String {
+        return generalBallisticWarningRegex.replace(lower, " ").replace(Regex("""\s+"""), " ").trim()
+    }
+
+    fun hasGeneralBallisticWarning(lower: String): Boolean {
+        return generalBallisticWarningRegex.containsMatchIn(lower)
+    }
+
+    fun hasConcreteBallisticLaunchCue(lower: String): Boolean {
+        val cleaned = stripGeneralBallisticWarnings(lower)
+        if (cleaned.contains("іскандер-к") || cleaned.contains("искандер-к")) {
+            val withoutCruiseIskander = cleaned
+                .replace("іскандер-к", " ")
+                .replace("искандер-к", " ")
+            if (concreteBallisticWeaponWords.any { containsToken(withoutCruiseIskander, it) }) return true
+        } else if (concreteBallisticWeaponWords.any { containsToken(cleaned, it) }) {
+            return true
+        }
+        return cleaned.contains("пуск балістик") ||
+            cleaned.contains("пуски балістик") ||
+            cleaned.contains("пуск баллистик") ||
+            cleaned.contains("балістика на ") ||
+            cleaned.contains("баллистика на ") ||
+            cleaned.contains("балістика в ") ||
+            cleaned.contains("балістика у ") ||
+            cleaned.contains("балістика курс") ||
+            cleaned.contains("летить балістик") ||
+            cleaned.contains("летит баллистик") ||
+            cleaned.contains("балістика") ||
+            cleaned.contains("баллистика") ||
+            cleaned.contains("балістики") ||
+            cleaned.contains("баллистики")
+    }
+
+    /**
+     * True when a post is ONLY a general ballistic threat warning (e.g. "Загроза балістики по Київщині")
+     * with no concrete weapon launch or other airborne target mentioned.
+     */
+    fun isGeneralBallisticWarningOnly(rawText: String): Boolean {
+        val lower = rawText.lowercase().replace('’', '\'')
+        if (!hasGeneralBallisticWarning(lower)) return false
+        val cleaned = stripGeneralBallisticWarnings(lower)
+        if (cleaned.isBlank()) return true
+        if (hasConcreteBallisticLaunchCue(cleaned)) return false
+        return classifyWithDictionary(cleaned) == null
+    }
+
     fun classifyWithDictionary(lower: String): ThreatType? {
+        val cleaned = stripGeneralBallisticWarnings(lower)
+        val hasWarning = cleaned.length != lower.trim().length
+
         // Disambiguate cruise variant "Іскандер-К" before generic ballistic token "іскандер"
-        if (lower.contains("іскандер-к") || lower.contains("искандер-к")) {
+        if (cleaned.contains("іскандер-к") || cleaned.contains("искандер-к")) {
             return ThreatType.CRUISE_MISSILE
         }
-        val order = listOf(
-            ThreatType.BALLISTIC,
+
+        // 1. Always recognize explicit ballistic weapons (e.g. Iskander-M, Kinzhal, Zircon, S-300/400)
+        //    and explicit ballistic launches after stripping general warning headers.
+        val ballisticDictWords = getTriggerWordsFor(ThreatType.BALLISTIC)
+        val strictBallisticWords = ballisticDictWords.filterNot { it in genericSpeedBallisticWords }
+        if (strictBallisticWords.any { token -> token.isNotBlank() && containsToken(cleaned, token) }) {
+            return ThreatType.BALLISTIC
+        }
+
+        // 2. Check concrete non-ballistic target types BEFORE generic speed cues ("швидкісна ціль")
+        val specificOrder = listOf(
             ThreatType.CRUISE_MISSILE,
             ThreatType.CAB_GLIDE_BOMB,
             ThreatType.HELICOPTER,
@@ -72,11 +152,22 @@ object TargetRulesEngine {
             ThreatType.UAV,
             ThreatType.AVIATION
         )
-        for (type in order) {
+        for (type in specificOrder) {
             val words = getTriggerWordsFor(type)
-            if (words.any { token -> token.isNotBlank() && containsToken(lower, token) }) {
+            if (words.any { token -> token.isNotBlank() && containsToken(cleaned, token) }) {
                 return type
             }
+        }
+
+        // 3. Generic high-speed target cues ("швидкісна ціль") classify as ballistic only when no other weapon matched
+        val speedWords = ballisticDictWords.filter { it in genericSpeedBallisticWords }
+        if (speedWords.any { token -> token.isNotBlank() && containsToken(cleaned, token) }) {
+            return ThreatType.BALLISTIC
+        }
+
+        // 4. Pure general ballistic warning (no other airborne target in text) still returns BALLISTIC
+        if (hasWarning) {
+            return ThreatType.BALLISTIC
         }
         return null
     }

@@ -82,7 +82,7 @@ data class AirAlertSystemConfig(
     val regionAliases: Map<String, String> = DEFAULT_REGION_ALIASES,
     val fillColorHex: String = "#E11D48",
     val yellowFillColorHex: String = "#F59E0B",
-    val fillOpacity: Float = 0.24f,
+    val fillOpacity: Float = 0.30f,
     val staleThresholdSeconds: Int = 180,
     val overdueAlertMinutes: Int = 240,
     val dedupWindowSeconds: Int = 90,

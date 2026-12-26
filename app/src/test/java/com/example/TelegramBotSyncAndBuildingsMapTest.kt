@@ -233,11 +233,11 @@ class TelegramBotSyncAndBuildingsMapTest {
     }
 
     @Test
-    fun buildingsMapIsDefaultAndTargetMotionIsOffByDefault() {
+    fun buildingsMapAndSmoothTargetMotionAreDefault() {
         val layers = com.example.data.model.MapLayersConfig()
         val settings = com.example.data.model.RadarSettings()
         assertTrue(layers.showOsmBaseMap)
         assertFalse(layers.showSatelliteBase)
-        assertFalse(settings.animateTargetMotion)
+        assertTrue(settings.animateTargetMotion)
     }
 }

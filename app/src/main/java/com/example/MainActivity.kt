@@ -552,6 +552,7 @@ fun SkyRadarApp(
                                 onToggleColorblindMode = { viewModel.setColorblindMode(it) },
                                 onCompleteOnboarding = { viewModel.completeOnboarding() },
                                 airAlerts = airAlerts,
+                                airAlertHistory = airAlertHistory,
                                 airAlertConfig = airAlertConfig,
                                 alertSyncHealth = alertSyncHealth,
                                 isSystemSoundMuted = viewModel.isSystemSoundMuted(),
@@ -654,8 +655,6 @@ fun SkyRadarApp(
                                 onSetMapThemeMode = { viewModel.setMapThemeMode(it) },
                                 onToggleEconomyMode = { viewModel.toggleEconomyMode(it) },
                                 onSetAppLanguage = { viewModel.setAppLanguage(it) },
-                                onGoogleSignIn = { viewModel.signInWithGoogle(context) },
-                                onGoogleSignOut = { viewModel.signOutGoogle(context) },
                                 telegramSyncState = telegramSyncState,
                                 onTelegramConnectToken = { viewModel.connectTelegramBotToken(it) },
                                 onTelegramCheckPairing = { viewModel.checkTelegramBotPairing() },
@@ -667,7 +666,6 @@ fun SkyRadarApp(
                                 onTelegramDisconnect = { viewModel.disconnectTelegramBot(it) },
                                 onSetLightAppTheme = { viewModel.setLightAppTheme(it) },
                                 onSetColorblindMode = { viewModel.setColorblindMode(it) },
-                                onSetMapTilerApiKey = { viewModel.setMapTilerApiKey(it) },
                                 onSetAnimationQuality = { viewModel.setAnimationQuality(it) },
                                 onSetIconSetVariant = { viewModel.setIconSetVariant(it) },
                                 onEnableAlertSoundOptIn = { viewModel.enableAlertSoundOptIn() },
@@ -741,8 +739,6 @@ fun SkyRadarApp(
                                         viewModel.resolveMapErrorReport(reportId, status)
                                     },
                                     onForcePromoteRejected = { item -> viewModel.forcePromoteRejectedMessage(item) },
-                                    onGoogleSignIn = { viewModel.signInWithGoogle(context) },
-                                    onGoogleSignOut = { viewModel.signOutGoogle(context) },
                                     onUpdateReactiveTriggerWords = { words ->
                                         viewModel.updateReactiveTriggerWords(words)
                                     },

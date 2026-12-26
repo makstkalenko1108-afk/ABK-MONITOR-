@@ -205,21 +205,44 @@ internal fun projectCoordinate(origin: LatLon, headingDeg: Float, distanceKm: Do
 internal fun computeTargetMotionState(
     target: RadarTarget,
     @Suppress("UNUSED_PARAMETER") globalMotionPhase: Float,
-    @Suppress("UNUSED_PARAMETER") animate: Boolean,
+    animate: Boolean,
     nowMillis: Long = System.currentTimeMillis()
 ): TargetMotionState {
     val heading = target.headingDegrees
     val elapsedMs = (nowMillis - target.lastSeenMillis).coerceAtLeast(0L)
-    val isUnknownPos = !target.isDowned &&
+    val isMovingType = !target.isDowned &&
         !target.isFalling &&
+        !target.isCircling &&
+        !target.isDirectionOnlyArrow &&
         target.status != TrackStatus.STALE &&
         target.threatType != ThreatType.ALL_CLEAR &&
         target.threatType != ThreatType.AIR_ALERT &&
-        target.threatType != ThreatType.INFO &&
-        elapsedMs > TrackingConfig.EXTRAPOLATION_MAX_AGE_MS
+        target.threatType != ThreatType.INFO
+    val isUnknownPos = isMovingType && elapsedMs > TrackingConfig.EXTRAPOLATION_MAX_AGE_MS
 
-    // Targets always stay anchored strictly at their real reported coordinate —
-    // never projected/moved across Ukraine by dead-reckoning timers.
+    // Strictly-bounded live forward glide between reports (<= 8 km piston UAV, <= 16 km reactive UAV,
+    // gracefully tapering over first 4 minutes) so the radar visibly feels alive without ever drifting across Ukraine.
+    if (animate && isMovingType && heading != null && target.calculatedSpeedKmh > 0 && elapsedMs in 1_000L..240_000L) {
+        val (glideCoord, distKm) = com.example.data.geo.TargetFlightPhysics.computeBoundedVisualCruiseCoord(
+            origin = target.coordinate,
+            headingDeg = heading,
+            speedKmh = target.calculatedSpeedKmh,
+            elapsedSinceReportMs = elapsedMs,
+            threatType = target.threatType,
+            isReactiveFlag = target.isReactiveUav
+        )
+        return TargetMotionState(
+            coord = glideCoord,
+            headingDeg = heading,
+            opacity = 1f,
+            isExtrapolated = distKm > 0.25,
+            isDashedExtrapolated = elapsedMs > TrackingConfig.EXTRAPOLATION_DASHED_AFTER_MS && distKm > 0.5,
+            uncertaintyRadiusKm = (distKm * 0.35).coerceAtMost(6.0),
+            isUnknownPosition = false,
+            exitedBorder = false
+        )
+    }
+
     return TargetMotionState(
         coord = target.coordinate,
         headingDeg = heading,
@@ -1493,23 +1516,33 @@ internal fun DrawScope.drawTacticalEventMarkerOnMap(
 }
 
 internal fun DrawScope.drawHeatmapOverlay(
-    planarPoints: List<Pair<Offset, com.example.data.model.HeatmapPoint>>,
-    invScale: Float
+    screenPoints: List<Pair<Offset, com.example.data.model.HeatmapPoint>>,
+    baseRadiusPx: Float
 ) {
-    if (planarPoints.isEmpty()) return
-    val baseRadius = 18f * invScale
-    for ((center, hp) in planarPoints) {
-        val t = hp.intensity.coerceIn(0.08f, 1.0f)
-        val r = baseRadius * (0.65f + t * 1.15f)
+    if (screenPoints.isEmpty()) return
+    val clampedBase = baseRadiusPx.coerceIn(18f, 150f)
+    for ((center, hp) in screenPoints) {
+        if (!isInsideCanvas(center, size, margin = clampedBase * 1.8f)) continue
+        val t = hp.intensity.coerceIn(0.16f, 1.0f)
+        val r = clampedBase * (0.72f + t * 0.95f)
         val coreColor = when {
-            t >= 0.72f -> Color(0xFFEF4444).copy(alpha = 0.56f * t)
-            t >= 0.42f -> Color(0xFFF59E0B).copy(alpha = 0.48f * t)
-            else -> Color(0xFF10B981).copy(alpha = 0.36f * t)
+            t >= 0.72f -> Color(0xFFEF4444).copy(alpha = (0.42f + 0.28f * t).coerceAtMost(0.72f))
+            t >= 0.42f -> Color(0xFFF59E0B).copy(alpha = (0.34f + 0.24f * t).coerceAtMost(0.60f))
+            else -> Color(0xFF10B981).copy(alpha = (0.26f + 0.20f * t).coerceAtMost(0.46f))
         }
-        val midColor = coreColor.copy(alpha = coreColor.alpha * 0.45f)
+        val midColor = when {
+            t >= 0.72f -> Color(0xFFF97316).copy(alpha = coreColor.alpha * 0.56f)
+            t >= 0.42f -> Color(0xFFFBBF24).copy(alpha = coreColor.alpha * 0.50f)
+            else -> Color(0xFF34D399).copy(alpha = coreColor.alpha * 0.46f)
+        }
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(coreColor, midColor, Color.Transparent),
+                colorStops = arrayOf(
+                    0.0f to coreColor,
+                    0.42f to midColor,
+                    0.78f to midColor.copy(alpha = midColor.alpha * 0.28f),
+                    1.0f to Color.Transparent
+                ),
                 center = center,
                 radius = r
             ),

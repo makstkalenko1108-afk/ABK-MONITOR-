@@ -57,6 +57,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -101,6 +102,7 @@ import com.example.ui.theme.LocalIsLightTheme
 import com.example.ui.theme.RadarAmber
 import com.example.ui.theme.RadarBorderSubtle
 import com.example.ui.theme.RadarCyan
+import com.example.ui.theme.RadarSurfaceElevated
 import com.example.ui.theme.RadarGreen
 import com.example.ui.theme.RadarSurfaceHighlight
 import com.example.ui.theme.TacticalPanelBg
@@ -1073,6 +1075,7 @@ fun CityDetailCard(
     targetsInCity: List<RadarTarget>,
     raionStatus: RaionStatus?,
     airAlertRecord: com.example.data.model.ActiveRegionAlertRecord? = null,
+    alertHistory: List<com.example.data.model.AlertHistoryEntry> = emptyList(),
     isSuperadmin: Boolean = false,
     onManualSetAlert: ((Boolean) -> Unit)? = null,
     isHomeCity: Boolean,
@@ -1154,6 +1157,23 @@ fun CityDetailCard(
                 testTagPrefix = "city_alert_${city.id}"
             )
 
+            val cityHistory = remember(alertHistory, city.id, city.raionId, city.oblastId, nowMillis / 60_000L) {
+                filterRegionAlertHistoryLastDays(
+                    entries = alertHistory,
+                    nowMillis = nowMillis,
+                    days = 3,
+                    oblastId = city.oblastId,
+                    raionId = if (city.oblastId == "kyiv_city" || city.id == "kyiv") null else city.raionId,
+                    isStandaloneCity = city.oblastId == "kyiv_city" || city.id == "kyiv"
+                )
+            }
+            RegionAlertHistory3DaysBlock(
+                entries = cityHistory,
+                activeRecord = airAlertRecord,
+                nowMillis = nowMillis,
+                testTagPrefix = "city_history_${city.id}"
+            )
+
             val targetAccent = if (targetsInCity.isNotEmpty()) ThreatBallisticRed else if (isAlertActive) ThreatUavAmber else RadarGreen
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
@@ -1202,6 +1222,7 @@ fun RaionDetailCard(
     raion: RaionBoundary,
     status: RaionStatus?,
     airAlertRecord: com.example.data.model.ActiveRegionAlertRecord? = null,
+    alertHistory: List<com.example.data.model.AlertHistoryEntry> = emptyList(),
     isSuperadmin: Boolean = false,
     onManualSetAlert: ((Boolean) -> Unit)? = null,
     isHomeRaion: Boolean,
@@ -1280,6 +1301,23 @@ fun RaionDetailCard(
                 testTagPrefix = "raion_alert_${raion.id}"
             )
 
+            val raionHistory = remember(alertHistory, raion.id, raion.oblastId, nowMillis / 60_000L) {
+                filterRegionAlertHistoryLastDays(
+                    entries = alertHistory,
+                    nowMillis = nowMillis,
+                    days = 3,
+                    oblastId = raion.oblastId,
+                    raionId = raion.id,
+                    isStandaloneCity = false
+                )
+            }
+            RegionAlertHistory3DaysBlock(
+                entries = raionHistory,
+                activeRecord = airAlertRecord,
+                nowMillis = nowMillis,
+                testTagPrefix = "raion_history_${raion.id}"
+            )
+
             val updatedHms = if (ts > 0L) " • Оновлено: ${formatTimeHms(ts)}" else ""
             Text(
                 text = "Цілей у районі: $targetsCount • WGS-84: ${formatCoordWgs84(raion.center.lat, raion.center.lon)}$updatedHms",
@@ -1303,6 +1341,7 @@ fun OblastDetailCard(
     oblast: OblastBoundary,
     status: RegionStatus?,
     airAlertRecord: com.example.data.model.ActiveRegionAlertRecord? = null,
+    alertHistory: List<com.example.data.model.AlertHistoryEntry> = emptyList(),
     isSuperadmin: Boolean = false,
     onManualSetAlert: ((Boolean) -> Unit)? = null,
     isHomeOblast: Boolean,
@@ -1376,6 +1415,23 @@ fun OblastDetailCard(
                 isSuperadmin = isSuperadmin,
                 onManualSetAlert = onManualSetAlert,
                 testTagPrefix = "oblast_alert_${oblast.id}"
+            )
+
+            val oblastHistory = remember(alertHistory, oblast.id, nowMillis / 60_000L) {
+                filterRegionAlertHistoryLastDays(
+                    entries = alertHistory,
+                    nowMillis = nowMillis,
+                    days = 3,
+                    oblastId = oblast.id,
+                    raionId = null,
+                    isStandaloneCity = oblast.id == "kyiv_city"
+                )
+            }
+            RegionAlertHistory3DaysBlock(
+                entries = oblastHistory,
+                activeRecord = airAlertRecord,
+                nowMillis = nowMillis,
+                testTagPrefix = "oblast_history_${oblast.id}"
             )
 
             val updatedHms = if (ts > 0L) " • Оновлено: ${formatTimeHms(ts)}" else ""
@@ -1464,8 +1520,8 @@ private fun IndependentAlertInfoBlock(
             }
 
             if (record != null) {
-                val startStr = if (record.startedAtMillis > 0L) formatTimeHms(record.startedAtMillis) else "—"
-                val endStr = record.endedAtMillis?.let { " • Відбій: ${formatTimeHms(it)}" }.orEmpty()
+                val startStr = if (record.startedAtMillis > 0L) formatDateTimeKyiv(record.startedAtMillis) else "—"
+                val endStr = record.endedAtMillis?.let { " • Відбій: ${formatDateTimeKyiv(it)}" }.orEmpty()
                 Text(
                     text = "Початок: $startStr$endStr",
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
@@ -1720,3 +1776,209 @@ fun ShelterDetailCard(
     }
 }
 
+/**
+ * Formats epoch millis as "dd.MM HH:mm" in Kyiv timezone so every alert timestamp includes its date.
+ */
+internal fun formatDateTimeKyiv(millis: Long): String {
+    if (millis <= 0L) return "—"
+    val sdf = java.text.SimpleDateFormat("dd.MM HH:mm", java.util.Locale.getDefault()).apply {
+        timeZone = java.util.TimeZone.getTimeZone("Europe/Kyiv")
+    }
+    return sdf.format(java.util.Date(millis))
+}
+
+/**
+ * Filters alert history entries strictly to the last [days] days for a specific city, raion, or oblast.
+ * Standalone Kyiv City ("kyiv_city") is kept completely separate from Kyiv Oblast ("kyiv_oblast").
+ */
+internal fun filterRegionAlertHistoryLastDays(
+    entries: List<com.example.data.model.AlertHistoryEntry>,
+    nowMillis: Long,
+    days: Int = 3,
+    oblastId: String,
+    raionId: String?,
+    isStandaloneCity: Boolean
+): List<com.example.data.model.AlertHistoryEntry> {
+    val cutoff = nowMillis - days.toLong() * 24L * 60L * 60_000L
+    return entries
+        .asSequence()
+        .filter { entry ->
+            val endOrStart = entry.endedAtMillis ?: entry.startedAtMillis
+            endOrStart >= cutoff && entry.startedAtMillis > 0L
+        }
+        .filter { entry ->
+            when {
+                isStandaloneCity ->
+                    entry.regionKey == "kyiv_city" || entry.oblastId == "kyiv_city"
+                raionId != null ->
+                    entry.raionId == raionId || (entry.raionId == null && entry.oblastId == oblastId)
+                else ->
+                    entry.oblastId == oblastId && entry.raionId == null
+            }
+        }
+        .sortedByDescending { it.startedAtMillis }
+        .distinctBy { "${it.regionKey}_${it.startedAtMillis}" }
+        .toList()
+}
+
+@Composable
+private fun RegionAlertHistory3DaysBlock(
+    entries: List<com.example.data.model.AlertHistoryEntry>,
+    activeRecord: com.example.data.model.ActiveRegionAlertRecord?,
+    nowMillis: Long,
+    testTagPrefix: String
+) {
+    var expanded by remember(testTagPrefix) { mutableStateOf(false) }
+
+    val showActiveRow = activeRecord != null &&
+        activeRecord.active &&
+        activeRecord.startedAtMillis > 0L &&
+        entries.none { kotlin.math.abs(it.startedAtMillis - activeRecord.startedAtMillis) < 60_000L }
+
+    val totalCount = entries.size + (if (showActiveRow) 1 else 0)
+    val collapsedLimit = 3
+    val visibleEntries = if (expanded) entries else entries.take(
+        (collapsedLimit - (if (showActiveRow) 1 else 0)).coerceAtLeast(1)
+    )
+    val hiddenCount = (entries.size - visibleEntries.size).coerceAtLeast(0)
+
+    Surface(
+        color = RadarSurfaceElevated.copy(alpha = 0.72f),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, RadarBorderSubtle.copy(alpha = 0.75f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("${testTagPrefix}_block")
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Schedule,
+                        contentDescription = null,
+                        tint = RadarCyan,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "Історія тривог за 3 дні ($totalCount)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = RadarCyan,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                if (hiddenCount > 0 || expanded) {
+                    TextButton(
+                        onClick = { expanded = !expanded },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("${testTagPrefix}_toggle")
+                    ) {
+                        Text(
+                            text = if (expanded) "Згорнути" else "Ще $hiddenCount",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = RadarCyan
+                        )
+                    }
+                }
+            }
+
+            if (totalCount == 0) {
+                Text(
+                    text = "За останні 3 дні тривог не зафіксовано",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextMuted
+                )
+            } else {
+                if (showActiveRow && activeRecord != null) {
+                    val isYellow = activeRecord.alertLevel == com.example.data.model.AirAlertLevel.YELLOW
+                    val dotColor = if (isYellow) ThreatUavAmber else ThreatBallisticRed
+                    val startStr = formatDateTimeKyiv(activeRecord.startedAtMillis)
+                    val durStr = formatDurationClock(activeRecord.durationMillis(nowMillis))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(dotColor)
+                            )
+                            Text(
+                                text = "$startStr — триває",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                color = dotColor,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Text(
+                            text = durStr,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                            color = dotColor,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                visibleEntries.forEach { entry ->
+                    val startStr = formatDateTimeKyiv(entry.startedAtMillis)
+                    val endStr = entry.endedAtMillis?.let { formatDateTimeKyiv(it) } ?: "відбій"
+                    val durMs = if (entry.durationMillis > 0L) {
+                        entry.durationMillis
+                    } else if (entry.endedAtMillis != null) {
+                        (entry.endedAtMillis - entry.startedAtMillis).coerceAtLeast(0L)
+                    } else 0L
+                    val durStr = if (durMs > 0L) formatDurationClock(durMs) else "—"
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(RadarGreen.copy(alpha = 0.85f))
+                            )
+                            Text(
+                                text = "$startStr — $endStr",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Text(
+                            text = durStr,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                            color = TextSecondary
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

@@ -60,6 +60,73 @@ class RadarAlertEngine(private val context: Context) {
 
         const val PHRASE_REACTIVE_UAV = "Загроза застосування Реактивних БпЛА"
         const val PHRASE_HIGH_SPEED = "Загроза застосування Високошвидкісних цілей"
+        const val BALLISTIC_VOICE_COOLDOWN_MS = 5 * 60_000L
+        const val SAME_PHRASE_VOICE_COOLDOWN_MS = 90_000L
+        const val TARGET_VOICE_MIN_GAP_MS = 8_000L
+        const val TARGET_ID_VOICE_TTL_MS = 15 * 60_000L
+
+        internal fun filterTargetsForVoice(
+            targets: List<RadarTarget>,
+            homeLocation: HomeLocation
+        ): List<RadarTarget> {
+            return targets.filter { TargetGeoParser.isTargetInUserRaion(it, homeLocation) }
+        }
+
+        internal fun selectTargetVoiceDecision(
+            newTargets: List<RadarTarget>,
+            activatedHomeAlerts: List<Pair<String, RegionAlertState>>,
+            clearedRegions: List<String>,
+            homeLocation: HomeLocation,
+            nowMillis: Long,
+            lastBallisticVoiceMillis: Long,
+            announcedTargetIds: Map<String, Long>
+        ): Pair<String?, Boolean> {
+            // Voice ONLY announces targets actually located inside the user's configured district (raion).
+            val freshRaionTargets = filterTargetsForVoice(newTargets, homeLocation).filter { t ->
+                val lastAnnounced = announcedTargetIds[t.id]
+                lastAnnounced == null || (nowMillis - lastAnnounced) >= TARGET_ID_VOICE_TTL_MS
+            }
+            val ballisticAllowed = lastBallisticVoiceMillis <= 0L ||
+                (nowMillis - lastBallisticVoiceMillis) >= BALLISTIC_VOICE_COOLDOWN_MS
+
+            val explicitReactiveUav = freshRaionTargets.firstOrNull {
+                it.isReactiveUav && TargetGeoParser.matchesExplicitHomeCityDestination(it, homeLocation)
+            }
+            val explicitHighSpeed = if (ballisticAllowed) {
+                freshRaionTargets.firstOrNull {
+                    (it.isHighSpeed || it.threatType == ThreatType.BALLISTIC) &&
+                        TargetGeoParser.matchesExplicitHomeCityDestination(it, homeLocation)
+                }
+            } else null
+            val ballisticTarget = if (ballisticAllowed) {
+                freshRaionTargets.firstOrNull { it.threatType == ThreatType.BALLISTIC }
+            } else null
+
+            return when {
+                explicitReactiveUav != null -> PHRASE_REACTIVE_UAV to false
+                explicitHighSpeed != null -> PHRASE_HIGH_SPEED to (explicitHighSpeed.threatType == ThreatType.BALLISTIC)
+                ballisticTarget != null -> {
+                    val origin = ballisticTarget.launchOriginLabel
+                    val text = if (!origin.isNullOrBlank()) {
+                        "Увага. Загроза балістики з району $origin. Пройдіть в укриття."
+                    } else {
+                        "Увага. Загроза балістики. Пройдіть в укриття."
+                    }
+                    text to true
+                }
+                activatedHomeAlerts.isNotEmpty() -> {
+                    val (regionName, state) = activatedHomeAlerts.first()
+                    val text = if (state == RegionAlertState.CRITICAL) {
+                        "Повітряна тривога, $regionName. Пройдіть в укриття."
+                    } else {
+                        "Увага, загроза у секторі $regionName."
+                    }
+                    text to false
+                }
+                clearedRegions.isNotEmpty() -> "Відбій тривоги, ${clearedRegions.first()}." to false
+                else -> null to false
+            }
+        }
 
         fun isHourInQuietWindow(hour: Int, startHour: Int, endHour: Int): Boolean {
             val h = ((hour % 24) + 24) % 24
@@ -87,8 +154,10 @@ class RadarAlertEngine(private val context: Context) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var lastAudioPlayMillis = 0L
-    private var lastVoicePlayMillis = 0L
-    private var lastVoicePhrase: String? = null
+    @Volatile private var lastVoicePlayMillis = 0L
+    @Volatile private var lastBallisticVoiceMillis = 0L
+    private val recentVoicePhrases = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val announcedVoiceTargetIds = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     private val ttsReady = AtomicBoolean(false)
     private val pendingSpeech = ConcurrentLinkedQueue<Pair<String, Float>>()
@@ -279,57 +348,44 @@ class RadarAlertEngine(private val context: Context) {
     ) {
         if (newTargets.isEmpty() && activatedHomeAlerts.isEmpty() && clearedRegions.isEmpty()) return
 
-        val explicitReactiveUav = newTargets.firstOrNull {
-            it.isReactiveUav && TargetGeoParser.matchesExplicitHomeCityDestination(it, homeLocation)
-        }
-        val explicitHighSpeed = newTargets.firstOrNull {
-            (it.isHighSpeed || it.threatType == ThreatType.BALLISTIC) &&
-                TargetGeoParser.matchesExplicitHomeCityDestination(it, homeLocation)
-        }
-        val ballisticTarget = newTargets.firstOrNull { it.threatType == ThreatType.BALLISTIC }
+        val now = System.currentTimeMillis()
+        announcedVoiceTargetIds.entries.removeIf { now - it.value > TARGET_ID_VOICE_TTL_MS }
 
-        val hasCriticalTarget = newTargets.any {
+        val raionNewTargets = filterTargetsForVoice(newTargets, homeLocation)
+        val hasCriticalTarget = raionNewTargets.any {
             it.threatType == ThreatType.BALLISTIC ||
                 it.threatType == ThreatType.CRUISE_MISSILE ||
                 it.threatType == ThreatType.AVIATION
-        } || explicitReactiveUav != null || explicitHighSpeed != null
+        }
         val hasCriticalRegion = activatedHomeAlerts.any { it.second == RegionAlertState.CRITICAL }
         val hasCritical = hasCriticalTarget || hasCriticalRegion
 
-        // Build calm voice announcement per strict rules
-        val voicePhrase: String? = when {
-            explicitReactiveUav != null -> PHRASE_REACTIVE_UAV
-            explicitHighSpeed != null -> PHRASE_HIGH_SPEED
-            ballisticTarget != null -> {
-                val origin = ballisticTarget.launchOriginLabel
-                if (!origin.isNullOrBlank()) {
-                    "Увага. Загроза балістики з району $origin. Пройдіть в укриття."
-                } else {
-                    "Увага. Загроза балістики. Пройдіть в укриття."
-                }
-            }
-            activatedHomeAlerts.isNotEmpty() -> {
-                val (regionName, state) = activatedHomeAlerts.first()
-                if (state == RegionAlertState.CRITICAL) {
-                    "Повітряна тривога, $regionName. Пройдіть в укриття."
-                } else {
-                    "Увага, загроза у секторі $regionName."
-                }
-            }
-            clearedRegions.isNotEmpty() -> "Відбій тривоги, ${clearedRegions.first()}."
-            else -> null
-        }
+        val (voicePhrase, isBallisticVoice) = selectTargetVoiceDecision(
+            newTargets = newTargets,
+            activatedHomeAlerts = activatedHomeAlerts,
+            clearedRegions = clearedRegions,
+            homeLocation = homeLocation,
+            nowMillis = now,
+            lastBallisticVoiceMillis = lastBallisticVoiceMillis,
+            announcedTargetIds = announcedVoiceTargetIds
+        )
 
-        // 1. Voice-only calm announcement (no siren/tone when voice alerts are enabled)
+        // 1. Voice-only calm announcement (strictly district-only for targets, with 5-min ballistic cooldown)
         val quietSuppressed = isWithinQuietHours(settings = settings, isCritical = hasCritical)
         val shouldSpeak = !quietSuppressed && settings.voiceAlertsEnabled && voicePhrase != null
         val shouldPlayTone = !quietSuppressed &&
             !shouldSpeak &&
             settings.soundAlertsEnabled &&
             settings.soundProfile != AlertSoundProfile.SILENT &&
-            (newTargets.isNotEmpty() || activatedHomeAlerts.isNotEmpty() || clearedRegions.isNotEmpty())
+            (raionNewTargets.isNotEmpty() || activatedHomeAlerts.isNotEmpty() || clearedRegions.isNotEmpty())
 
         if (shouldPlayTone || shouldSpeak) {
+            if (shouldSpeak && voicePhrase != null) {
+                raionNewTargets.forEach { announcedVoiceTargetIds[it.id] = now }
+                if (isBallisticVoice) {
+                    lastBallisticVoiceMillis = now
+                }
+            }
             scope.launch {
                 if (shouldSpeak && voicePhrase != null) {
                     speakCalm(
@@ -339,16 +395,16 @@ class RadarAlertEngine(private val context: Context) {
                     )
                 } else if (shouldPlayTone) {
                     val audioKind = when {
-                        newTargets.any { it.isFalling } -> ThreatAudioKind.FALLING
-                        newTargets.any {
+                        raionNewTargets.any { it.isFalling } -> ThreatAudioKind.FALLING
+                        raionNewTargets.any {
                             it.threatType == ThreatType.BALLISTIC ||
                                 it.threatType == ThreatType.CRUISE_MISSILE ||
                                 it.threatType == ThreatType.AVIATION ||
                                 it.threatType == ThreatType.CAB_GLIDE_BOMB
                         } -> ThreatAudioKind.MISSILE
-                        newTargets.any { it.threatType == ThreatType.UAV || it.threatType == ThreatType.RECON_DRONE } ->
+                        raionNewTargets.any { it.threatType == ThreatType.UAV || it.threatType == ThreatType.RECON_DRONE } ->
                             ThreatAudioKind.SHAHED
-                        newTargets.isEmpty() && activatedHomeAlerts.isEmpty() && clearedRegions.isNotEmpty() ->
+                        raionNewTargets.isEmpty() && activatedHomeAlerts.isEmpty() && clearedRegions.isNotEmpty() ->
                             ThreatAudioKind.ALL_CLEAR
                         else -> ThreatAudioKind.HOME_ALERT
                     }
@@ -418,26 +474,29 @@ class RadarAlertEngine(private val context: Context) {
             else -> null
         }
 
+        // Voice strictly announces ONLY targets & events actually inside the user's configured district (raion).
+        val voiceRaionEntered = filterTargetsForVoice(raionEnteredTargets, homeLocation)
+        val voiceTurningToward = filterTargetsForVoice(turningTowardTargets, homeLocation)
+        val voiceMovingAway = filterTargetsForVoice(movingAwayTargets, homeLocation)
+        val voiceEvents = newTacticalEvents.filter { TargetGeoParser.isEventInUserRaion(it, homeLocation) }
+        val voiceExplosionEvt = voiceEvents.firstOrNull { it.kind == TacticalEventKind.EXPLOSION_IMPACT }
+        val voiceFallingEvt = voiceEvents.firstOrNull { it.kind == TacticalEventKind.FALLING_IMPACT }
+
         val voicePhrase = when {
-            explosionEvt != null -> "Увага! Зафіксовано вибух у районі ${explosionEvt.locationLabel}. Будьте в укритті."
-            fallingEvt != null -> "Увага! Падіння цілі у районі ${fallingEvt.locationLabel}."
-            raionEnteredTargets.isNotEmpty() -> {
-                val t = raionEnteredTargets.first()
+            voiceExplosionEvt != null -> "Увага! Зафіксовано вибух у районі ${voiceExplosionEvt.locationLabel}. Будьте в укритті."
+            voiceFallingEvt != null -> "Увага! Падіння цілі у районі ${voiceFallingEvt.locationLabel}."
+            voiceRaionEntered.isNotEmpty() -> {
+                val t = voiceRaionEntered.first()
                 "Увага! ${t.threatType.labelRu} увійшла у ваш район, ${t.locationLabel}."
             }
-            turningTowardTargets.isNotEmpty() -> {
-                val t = turningTowardTargets.first()
+            voiceTurningToward.isNotEmpty() -> {
+                val t = voiceTurningToward.first()
                 "Увага, ціль ${t.threatType.labelRu} повернула до вас."
             }
-            movingAwayTargets.isNotEmpty() -> {
-                val t = movingAwayTargets.first()
+            voiceMovingAway.isNotEmpty() -> {
+                val t = voiceMovingAway.first()
                 "Ціль ${t.threatType.labelRu} віддаляється."
             }
-            exitedOblastTargets.isNotEmpty() -> {
-                val sector = homeLocation.displayLabel.ifBlank { "вашої області" }
-                "Ціль вийшла за межі $sector."
-            }
-            clearedTargetLabels.isNotEmpty() -> "Відбій по цілі у районі ${clearedTargetLabels.first()}."
             else -> null
         }
 
@@ -573,10 +632,12 @@ class RadarAlertEngine(private val context: Context) {
         if (respectSilentMode && isDeviceSilent()) return
         val now = System.currentTimeMillis()
         val normalizedPhrase = AlertSpeechFormatter.normalizeForSpeech(phrase)
-        if (!bypassCooldown && normalizedPhrase == lastVoicePhrase && now - lastVoicePlayMillis < 10_000L) return
-        if (!bypassCooldown && now - lastVoicePlayMillis < 3_000L) return
+        recentVoicePhrases.entries.removeIf { now - it.value > TARGET_ID_VOICE_TTL_MS }
+        val prevSamePhrase = recentVoicePhrases[normalizedPhrase]
+        if (!bypassCooldown && prevSamePhrase != null && now - prevSamePhrase < SAME_PHRASE_VOICE_COOLDOWN_MS) return
+        if (!bypassCooldown && now - lastVoicePlayMillis < TARGET_VOICE_MIN_GAP_MS) return
         lastVoicePlayMillis = now
-        lastVoicePhrase = normalizedPhrase
+        recentVoicePhrases[normalizedPhrase] = now
 
         val gain = (volumePercent.coerceIn(20, 100) / 100f)
         val engine = tts

@@ -382,6 +382,7 @@ fun RadarMapCanvas(
     val glideAnim = remember { Animatable(1f) }
     val prevCoordByTrack = remember { mutableStateMapOf<String, LatLon>() }
     val currentCoordSnapshot = remember { mutableMapOf<String, LatLon>() }
+    val prevLastSeenByTrack = remember { mutableMapOf<String, Long>() }
     val prevHeadingByTrack = remember { mutableStateMapOf<String, Float>() }
     val currentHeadingSnapshot = remember { mutableMapOf<String, Float>() }
     // Pop-in animation on new target & gentle confirmation scale bump (zero brightness change!)
@@ -934,20 +935,29 @@ fun RadarMapCanvas(
         var anyMoved = false
         val nextSnapshot = HashMap<String, LatLon>(preparedTargets.size)
         val nextHeadings = HashMap<String, Float>(preparedTargets.size)
+        val nextLastSeen = HashMap<String, Long>(preparedTargets.size)
         for (pt in preparedTargets) {
             val newCoord = pt.target.coordinate
             nextSnapshot[pt.stableTrackKey] = newCoord
+            nextLastSeen[pt.stableTrackKey] = pt.target.lastSeenMillis
             val oldCoord = currentCoordSnapshot[pt.stableTrackKey]
+            val prevSeenMs = prevLastSeenByTrack[pt.stableTrackKey]
+            val actualElapsedMs = if (prevSeenMs != null && pt.target.lastSeenMillis > prevSeenMs) {
+                (pt.target.lastSeenMillis - prevSeenMs).coerceIn(15_000L, 600_000L)
+            } else {
+                90_000L
+            }
             val segBearing = if (
                 oldCoord != null &&
                 GeoMath.distanceKm(oldCoord, newCoord) > 0.25 &&
                 TargetFlightPhysics.isPlausibleStep(
                     from = oldCoord,
                     to = newCoord,
-                    elapsedMillis = 15_000L,
+                    elapsedMillis = actualElapsedMs,
                     threatType = pt.target.threatType,
                     isReactiveFlag = pt.target.isReactiveUav,
-                    speedOverrides = targetSpeedsByType
+                    speedOverrides = targetSpeedsByType,
+                    knownSpeedKmh = pt.target.calculatedSpeedKmh.takeIf { it > 40 }
                 )
             ) {
                 prevCoordByTrack[pt.stableTrackKey] = oldCoord
@@ -989,12 +999,14 @@ fun RadarMapCanvas(
         confirmPulseStartByTrack.keys.retainAll(nextSnapshot.keys)
         currentCoordSnapshot.clear()
         currentCoordSnapshot.putAll(nextSnapshot)
+        prevLastSeenByTrack.clear()
+        prevLastSeenByTrack.putAll(nextLastSeen)
         currentHeadingSnapshot.clear()
         currentHeadingSnapshot.putAll(nextHeadings)
 
         if (anyMoved && animationQuality != AnimationQuality.OFF && animateTargetMotion) {
             glideAnim.snapTo(0f)
-            val animMs = if (animationQuality == AnimationQuality.LITE) 650 else 1050
+            val animMs = if (animationQuality == AnimationQuality.LITE) 900 else 1850
             glideAnim.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(durationMillis = animMs, easing = FastOutSlowInEasing)
@@ -1390,6 +1402,16 @@ fun RadarMapCanvas(
                         val geo = staticGeo
                         val planarTap = proj.toPlanar(tap)
                         if (geo != null) {
+                            // Check standalone Kyiv City FIRST so surrounding Kyiv Oblast raions/polygon never swallow taps inside Kyiv
+                            val hitKyivCity = geo.orderedOblasts.firstOrNull { po ->
+                                po.oblast.id == "kyiv_city" &&
+                                    containsAnyPlanar(po.planarRings, po.bounds, planarTap)
+                            }
+                            if (hitKyivCity != null) {
+                                currentOnOblastTap(hitKyivCity.oblast)
+                                return@detectTapGestures
+                            }
+
                             if (currentLayers.showRaionBorders) {
                                 // Skip kyiv_city districts so individual Kyiv districts never highlight or capture taps
                                 val hitRaion = geo.raions.firstOrNull { pr ->
@@ -1402,7 +1424,7 @@ fun RadarMapCanvas(
                                 }
                             }
 
-                            val hitOblast = geo.oblasts.firstOrNull { po ->
+                            val hitOblast = geo.orderedOblasts.asReversed().firstOrNull { po ->
                                 containsAnyPlanar(po.planarRings, po.bounds, planarTap)
                             }
                             if (hitOblast != null) {
@@ -1553,9 +1575,9 @@ fun RadarMapCanvas(
                     }
 
                 val fillAlphaScale = when {
-                    isSatellite -> 0.42f
-                    useOsmTiles && isLight -> 0.30f
-                    useOsmTiles -> 0.36f
+                    isSatellite -> 0.68f
+                    useOsmTiles && isLight -> 0.62f
+                    useOsmTiles -> 0.72f
                     else -> 1.0f
                 }
 
@@ -1578,15 +1600,16 @@ fun RadarMapCanvas(
                 val strokeOblastAlert = Stroke(width = 2.2f * invScale, cap = StrokeCap.Round, join = StrokeJoin.Round)
                 val strokeOblastSelected = Stroke(width = 2.6f * invScale, cap = StrokeCap.Round, join = StrokeJoin.Round)
 
-                // 5. Independent Oblast Alert Fills (always ON; kyiv_city is unified; targets do NOT activate alert fill!)
+                // 5. Independent Oblast Alert Fills (kyiv_city is rendered separately ABOVE raions as a standalone city!)
                 run {
                     geo.oblasts.forEach { po ->
-                        if (!vp.overlaps(po.bounds)) return@forEach
                         val obId = po.oblast.id
+                        if (obId == "kyiv_city") return@forEach
+                        if (!vp.overlaps(po.bounds)) return@forEach
                         val isSelected = obId == selectedOblastId
                         val obLevel = oblastWideLevels[obId]
                         val isOblastWideAlert = obLevel != null
-                        val renderOblastAlert = !layers.showRaionBorders || obId == "kyiv_city" || isOblastWideAlert
+                        val renderOblastAlert = !layers.showRaionBorders || isOblastWideAlert
                         val obAlertColor = alertColorFor(obLevel)
                         val baseFill = when {
                             renderOblastAlert && isOblastWideAlert ->
@@ -1595,7 +1618,16 @@ fun RadarMapCanvas(
                             else -> Color.Transparent
                         }
                         if (baseFill != Color.Transparent) {
-                            val finalColor = if (isSelected) baseFill else baseFill.copy(alpha = baseFill.alpha * fillAlphaScale)
+                            val minActiveAlpha = if (obLevel == com.example.data.model.AirAlertLevel.YELLOW) {
+                                if (isLight) 0.14f else 0.16f
+                            } else {
+                                if (isLight) 0.15f else 0.18f
+                            }
+                            val finalColor = if (isSelected) {
+                                baseFill
+                            } else {
+                                baseFill.copy(alpha = (baseFill.alpha * fillAlphaScale).coerceAtLeast(minActiveAlpha))
+                            }
                             drawPath(path = po.path, color = finalColor)
                             if (isOblastWideAlert && isAlertSourceStale && !isSelected) {
                                 drawStaleAlertHatching(po.path, po.bounds, staleHatchColor, invScale)
@@ -1631,7 +1663,16 @@ fun RadarMapCanvas(
                                 else -> Color.Transparent // parent oblast fill already covers it cleanly without double-alpha
                             }
                             if (baseRFill != Color.Transparent) {
-                                val finalColor = if (isSelected) baseRFill else baseRFill.copy(alpha = baseRFill.alpha * fillAlphaScale)
+                                val minActiveAlpha = if (effectiveRaionLevel == com.example.data.model.AirAlertLevel.YELLOW) {
+                                    if (isLight) 0.14f else 0.16f
+                                } else {
+                                    if (isLight) 0.15f else 0.18f
+                                }
+                                val finalColor = if (isSelected) {
+                                    baseRFill
+                                } else {
+                                    baseRFill.copy(alpha = (baseRFill.alpha * fillAlphaScale).coerceAtLeast(minActiveAlpha))
+                                }
                                 drawPath(path = pr.path, color = finalColor)
                                 if (isRaionAlertActive && isAlertSourceStale && !isSelected) {
                                     drawStaleAlertHatching(pr.path, pr.bounds, staleHatchColor, invScale)
@@ -1666,9 +1707,33 @@ fun RadarMapCanvas(
                     }
                 }
 
-                // 8. Oblast Borders (unified kyiv_city outline without internal district slices)
+                // 7b. Prepared Rivers & Major Highways overlays (when toggled on)
+                if (layers.showRiversAndGrid && !useOsmTiles && geo.rivers.isNotEmpty()) {
+                    val riverColor = if (isLight) Color(0x663B82F6) else Color(0x5538BDF8)
+                    geo.rivers.forEach { (isMajor, riverPath) ->
+                        drawPath(
+                            path = riverPath,
+                            color = riverColor,
+                            style = Stroke(
+                                width = (if (isMajor) 1.7f else 1.0f) * invScale,
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round
+                            )
+                        )
+                    }
+                }
+                if (layers.showHighways && geo.highwayPaths.isNotEmpty()) {
+                    drawHighwaysLayer(
+                        highwayPaths = geo.highwayPaths,
+                        invScale = invScale,
+                        isVirazh = isVirazh
+                    )
+                }
+
+                // 8. Oblast Borders (draw surrounding oblasts first, then standalone Kyiv City enclave crisply ON TOP)
                 if (layers.showOblastBorders || (layers.showNationalBorder && geo.hasOsmOblastPolygons)) {
                     geo.orderedOblasts.forEach { po ->
+                        if (po.oblast.id == "kyiv_city") return@forEach
                         if (!vp.overlaps(po.bounds)) return@forEach
                         val isSelected = po.oblast.id == selectedOblastId
                         val isWatchlisted = watchlistKeys.contains("oblast:${po.oblast.id}")
@@ -1691,6 +1756,71 @@ fun RadarMapCanvas(
                             path = po.path,
                             color = strokeColor,
                             style = oblastStroke
+                        )
+                    }
+                }
+
+                // 8b. Standalone Kyiv City enclave: independent fill + razor-sharp double-layered border above Kyiv Oblast
+                geo.orderedOblasts.firstOrNull { it.oblast.id == "kyiv_city" }?.let { kyivPo ->
+                    if (vp.overlaps(kyivPo.bounds)) {
+                        val isKyivSelected = selectedOblastId == "kyiv_city" || selectedCityId == "kyiv"
+                        val isKyivWatchlisted = watchlistKeys.contains("oblast:kyiv_city") || watchlistKeys.contains("city:kyiv")
+                        val kyivLevel = oblastWideLevels["kyiv_city"]
+                        val isKyivAlert = kyivLevel != null
+                        val kyivAlertColor = alertColorFor(kyivLevel)
+
+                        // Isolate Kyiv's base surface from surrounding Kyiv Oblast alert tint / raion grid
+                        if (!useOsmTiles) {
+                            drawPath(path = kyivPo.path, color = themeLand)
+                        } else if (!isKyivAlert && !isKyivSelected) {
+                            drawPath(
+                                path = kyivPo.path,
+                                color = if (isLight) Color(0x28FFFFFF) else Color(0x2A0B1220)
+                            )
+                        }
+
+                        val kyivFill = when {
+                            isKyivAlert -> kyivAlertColor.copy(
+                                alpha = if (kyivLevel == com.example.data.model.AirAlertLevel.YELLOW) {
+                                    (independentBaseAlpha * 1.05f).coerceIn(0.16f, 0.60f)
+                                } else {
+                                    (independentBaseAlpha * 1.12f).coerceIn(0.18f, 0.64f)
+                                }
+                            )
+                            isKyivSelected -> RadarAmber.copy(alpha = 0.28f)
+                            else -> Color.Transparent
+                        }
+                        if (kyivFill != Color.Transparent) {
+                            val finalKyivFill = if (isKyivSelected) kyivFill else kyivFill.copy(alpha = (kyivFill.alpha * fillAlphaScale).coerceAtLeast(if (isSatellite) 0.16f else 0.14f))
+                            drawPath(path = kyivPo.path, color = finalKyivFill)
+                            if (isKyivAlert && isAlertSourceStale && !isKyivSelected) {
+                                drawStaleAlertHatching(kyivPo.path, kyivPo.bounds, staleHatchColor, invScale)
+                            }
+                        }
+
+                        // Sharp double-layered boundary halo + crisp inner stroke so Kyiv pops distinctly from Kyiv Oblast
+                        val kyivHaloColor = if (isLight && !isSatellite) Color(0x88FFFFFF) else Color(0xCC060A12)
+                        val kyivInnerStrokeColor = when {
+                            isKyivSelected -> RadarAmber
+                            isKyivAlert && isAlertSourceStale -> Color(0xFFF59E0B)
+                            isKyivAlert -> kyivAlertColor
+                            isKyivWatchlisted -> RadarCyan
+                            isLight && !isSatellite -> Color(0xFF0F172A)
+                            else -> Color(0xFFF8FAFC)
+                        }
+                        drawPath(
+                            path = kyivPo.path,
+                            color = kyivHaloColor,
+                            style = Stroke(width = 4.0f * invScale, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        )
+                        drawPath(
+                            path = kyivPo.path,
+                            color = kyivInnerStrokeColor,
+                            style = Stroke(
+                                width = (if (isKyivSelected || isKyivAlert) 2.5f else 2.0f) * invScale,
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round
+                            )
                         )
                     }
                 }
@@ -2205,6 +2335,22 @@ fun RadarMapCanvas(
                         )
                     }
 
+                    // 7-day Thermal Heatmap Layer (physically scaled ~24 km heat cells, rendered behind target icons)
+                    if (layers.showWeeklyHeatmap && preparedHeatmap.isNotEmpty()) {
+                        val heatRadiusPx = if (radarPxPerKm > 0.02f) {
+                            (radarPxPerKm * 24f).coerceIn(22f, 130f)
+                        } else {
+                            38f
+                        }
+                        val screenHeatPoints = preparedHeatmap.map { (planarPos, hp) ->
+                            proj.toScreen(planarPos) to hp
+                        }
+                        drawHeatmapOverlay(
+                            screenPoints = screenHeatPoints,
+                            baseRadiusPx = heatRadiusPx
+                        )
+                    }
+
                     // Home Beacon pulse
                     if (homeBeaconPlanar != null && homeLocation.isConfigured) {
                         val homePos = proj.toScreen(homeBeaconPlanar)
@@ -2262,20 +2408,57 @@ fun RadarMapCanvas(
                     var clusterCount = 0
                     val maxProc = min(preparedTargets.size, 128)
                     val motionStates = arrayOfNulls<TargetMotionState>(maxProc)
+                    val curveTangentByIdx = arrayOfNulls<Float>(maxProc)
+                    val animFromCoordByIdx = arrayOfNulls<LatLon>(maxProc)
+                    val animCtrlCoordByIdx = arrayOfNulls<LatLon>(maxProc)
+                    val shouldAnimateCurves = animateTargetMotion && animationQuality != AnimationQuality.OFF
                     renderedTargetPositions.clear()
 
                     for (i in 0 until maxProc) {
                         val pt = preparedTargets[i]
                         val target = pt.target
                         val isSelected = target.id == selectedTargetId
-                        val motionState = computeTargetMotionState(target, activeMotion, animateTargetMotion, nowDrawMillis)
+                        val motionState = computeTargetMotionState(target, activeMotion, shouldAnimateCurves, nowDrawMillis)
                         motionStates[i] = motionState
-                        // Targets remain pinned precisely at their reported coordinates (no gliding/drifting across Ukraine)
-                        val smoothCoord = target.coordinate
-                        val pos = Offset(
-                            x = cx + ((pt.coordNormX - cNx) * totalScaleD).toFloat(),
-                            y = cy + ((pt.coordNormY - cNy) * MERCATOR_HEIGHT_RATIO.toDouble() * totalScaleD).toFloat()
-                        )
+
+                        // Smooth curved Bezier flight & banking turn interpolation from previous fix to current target position
+                        val prevCoord = if (shouldAnimateCurves && glideT < 0.999f) {
+                            prevCoordByTrack[pt.stableTrackKey]
+                        } else null
+                        val smoothCoord = if (prevCoord != null && GeoMath.distanceKm(prevCoord, motionState.coord) > 0.25) {
+                            val tuning = TargetFlightPhysics.defaultTuning(
+                                threatType = target.threatType,
+                                isReactiveFlag = target.isReactiveUav,
+                                speedOverrides = targetSpeedsByType
+                            )
+                            val prevHdg = prevHeadingByTrack[pt.stableTrackKey]
+                                ?: target.previousHeadingDegrees
+                                ?: target.headingDegrees
+                            val ctrl = TargetFlightPhysics.computeTurnControlPoint(
+                                from = prevCoord,
+                                to = motionState.coord,
+                                prevHeadingDeg = prevHdg,
+                                turnRadiusKm = tuning.turnRadiusKm
+                            )
+                            animFromCoordByIdx[i] = prevCoord
+                            animCtrlCoordByIdx[i] = ctrl
+                            curveTangentByIdx[i] = TargetFlightPhysics.quadraticBezierTangentBearingDeg(
+                                p0 = prevCoord,
+                                p1 = ctrl,
+                                p2 = motionState.coord,
+                                t = glideT.toDouble()
+                            )
+                            TargetFlightPhysics.quadraticBezierPoint(
+                                p0 = prevCoord,
+                                p1 = ctrl,
+                                p2 = motionState.coord,
+                                t = glideT.toDouble()
+                            )
+                        } else {
+                            motionState.coord
+                        }
+
+                        val pos = screenOfDouble(smoothCoord)
                         renderedTargetPositions[pt.stableTrackKey] = pos
 
                         // Render Ballistic Launcher Vehicle (ОТРК TEL) at launch origin; draw full launch arc ONLY on tap
@@ -2530,27 +2713,67 @@ fun RadarMapCanvas(
                             )
                         }
 
-                        // Angular-rate-limited heading rotation (or smooth tangent heading when circling/orbiting #11)
-                        val targetHeading = if (target.isCircling && !target.isDowned && animationQuality != AnimationQuality.OFF) {
-                            com.example.data.geo.TargetAccuracyEngine.computeOrbitState(
-                                center = target.coordinate,
-                                radiusKm = target.precisionRadiusKm.coerceIn(2.5, 10.0),
-                                nowMillis = nowDrawMillis,
-                                periodSeconds = 30.0
-                            ).tangentHeadingDeg
-                        } else {
-                            target.headingDegrees
+                        // Live curved flight arc rendered smoothly behind the flying icon during turns
+                        val animFrom = animFromCoordByIdx[idx]
+                        val animCtrl = animCtrlCoordByIdx[idx]
+                        if (animFrom != null && animCtrl != null && glideT in 0.02f..0.999f) {
+                            val steps = 10
+                            val targetEnd = motionState?.coord ?: target.coordinate
+                            var prevArcPt = screenOfDouble(animFrom)
+                            for (s in 1..steps) {
+                                val u = (s.toFloat() / steps.toFloat()) * glideT
+                                val curArcPt = screenOfDouble(
+                                    TargetFlightPhysics.quadraticBezierPoint(animFrom, animCtrl, targetEnd, u.toDouble())
+                                )
+                                val arcAlpha = (0.20f + 0.72f * (s.toFloat() / steps.toFloat())) * (if (isSelected) 1.0f else 0.82f)
+                                drawLine(
+                                    color = trailBaseColor.copy(alpha = arcAlpha),
+                                    start = prevArcPt,
+                                    end = curArcPt,
+                                    strokeWidth = targetTuning.trailWidthPx * (if (isSelected) 1.75f else 1.25f),
+                                    cap = StrokeCap.Round
+                                )
+                                prevArcPt = curArcPt
+                            }
+                        } else if (motionState?.isExtrapolated == true) {
+                            // Subtle live cruise connector from real reported city center to current visual position
+                            val anchorScreen = Offset(
+                                x = cx + ((pt.coordNormX - cNx) * totalScaleD).toFloat(),
+                                y = cy + ((pt.coordNormY - cNy) * MERCATOR_HEIGHT_RATIO.toDouble() * totalScaleD).toFloat()
+                            )
+                            drawLine(
+                                color = trailBaseColor.copy(alpha = if (isSelected) 0.85f else 0.50f),
+                                start = anchorScreen,
+                                end = pos,
+                                strokeWidth = targetTuning.trailWidthPx * (if (isSelected) 1.35f else 1.0f),
+                                cap = StrokeCap.Round
+                            )
+                        }
+
+                        // Angular-rate-limited heading rotation — follows live Bezier curve tangent during turns!
+                        val curveTangent = curveTangentByIdx[idx]
+                        val targetHeading = when {
+                            target.isCircling && !target.isDowned && animationQuality != AnimationQuality.OFF ->
+                                com.example.data.geo.TargetAccuracyEngine.computeOrbitState(
+                                    center = target.coordinate,
+                                    radiusKm = target.precisionRadiusKm.coerceIn(2.5, 10.0),
+                                    nowMillis = nowDrawMillis,
+                                    periodSeconds = 30.0
+                                ).tangentHeadingDeg
+                            curveTangent != null -> curveTangent
+                            else -> target.headingDegrees
                         }
                         val prevHdg = prevHeadingByTrack[pt.stableTrackKey]
-                        val smoothHeading = if (targetHeading != null && prevHdg != null && glideT < 0.999f) {
-                            TargetFlightPhysics.stepHeadingToward(
-                                currentDeg = prevHdg,
-                                targetDeg = targetHeading,
-                                dtSec = glideT * 4.5f,
-                                maxTurnRateDegPerSec = targetTuning.turnRateDegPerSec
-                            )
-                        } else {
-                            targetHeading
+                        val smoothHeading = when {
+                            curveTangent != null -> curveTangent
+                            targetHeading != null && prevHdg != null && glideT < 0.999f ->
+                                TargetFlightPhysics.stepHeadingToward(
+                                    currentDeg = prevHdg,
+                                    targetDeg = targetHeading,
+                                    dtSec = glideT * 4.5f,
+                                    maxTurnRateDegPerSec = targetTuning.turnRateDegPerSec
+                                )
+                            else -> targetHeading
                         }
                         val renderHeading = if (isFalling) {
                             ((smoothHeading ?: 45f) + 52f + sin(pulse * 12.566f) * 8f)

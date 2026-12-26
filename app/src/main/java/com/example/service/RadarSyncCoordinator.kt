@@ -67,6 +67,7 @@ class RadarSyncCoordinator private constructor(private val appContext: Context) 
     private val prefs = appContext.getSharedPreferences("abk_alert_dedup", Context.MODE_PRIVATE)
     private var hasBaselineSnapshot = prefs.getBoolean("has_baseline", false)
     private var previousTargetIds: Set<String> = prefs.getStringSet("prev_target_ids", emptySet())?.toSet() ?: emptySet()
+    private val announcedTargetKeys = HashMap<String, Long>()
     private var previousTargetsById: Map<String, RadarTarget> = emptyMap()
     private var seenEventIds: Set<String> = emptySet()
     private var lastVibratedTargetIds: Set<String> = emptySet()
@@ -265,8 +266,12 @@ class RadarSyncCoordinator private constructor(private val appContext: Context) 
         val watchRaions = watchlist.filter { it.kind == "raion" }.map { it.refId }.toSet()
         val watchCities = watchlist.filter { it.kind == "city" }.map { it.refId }.toSet()
 
+        val nowEvalMs = System.currentTimeMillis()
+        announcedTargetKeys.entries.removeIf { nowEvalMs - it.value > 20 * 60_000L }
+
         val newTargets = targets.filter { target ->
             if (target.id in previousTargetIds) return@filter false
+            if (target.id in announcedTargetKeys) return@filter false
             val typeAllowed = when (target.threatType) {
                 ThreatType.BALLISTIC, ThreatType.CRUISE_MISSILE, ThreatType.AVIATION ->
                     alertCfg.notifyOnBallisticAndMissiles
@@ -276,17 +281,18 @@ class RadarSyncCoordinator private constructor(private val appContext: Context) 
             }
             if (!typeAllowed) return@filter false
 
-            when (effectiveScope) {
-                AlertScopeMode.MY_LOCATION_AND_CORRIDOR ->
-                    TargetGeoParser.evaluateHomeRelevance(target, home).isRelevant ||
-                        TargetGeoParser.matchesExplicitHomeCityDestination(target, home)
-                AlertScopeMode.WATCHLIST_ONLY ->
+            when {
+                // Strictly inside user's configured district (raion) when home is set
+                home.isConfigured && effectiveScope != AlertScopeMode.WATCHLIST_ONLY ->
+                    TargetGeoParser.isTargetInUserRaion(target, home)
+                effectiveScope == AlertScopeMode.WATCHLIST_ONLY ->
                     (target.oblastId != null && target.oblastId in watchOblasts) ||
                         (target.raionId != null && target.raionId in watchRaions) ||
                         (target.cityId != null && target.cityId in watchCities)
-                AlertScopeMode.ALL_UKRAINE -> true
+                else -> false
             }
         }
+        newTargets.forEach { announcedTargetKeys[it.id] = nowEvalMs }
 
         // Detect tactical transitions: entering Home Raion, turning toward/away, exiting oblast, per-target clear & events
         val newEvents = tacticalEvents.filter { it.id !in seenEventIds }
@@ -315,11 +321,10 @@ class RadarSyncCoordinator private constructor(private val appContext: Context) 
             _latestFlashEvent.value = flashTrigger
         }
 
-        val raionEnteredTargets = if (home.raionId != null) {
+        val raionEnteredTargets = if (home.isConfigured) {
             targets.filter { curr ->
-                curr.raionId == home.raionId &&
-                    (previousTargetsById[curr.id]?.raionId != home.raionId) &&
-                    !curr.isDowned
+                val wasInside = previousTargetsById[curr.id]?.let { TargetGeoParser.isTargetInUserRaion(it, home) } == true
+                TargetGeoParser.isTargetInUserRaion(curr, home) && !wasInside && !curr.isDowned
             }
         } else emptyList()
 
@@ -329,7 +334,7 @@ class RadarSyncCoordinator private constructor(private val appContext: Context) 
                 prev != null &&
                     curr.turnTrend == TargetTurnTrend.TURNING_TOWARD &&
                     prev.turnTrend != TargetTurnTrend.TURNING_TOWARD &&
-                    TargetGeoParser.evaluateHomeRelevance(curr, home).isRelevant
+                    TargetGeoParser.isTargetInUserRaion(curr, home)
             }
         } else emptyList()
 
@@ -338,11 +343,12 @@ class RadarSyncCoordinator private constructor(private val appContext: Context) 
                 val prev = previousTargetsById[curr.id]
                 prev != null &&
                     curr.turnTrend == TargetTurnTrend.MOVING_AWAY &&
-                    prev.turnTrend == TargetTurnTrend.TURNING_TOWARD
+                    prev.turnTrend == TargetTurnTrend.TURNING_TOWARD &&
+                    TargetGeoParser.isTargetInUserRaion(curr, home)
             }
         } else emptyList()
 
-        val exitedOblastTargets = if (home.oblastId != null && previousTargetsById.isNotEmpty()) {
+        val exitedOblastTargets = if (home.oblastId != null && home.raionId == null && previousTargetsById.isNotEmpty()) {
             targets.filter { curr ->
                 val prev = previousTargetsById[curr.id]
                 prev != null &&
@@ -352,14 +358,9 @@ class RadarSyncCoordinator private constructor(private val appContext: Context) 
             }
         } else emptyList()
 
-        val clearedTargetLabels = if (alertCfg.notifyOnAllClear && previousTargetsById.isNotEmpty()) {
+        val clearedTargetLabels = if (alertCfg.notifyOnAllClear && home.isConfigured && previousTargetsById.isNotEmpty()) {
             previousTargetsById.values.filter { prev ->
-                prev.id !in currentIds && (
-                    !home.isConfigured ||
-                        (home.raionId != null && prev.raionId == home.raionId) ||
-                        (home.oblastId != null && prev.oblastId == home.oblastId) ||
-                        TargetGeoParser.evaluateHomeRelevance(prev, home).isRelevant
-                    )
+                prev.id !in currentIds && TargetGeoParser.isTargetInUserRaion(prev, home)
             }.map { it.locationLabel }
         } else emptyList()
 
@@ -473,14 +474,13 @@ class RadarSyncCoordinator private constructor(private val appContext: Context) 
         }
 
         val scopedNewEvents = newEvents.filter { ev ->
-            when (effectiveScope) {
-                AlertScopeMode.ALL_UKRAINE -> true
-                AlertScopeMode.MY_LOCATION_AND_CORRIDOR ->
-                    (home.raionId != null && ev.raionId == home.raionId) ||
-                        (home.oblastId != null && ev.oblastId == home.oblastId)
-                AlertScopeMode.WATCHLIST_ONLY ->
+            when {
+                home.isConfigured && effectiveScope != AlertScopeMode.WATCHLIST_ONLY ->
+                    TargetGeoParser.isEventInUserRaion(ev, home)
+                effectiveScope == AlertScopeMode.WATCHLIST_ONLY ->
                     (ev.raionId != null && ev.raionId in watchRaions) ||
                         (ev.oblastId != null && ev.oblastId in watchOblasts)
+                else -> false
             }
         }
 

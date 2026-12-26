@@ -145,6 +145,7 @@ class RadarSettingsStore(private val context: Context) {
         val MIGRATED_ALERT_FILLS_ON_V9 = booleanPreferencesKey("migrated_alert_fills_on_v9")
         val MIGRATED_INSTANT_SYNC_V10 = booleanPreferencesKey("migrated_instant_sync_v10")
         val MIGRATED_BUILDINGS_DEFAULT_V11 = booleanPreferencesKey("migrated_buildings_default_v11")
+        val MIGRATED_MOTION_V12 = booleanPreferencesKey("migrated_motion_v12")
     }
 
     val settingsFlow: Flow<RadarSettings> = context.radarDataStore.data.map { prefs ->
@@ -225,10 +226,10 @@ class RadarSettingsStore(private val context: Context) {
             targetRetentionMinutes = if (realisticWhiteV8) (prefs[Keys.RETENTION_MINUTES] ?: 60) else 60,
             vibrateOnWatchlistThreat = prefs[Keys.VIBRATE_WATCHLIST] ?: true,
             targetScale = (prefs[Keys.TARGET_SCALE] ?: 1.25f).coerceIn(0.8f, 2.2f),
-            animateTargetMotion = if (prefs[Keys.MIGRATED_BUILDINGS_DEFAULT_V11] == true) {
-                prefs[Keys.ANIMATE_TARGET_MOTION] ?: false
+            animateTargetMotion = if (prefs[Keys.MIGRATED_MOTION_V12] == true) {
+                prefs[Keys.ANIMATE_TARGET_MOTION] ?: true
             } else {
-                false
+                true
             },
             homeLocation = homeLocation,
             customAlertRadiusKm = (prefs[Keys.CUSTOM_ALERT_RADIUS_KM] ?: 35).coerceIn(10, 120),
@@ -712,8 +713,11 @@ class RadarSettingsStore(private val context: Context) {
             if (prefs[Keys.MIGRATED_BUILDINGS_DEFAULT_V11] != true) {
                 prefs[Keys.LAYER_OSM_BASEMAP] = true
                 prefs[Keys.LAYER_SATELLITE_BASE] = false
-                prefs[Keys.ANIMATE_TARGET_MOTION] = false
                 prefs[Keys.MIGRATED_BUILDINGS_DEFAULT_V11] = true
+            }
+            if (prefs[Keys.MIGRATED_MOTION_V12] != true) {
+                prefs[Keys.ANIMATE_TARGET_MOTION] = true
+                prefs[Keys.MIGRATED_MOTION_V12] = true
             }
         }
     }
@@ -907,7 +911,7 @@ class RadarSettingsStore(private val context: Context) {
 
     suspend fun saveAlertHistory(entries: List<com.example.data.model.AlertHistoryEntry>) {
         context.radarDataStore.edit { prefs ->
-            prefs[Keys.AIR_ALERT_HISTORY_JSON] = json.encodeToString(entries.take(300))
+            prefs[Keys.AIR_ALERT_HISTORY_JSON] = json.encodeToString(entries.take(1000))
         }
     }
 

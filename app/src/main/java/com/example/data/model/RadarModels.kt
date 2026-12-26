@@ -637,7 +637,7 @@ data class RadarSettings(
     val targetRetentionMinutes: Int = 60,
     val vibrateOnWatchlistThreat: Boolean = true,
     val targetScale: Float = 1.25f,
-    val animateTargetMotion: Boolean = false,
+    val animateTargetMotion: Boolean = true,
     val homeLocation: HomeLocation = HomeLocation(),
     val customAlertRadiusKm: Int = 35,
     val savedPlaces: List<SavedPlace> = emptyList(),

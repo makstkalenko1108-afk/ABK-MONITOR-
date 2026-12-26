@@ -286,7 +286,9 @@ object AutonomousTelegramFilterEngine {
                         seg.threatType != ThreatType.INFO &&
                         seg.threatType != ThreatType.ALL_CLEAR &&
                         seg.threatType != ThreatType.AIR_ALERT &&
-                        seg.coordinate != null
+                        seg.coordinate != null &&
+                        !(seg.threatType == ThreatType.BALLISTIC &&
+                            TargetRulesEngine.isGeneralBallisticWarningOnly(seg.rawText))
                 }
                 if (activeTargetSeg != null) {
                     latestActiveThreatByChannel[chKey] = activeTargetSeg
@@ -545,14 +547,22 @@ object AutonomousTelegramFilterEngine {
                 .map { bulletPrefixRegex.replace(it, "").trim() }
                 .filter { it.length >= 6 }
             val independentSemi = semiParts.count { hasThreatOrAlertToken(it.lowercase()) }
-            return if (semiParts.size > 1 && independentSemi >= 2) semiParts else listOf(cleanedText)
+            if (semiParts.size > 1 && independentSemi >= 2) return semiParts
+
+            // Split single-line posts containing multiple distinct threat types (e.g.
+            // "Загроза балістики з півдня. Шахед над Ірпенем, КАБ на Харків, крилата ракета на Київ")
+            val mixedParts = splitMixedThreatSingleLine(cleanedText)
+            if (mixedParts.size >= 2) return mixedParts
+            return listOf(cleanedText)
         }
 
         val firstLine = lines.first()
         val firstLower = firstLine.lowercase()
+        val firstIsBallisticWarningOnly = TargetRulesEngine.isGeneralBallisticWarningOnly(firstLine)
         val firstHasHeaderToken = headerContextTokens.any { firstLower.contains(it) }
         val firstLooksLikeHeader = firstHasHeaderToken && (
             firstLine.endsWith(":") ||
+                (firstIsBallisticWarningOnly && firstLine.length <= 96) ||
                 (firstLine.length <= 48 && !TargetGeoParser.containsAnyGeoEntity(firstLine))
             )
 
@@ -566,25 +576,86 @@ object AutonomousTelegramFilterEngine {
         if (bodyLines.isEmpty()) return listOf(cleanedText)
 
         if (headerPrefix != null) {
-            return bodyLines.map { line ->
-                val lLower = line.lowercase()
-                if (!hasThreatOrAlertToken(lLower)) "$headerPrefix: $line" else line
+            val results = mutableListOf<String>()
+            // Preserve the standalone ballistic warning header if it carries a launch origin/geo,
+            // while never polluting specific non-ballistic lines underneath it.
+            if (firstIsBallisticWarningOnly && TargetGeoParser.containsAnyGeoEntity(firstLine)) {
+                results.add(firstLine)
             }
+            for (line in bodyLines) {
+                val lLower = line.lowercase()
+                val subParts = splitMixedThreatSingleLine(line)
+                if (subParts.size >= 2) {
+                    results.addAll(subParts)
+                } else if (hasThreatOrAlertToken(lLower) || firstIsBallisticWarningOnly) {
+                    results.add(line)
+                } else {
+                    results.add("$headerPrefix: $line")
+                }
+            }
+            return if (results.isEmpty()) listOf(cleanedText) else results
         }
 
-        // Без загального заголовка об'єднуємо рядки-продовження та деталі типу загрози без географії з попереднім пунктом
+        // Без загального заголовка об'єднуємо рядки-продовження, але НЕ склеюємо
+        // загальне попередження про балістику з конкретною ціллю на наступному рядку.
         val merged = mutableListOf<String>()
         for (line in bodyLines) {
             val lLower = line.lowercase()
             val hasGeo = TargetGeoParser.containsAnyGeoEntity(line)
             val isStandaloneAviation = lLower.contains("міг-31") || lLower.contains("ту-95") || lLower.contains("ту-22")
-            if (merged.isNotEmpty() && (!hasThreatOrAlertToken(lLower) || (!hasGeo && !isStandaloneAviation))) {
+            val prevIsBallisticWarningOnly = merged.isNotEmpty() &&
+                TargetRulesEngine.isGeneralBallisticWarningOnly(merged.last())
+            val currIsBallisticWarningOnly = TargetRulesEngine.isGeneralBallisticWarningOnly(line)
+            if (merged.isNotEmpty() &&
+                !prevIsBallisticWarningOnly &&
+                !currIsBallisticWarningOnly &&
+                (!hasThreatOrAlertToken(lLower) || (!hasGeo && !isStandaloneAviation))
+            ) {
                 merged[merged.lastIndex] = "${merged.last()} $line"
             } else {
                 merged.add(line)
             }
         }
         return if (merged.isEmpty()) listOf(cleanedText) else merged
+    }
+
+    /**
+     * Splits a single-line post on sentence boundaries or commas ONLY when the resulting clauses
+     * name at least 2 distinct airborne threat types (or separate a general ballistic warning
+     * sentence from a concrete UAV/CAB/cruise-missile clause). Preserves single-target routes
+     * like "БпЛА з Сум, через Прилуки, на Київ".
+     */
+    private fun splitMixedThreatSingleLine(line: String): List<String> {
+        val rawParts = line.split(Regex("""(?<=[.!?])\s+|,\s+"""))
+            .map { bulletPrefixRegex.replace(it, "").trim().trimEnd('.', '!', '?') }
+            .filter { it.length >= 4 }
+        if (rawParts.size < 2) return listOf(line)
+
+        val classified = rawParts.map { part ->
+            val lower = part.lowercase().replace('’', '\'')
+            val type = TargetRulesEngine.classifyWithDictionary(lower)
+            val isWarnOnly = TargetRulesEngine.isGeneralBallisticWarningOnly(part)
+            Triple(part, type, isWarnOnly)
+        }
+
+        val distinctConcreteTypes = classified
+            .mapNotNull { (_, type, isWarnOnly) -> if (isWarnOnly) null else type }
+            .toSet()
+        val hasSeparateWarningAndConcrete = classified.any { it.third } && distinctConcreteTypes.isNotEmpty()
+        if (distinctConcreteTypes.size < 2 && !hasSeparateWarningAndConcrete) {
+            return listOf(line)
+        }
+
+        // Merge continuation fragments (no weapon word) back onto the preceding target clause
+        val result = mutableListOf<String>()
+        for ((part, type, isWarnOnly) in classified) {
+            if (result.isNotEmpty() && type == null && !isWarnOnly) {
+                result[result.lastIndex] = "${result.last()}, $part"
+            } else {
+                result.add(part)
+            }
+        }
+        return result.ifEmpty { listOf(line) }
     }
 
     private fun hasThreatOrAlertToken(lower: String): Boolean {

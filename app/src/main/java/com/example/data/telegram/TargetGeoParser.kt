@@ -38,11 +38,11 @@ object TrackingConfig {
     const val CROSS_CHANNEL_DEDUP_RADIUS_KM: Double = 6.0
     const val CROSS_CHANNEL_DISPUTE_WINDOW_MS: Long = 4 * 60_000L
     const val CROSS_CHANNEL_DISPUTE_RADIUS_KM: Double = 12.0
-    const val LOCALIZATION_TOLERANCE_KM: Double = 11.0
-    const val FAST_LOCALIZATION_TOLERANCE_KM: Double = 22.0
+    const val LOCALIZATION_TOLERANCE_KM: Double = 8.0
+    const val FAST_LOCALIZATION_TOLERANCE_KM: Double = 16.0
     const val COURSE_MAX_DEVIATION_DEG: Float = 85f
-    const val DEFAULT_UAV_MAX_SPEED_KMH: Double = 230.0
-    const val REACTIVE_UAV_MAX_SPEED_KMH: Double = 460.0
+    const val DEFAULT_UAV_MAX_SPEED_KMH: Double = 260.0
+    const val REACTIVE_UAV_MAX_SPEED_KMH: Double = 660.0
     const val RECON_DRONE_MAX_SPEED_KMH: Double = 180.0
     const val CRUISE_MISSILE_MAX_SPEED_KMH: Double = 980.0
     const val CAB_MAX_SPEED_KMH: Double = 780.0
@@ -454,6 +454,16 @@ object TargetGeoParser {
                         out.add(base + "а")
                         out.add(base + "ий")
                     }
+                    // Alternating o/e -> i stems for 2-char endings (ірпенем -> ірпінь, борисполем -> бориспіль, львовом -> львів)
+                    if (base.endsWith("ен") && base.length >= 5) {
+                        out.add(base.dropLast(2) + "інь")
+                    }
+                    if (base.endsWith("ол") && base.length >= 5) {
+                        out.add(base.dropLast(2) + "іль")
+                    }
+                    if (base.endsWith("ов") && base.length >= 5) {
+                        out.add(base.dropLast(2) + "ів")
+                    }
                 }
             }
         }
@@ -670,12 +680,21 @@ object TargetGeoParser {
         )
         val parsedReactiveUav = rawThreatType == ThreatType.REACTIVE_UAV ||
             dynamicReactiveTriggerWords.any { token -> token.isNotBlank() && lower.contains(token) }
-        val parsedHighSpeed = rawThreatType == ThreatType.BALLISTIC || containsAny(
-            lower,
-            "високошвидкісн", "высокоскоростн", "швидкісна ціль", "швидкісні цілі",
-            "быстрая цель", "скоростная цель", "кинджал", "кинжал", "циркон",
-            "іскандер", "искандер", "х-22", "х-32", "х-47"
-        )
+        val cleanedForSpeed = TargetRulesEngine.stripGeneralBallisticWarnings(lower)
+        val parsedHighSpeed = rawThreatType == ThreatType.BALLISTIC || (
+            rawThreatType !in listOf(
+                ThreatType.UAV,
+                ThreatType.REACTIVE_UAV,
+                ThreatType.RECON_DRONE,
+                ThreatType.HELICOPTER,
+                ThreatType.CAB_GLIDE_BOMB
+            ) && containsAny(
+                cleanedForSpeed,
+                "високошвидкісн", "высокоскоростн", "швидкісна ціль", "швидкісні цілі",
+                "быстрая цель", "скоростная цель", "кинджал", "кинжал", "циркон",
+                "іскандер-м", "искандер-м", "х-22", "х-32", "х-47"
+            )
+            )
         val launchOrigin = extractLaunchOrigin(lower, rawThreatType)
 
         val preliminaryInfraHits = UkrainianInfrastructureData.findInfrastructureInText(
@@ -802,9 +821,11 @@ object TargetGeoParser {
         val usableInheritedThreat = inheritedThreatType?.takeIf {
             it != ThreatType.INFO && it != ThreatType.ALL_CLEAR && it != ThreatType.AIR_ALERT
         }
+        val allowInheritedThreat = usableInheritedThreat != null &&
+            !(usableInheritedThreat == ThreatType.BALLISTIC && replyToPostId == null)
         val threatType = when {
             rawThreatType != ThreatType.INFO -> rawThreatType
-            usableInheritedThreat != null && (hasAnyExplicitGeo || isTakedownNotice || isFallingNotice || replyToPostId != null) ->
+            allowInheritedThreat && (hasAnyExplicitGeo || isTakedownNotice || isFallingNotice || replyToPostId != null) ->
                 usableInheritedThreat
             isTakedownNotice || isFallingNotice -> ThreatType.UAV
             else -> ThreatType.INFO
@@ -816,7 +837,7 @@ object TargetGeoParser {
                 (rawThreatType == ThreatType.INFO || rawThreatType == usableInheritedThreat || isTakedownNotice || isFallingNotice)
             )
         val isHighSpeed = parsedHighSpeed || (
-            usableInheritedThreat != null &&
+            allowInheritedThreat &&
                 inheritedHighSpeed &&
                 (rawThreatType == ThreatType.INFO || rawThreatType == usableInheritedThreat || isTakedownNotice || isFallingNotice)
             )
@@ -1629,11 +1650,23 @@ object TargetGeoParser {
             var winningDisputeMsgId: String? = null
         ) {
             fun primaryThreatType(): ThreatType {
-                return observations.lastOrNull {
+                val valid = observations.filter {
                     it.threatType != ThreatType.INFO &&
                         it.threatType != ThreatType.ALL_CLEAR &&
                         it.threatType != ThreatType.AIR_ALERT
-                }?.threatType ?: ThreatType.UAV
+                }
+                if (valid.isEmpty()) return ThreatType.UAV
+                val nonWarning = valid.filterNot {
+                    it.threatType == ThreatType.BALLISTIC &&
+                        TargetRulesEngine.isGeneralBallisticWarningOnly(it.rawText)
+                }
+                val pool = nonWarning.ifEmpty { valid }
+                val nonBallisticCount = pool.count { it.threatType != ThreatType.BALLISTIC }
+                val ballisticCount = pool.count { it.threatType == ThreatType.BALLISTIC }
+                if (nonBallisticCount > 0 && ballisticCount < nonBallisticCount) {
+                    return pool.last { it.threatType != ThreatType.BALLISTIC }.threatType
+                }
+                return pool.last().threatType
             }
 
             fun latestHeadingDegrees(): Float? {
@@ -1669,6 +1702,36 @@ object TargetGeoParser {
         val seenDisputeIds = HashSet<String>()
         val tracks = mutableListOf<TrackCluster>()
 
+        fun estimateTrackSegmentSpeedKmh(
+            observations: List<ParsedTelegramMessage>,
+            threatType: ThreatType,
+            isReactiveUav: Boolean,
+            isHighSpeed: Boolean
+        ): Int? {
+            if (observations.size < 2) return null
+            val maxBound = TrackingConfig.maxTrackSpeedKmh(threatType, isReactiveUav, isHighSpeed)
+            val speeds = mutableListOf<Double>()
+            for (i in (observations.size - 1) downTo 1) {
+                if (speeds.size >= 3) break
+                val prev = observations[i - 1]
+                val curr = observations[i]
+                if (prev.precisionRadiusKm >= 25.0 || curr.precisionRadiusKm >= 25.0) continue
+                val dtMs = curr.timestampMillis - prev.timestampMillis
+                if (dtMs < 10_000L) continue
+                val prevPt = prev.routePoints.lastOrNull() ?: prev.coordinate ?: continue
+                val currPt = curr.coordinate ?: curr.routePoints.firstOrNull() ?: continue
+                val dKm = GeoMath.distanceKm(prevPt, currPt)
+                if (dKm < 1.5) continue
+                val s = dKm / (dtMs / 3_600_000.0)
+                if (s in 55.0..(maxBound * 1.08)) {
+                    speeds.add(s.coerceAtMost(maxBound))
+                }
+            }
+            if (speeds.isEmpty()) return null
+            val sorted = speeds.sorted()
+            return sorted[sorted.size / 2].roundToInt()
+        }
+
         for (msg in activeDetections) {
             val replyKey = msg.replyToPostId?.lowercase()?.trim()
             val replyMatch = if (!replyKey.isNullOrBlank()) {
@@ -1679,8 +1742,38 @@ object TargetGeoParser {
                 if (msg.isTakedownNotice) {
                     // Direct reply "Збили" to a target's message chain removes the target completely
                     tracks.remove(replyMatch)
-                } else {
-                    if (msg.coordinate != null) {
+                    continue
+                }
+                val latestFix = replyMatch.observations.lastOrNull()
+                val latestCoord = latestFix?.coordinate
+                val msgCoord = msg.coordinate
+                val dtReply = if (latestFix != null) (msg.timestampMillis - latestFix.timestampMillis).coerceAtLeast(15_000L) else 60_000L
+                val trackThreat = replyMatch.primaryThreatType()
+                val isReactiveReply = replyMatch.observations.any { it.isReactiveUav } || msg.isReactiveUav
+                val isHighSpeedReply = replyMatch.observations.any { it.isHighSpeed } || msg.isHighSpeed
+                val measuredReplySpeed = estimateTrackSegmentSpeedKmh(
+                    replyMatch.observations, trackThreat, isReactiveReply, isHighSpeedReply
+                )
+                val sameOblastCoarseReply = msg.precisionRadiusKm >= 25.0 &&
+                    msg.oblastId != null &&
+                    latestFix?.oblastId != null &&
+                    (msg.oblastId == latestFix.oblastId ||
+                        (msg.oblastId in setOf("kyiv_city", "kyiv_oblast") &&
+                            latestFix.oblastId in setOf("kyiv_city", "kyiv_oblast")))
+                val replyReachable = msg.isFallingNotice ||
+                    msgCoord == null ||
+                    latestCoord == null ||
+                    sameOblastCoarseReply ||
+                    com.example.data.geo.TargetFlightPhysics.isPlausibleStep(
+                        from = latestCoord,
+                        to = msgCoord,
+                        elapsedMillis = dtReply,
+                        threatType = trackThreat,
+                        isReactiveFlag = isReactiveReply || isHighSpeedReply,
+                        knownSpeedKmh = measuredReplySpeed
+                    )
+                if (replyReachable) {
+                    if (msgCoord != null) {
                         replyMatch.observations.add(msg)
                         registerMessageIds(replyMatch.messageIds, msg.id)
                         replyMatch.isDowned = false
@@ -1691,8 +1784,10 @@ object TargetGeoParser {
                         replyMatch.isFalling = true
                         replyMatch.fallingAtMillis = msg.timestampMillis
                     }
+                    continue
                 }
-                continue
+                // Unreachable reply (e.g. another oblast mentioned in reply): do NOT teleport this track!
+                // Fall through so the existing track waits for a reachable nearby city.
             }
 
             if (msg.isTakedownNotice) {
@@ -1841,25 +1936,46 @@ object TargetGeoParser {
                             ThreatType.AVIATION,
                             ThreatType.CAB_GLIDE_BOMB
                         )
+                        val isReactiveTrack = tr.observations.any { it.isReactiveUav } || msg.isReactiveUav
+                        val isHighSpeedTrack = tr.observations.any { it.isHighSpeed } || msg.isHighSpeed
                         val maxSpeedKmh = TrackingConfig.maxTrackSpeedKmh(
                             threatType = trackThreat,
-                            isReactiveUav = tr.observations.any { it.isReactiveUav } || msg.isReactiveUav,
-                            isHighSpeed = tr.observations.any { it.isHighSpeed } || msg.isHighSpeed
+                            isReactiveUav = isReactiveTrack,
+                            isHighSpeed = isHighSpeedTrack
                         )
-                        val hours = dt / 3_600_000.0
-                        val toleranceKm = if (isFastWeapon) {
-                            TrackingConfig.FAST_LOCALIZATION_TOLERANCE_KM
+                        val measuredSpeed = estimateTrackSegmentSpeedKmh(
+                            tr.observations, trackThreat, isReactiveTrack, isHighSpeedTrack
+                        )
+                        val effectiveMaxSpeedKmh = if (measuredSpeed != null && measuredSpeed > 40) {
+                            minOf(maxSpeedKmh, maxOf(measuredSpeed * 1.25, maxSpeedKmh * 0.85))
                         } else {
-                            TrackingConfig.LOCALIZATION_TOLERANCE_KM
+                            maxSpeedKmh
+                        }
+                        val hours = dt / 3_600_000.0
+                        val toleranceKm = when {
+                            isFastWeapon -> TrackingConfig.FAST_LOCALIZATION_TOLERANCE_KM
+                            msg.cityId != null && latest.cityId != null -> 6.5
+                            else -> TrackingConfig.LOCALIZATION_TOLERANCE_KM
                         }
                         val realisticMaxDistKm = if (msg.isFallingNotice) {
                             // Strict falling attribution: only nearest target within 18 km and 6 min
                             if (dt > 6 * 60_000L) return@mapNotNull null
                             18.0
                         } else {
-                            hours * maxSpeedKmh + toleranceKm
+                            hours * effectiveMaxSpeedKmh + toleranceKm
                         }
                         if (distKm > realisticMaxDistKm) return@mapNotNull null
+                        if (!msg.isFallingNotice && !com.example.data.geo.TargetFlightPhysics.isPlausibleStep(
+                                from = latestCoord,
+                                to = coord,
+                                elapsedMillis = dt.coerceAtLeast(15_000L),
+                                threatType = trackThreat,
+                                isReactiveFlag = isReactiveTrack || isHighSpeedTrack,
+                                knownSpeedKmh = measuredSpeed
+                            )
+                        ) {
+                            return@mapNotNull null
+                        }
 
                         // Course-compatibility check: reject points clearly behind / contradicting heading
                         val trackHeading = tr.latestHeadingDegrees()
@@ -1879,7 +1995,8 @@ object TargetGeoParser {
                         }
 
                         val sameChannel = latest.channelUsername.equals(msg.channelUsername, ignoreCase = true)
-                        val score = distKm + anglePenalty + (if (sameChannel) -3.0 else 0.0)
+                        val continuationBonus = if (com.example.data.geo.TargetAccuracyEngine.isSameTargetContinuationPhrase(msgLower)) -6.0 else 0.0
+                        val score = distKm + anglePenalty + (if (sameChannel) -3.0 else 0.0) + continuationBonus
                         tr to score
                     }
                     .minByOrNull { it.second }
@@ -2024,46 +2141,51 @@ object TargetGeoParser {
             isReactiveUav: Boolean,
             isHighSpeed: Boolean
         ): Int {
-            // Calculate speed strictly from the LAST TWO distinct point+time fixes
-            var computedLastSegmentKmh: Int? = null
-            for (i in (observations.size - 1) downTo 1) {
-                val prev = observations[i - 1]
-                val curr = observations[i]
-                val dtMillis = curr.timestampMillis - prev.timestampMillis
-                if (dtMillis < 5_000L) continue
-                val prevPt = prev.routePoints.lastOrNull() ?: prev.coordinate ?: continue
-                val currPt = curr.coordinate ?: curr.routePoints.firstOrNull() ?: continue
-                val distKm = GeoMath.distanceKm(prevPt, currPt)
-                if (distKm < 0.8) continue
-                val rawSpeedKmh = distKm / (dtMillis / 3_600_000.0)
-                if (rawSpeedKmh in 25.0..6500.0) {
-                    computedLastSegmentKmh = rawSpeedKmh.roundToInt()
-                    break
-                }
-            }
-
             val defaultSpeed = when {
                 threatType == ThreatType.UAV && isReactiveUav -> 380
                 threatType == ThreatType.UAV && isHighSpeed -> 340
                 else -> threatType.estimatedSpeedKmh
             }
-            val computed = computedLastSegmentKmh ?: return defaultSpeed
-
-            return when (threatType) {
-                ThreatType.UAV -> if (isReactiveUav || isHighSpeed) {
-                    computed.coerceIn(240, 620)
-                } else {
-                    computed.coerceIn(95, 320)
-                }
-                ThreatType.REACTIVE_UAV -> computed.coerceIn(240, 620)
-                ThreatType.HELICOPTER -> computed.coerceIn(120, 360)
-                ThreatType.RECON_DRONE -> computed.coerceIn(65, 210)
-                ThreatType.CRUISE_MISSILE -> computed.coerceIn(550, 1150)
-                ThreatType.CAB_GLIDE_BOMB -> computed.coerceIn(400, 900)
-                ThreatType.AVIATION -> computed.coerceIn(650, 1850)
-                ThreatType.BALLISTIC -> computed.coerceIn(1800, 5600)
-                else -> defaultSpeed
+            val (minBound, maxBound) = when (threatType) {
+                ThreatType.UAV -> if (isReactiveUav || isHighSpeed) 200 to 660 else 95 to 260
+                ThreatType.REACTIVE_UAV -> 200 to 660
+                ThreatType.HELICOPTER -> 120 to 360
+                ThreatType.RECON_DRONE -> 65 to 180
+                ThreatType.CRUISE_MISSILE -> 550 to 980
+                ThreatType.CAB_GLIDE_BOMB -> 400 to 780
+                ThreatType.AVIATION -> 650 to 1600
+                ThreatType.BALLISTIC -> 1800 to 4500
+                else -> return defaultSpeed
             }
+
+            // Collect up to the last 4 physically plausible segments (skipping jitter & coarse oblast jumps)
+            val segmentSpeeds = mutableListOf<Double>()
+            for (i in (observations.size - 1) downTo 1) {
+                if (segmentSpeeds.size >= 4) break
+                val prev = observations[i - 1]
+                val curr = observations[i]
+                if (prev.precisionRadiusKm >= 25.0 || curr.precisionRadiusKm >= 25.0) continue
+                val dtMillis = curr.timestampMillis - prev.timestampMillis
+                if (dtMillis < 10_000L) continue
+                val prevPt = prev.routePoints.lastOrNull() ?: prev.coordinate ?: continue
+                val currPt = curr.coordinate ?: curr.routePoints.firstOrNull() ?: continue
+                val distKm = GeoMath.distanceKm(prevPt, currPt)
+                if (distKm < 1.5) continue
+                val rawSpeedKmh = distKm / (dtMillis / 3_600_000.0)
+                if (rawSpeedKmh in (minBound * 0.65)..(maxBound * 1.08)) {
+                    segmentSpeeds.add(rawSpeedKmh.coerceIn(minBound.toDouble(), maxBound.toDouble()))
+                }
+            }
+            if (segmentSpeeds.isEmpty()) return defaultSpeed
+            // Median + recency blend resists single delayed Telegram repost spikes
+            val sorted = segmentSpeeds.sorted()
+            val median = if (sorted.size % 2 == 1) {
+                sorted[sorted.size / 2]
+            } else {
+                (sorted[sorted.size / 2 - 1] + sorted[sorted.size / 2]) / 2.0
+            }
+            val blended = 0.65 * median + 0.35 * segmentSpeeds.first()
+            return blended.roundToInt().coerceIn(minBound, maxBound)
         }
 
         val homeCoord = homeLocation?.takeIf { it.isConfigured }?.let { resolveHomeCoordinate(it) }
@@ -2079,14 +2201,14 @@ object TargetGeoParser {
                 val distPrev = GeoMath.distanceKm(prevPt, homeCoord)
                 val distCurr = GeoMath.distanceKm(currentCoord, homeCoord)
                 val delta = distCurr - distPrev
-                if (delta <= -3.0) return TargetTurnTrend.TURNING_TOWARD
-                if (delta >= 3.0) return TargetTurnTrend.MOVING_AWAY
+                if (delta <= -4.0) return TargetTurnTrend.TURNING_TOWARD
+                if (delta >= 4.0) return TargetTurnTrend.MOVING_AWAY
             }
             if (headingDeg != null) {
                 val brng = GeoMath.bearingDegrees(currentCoord, homeCoord)
                 val diff = GeoMath.angularDifferenceDegrees(headingDeg, brng)
-                if (diff <= 34f) return TargetTurnTrend.TURNING_TOWARD
-                if (diff >= 120f) return TargetTurnTrend.MOVING_AWAY
+                if (diff <= 32f) return TargetTurnTrend.TURNING_TOWARD
+                if (diff >= 122f) return TargetTurnTrend.MOVING_AWAY
             }
             return TargetTurnTrend.STEADY
         }
@@ -2121,28 +2243,44 @@ object TargetGeoParser {
             val confidence = ((0.52f + (totalWeight - 1f) * 0.18f).coerceIn(0.55f, 0.99f) * recencyFactor)
                 .coerceIn(0.40f, 0.99f)
 
-            val bestCity = newest.cityNameRu ?: chronological.lastOrNull { it.cityNameRu != null }?.cityNameRu
-            val bestRaion = (newest.raionId ?: chronological.lastOrNull { it.raionId != null }?.raionId)
+            // Precision-downgrade guard: never let a coarse oblast-only repost within 4 min overwrite a precise city fix
+            val newestIsCoarse = newest.coordinate == null || newest.cityId == null ||
+                newest.isDirectionOnlyArrow || newest.precisionRadiusKm >= 20.0
+            val recentPreciseFix = if (newestIsCoarse) {
+                chronological.lastOrNull { obs ->
+                    obs.coordinate != null &&
+                        obs.cityId != null &&
+                        !obs.isDirectionOnlyArrow &&
+                        obs.precisionRadiusKm <= 12.0 &&
+                        (newest.timestampMillis - obs.timestampMillis) in 0L..240_000L
+                }
+            } else null
+            val anchorObs = recentPreciseFix ?: newest
+
+            val bestCity = anchorObs.cityNameRu ?: chronological.lastOrNull { it.cityNameRu != null }?.cityNameRu
+            val bestRaion = (anchorObs.raionId ?: chronological.lastOrNull { it.raionId != null }?.raionId)
                 ?.let { RaionBoundariesData.findRaionById(it)?.nameUk }
-            val bestOblast = (newest.oblastId ?: chronological.lastOrNull { it.oblastId != null }?.oblastId)
+            val bestOblast = (anchorObs.oblastId ?: chronological.lastOrNull { it.oblastId != null }?.oblastId)
                 ?.let { OblastPolygonsData.findOblastById(it)?.nameUk }
             val locationLabel = bestCity ?: bestRaion ?: bestOblast ?: "Сектор спостереження"
 
-            // Build chronological multi-point route across waypoints with per-point timestamps
-            val waypoints = mutableListOf<LatLon>()
+            // Build chronological multi-point route across waypoints with per-point timestamps, skipping coarse regressions
+            val rawWaypoints = mutableListOf<LatLon>()
             val waypointLabels = mutableListOf<String>()
             val waypointTimestamps = mutableListOf<Long>()
+            val hasAnyPreciseObs = chronological.any { it.cityId != null && !it.isDirectionOnlyArrow && it.precisionRadiusKm <= 12.0 }
             for (m in chronological) {
+                if (hasAnyPreciseObs && m.cityId == null && m.precisionRadiusKm >= 22.0 && m != anchorObs) continue
                 val pts = if (m.routePoints.isNotEmpty()) {
                     m.routePoints.zip(m.routeLabels.ifEmpty { List(m.routePoints.size) { "" } })
                 } else {
                     listOfNotNull(m.coordinate?.let { it to (m.cityNameRu ?: "") })
                 }
                 for ((pt, lbl) in pts) {
-                    val lastPt = waypoints.lastOrNull()
-                    val tooClose = lastPt != null && GeoMath.distanceKm(lastPt, pt) < 1.2
+                    val lastPt = rawWaypoints.lastOrNull()
+                    val tooClose = lastPt != null && GeoMath.distanceKm(lastPt, pt) < 1.5
                     if (!tooClose) {
-                        waypoints.add(pt)
+                        rawWaypoints.add(pt)
                         waypointTimestamps.add(m.timestampMillis)
                         if (lbl.isNotBlank()) waypointLabels.add(lbl)
                     } else if (lbl.isNotBlank() && waypointLabels.lastOrNull().isNullOrBlank()) {
@@ -2155,18 +2293,53 @@ object TargetGeoParser {
                 }
             }
 
+            val resolvedCoord = anchorObs.coordinate!!
+            // α-β smooth intermediate waypoints while strictly pinning final endpoint to resolvedCoord (no drift!)
+            val waypoints = if (rawWaypoints.size >= 3 && hasAnyPreciseObs) {
+                val smoothed = com.example.data.geo.TargetAccuracyEngine.smoothTrackPoints(
+                    rawPoints = rawWaypoints,
+                    timestampsMillis = waypointTimestamps,
+                    alpha = 0.68,
+                    beta = 0.24
+                ).map { it.coord }.toMutableList()
+                smoothed[smoothed.lastIndex] = resolvedCoord
+                smoothed
+            } else {
+                rawWaypoints
+            }
+
             val destLabel = newest.targetCityNameRu ?: chronological.lastOrNull { it.targetCityNameRu != null }?.targetCityNameRu
             val destCityId = newest.targetCityId ?: chronological.lastOrNull { it.targetCityId != null }?.targetCityId
             val originLabel = newest.launchOriginLabel ?: chronological.firstNotNullOfOrNull { it.launchOriginLabel }
             val originCoord = newest.launchOriginCoord ?: chronological.firstNotNullOfOrNull { it.launchOriginCoord }
-            val computedHeadingDeg = newest.headingDegrees
-                ?: if (waypoints.size >= 2) {
-                    GeoMath.bearingDegrees(waypoints[waypoints.size - 2], waypoints.last())
-                } else {
-                    chronological.lastOrNull { it.headingDegrees != null }?.headingDegrees
+
+            // Compute accurate geodesic bearing over the last significant displacement (>= 3.0 km)
+            var observedBearingDeg: Float? = null
+            var observedSpanKm = 0.0
+            if (waypoints.size >= 2) {
+                val endPt = waypoints.last()
+                for (idx in (waypoints.size - 2) downTo maxOf(0, waypoints.size - 4)) {
+                    val d = GeoMath.distanceKm(waypoints[idx], endPt)
+                    if (d >= 3.0) {
+                        observedBearingDeg = com.example.data.geo.TargetFlightPhysics.initialBearingDegrees(waypoints[idx], endPt)
+                        observedSpanKm = d
+                        break
+                    }
                 }
+            }
+            val explicitHeadingDeg = newest.headingDegrees
+                ?: chronological.lastOrNull { it.headingDegrees != null }?.headingDegrees
+            val computedHeadingDeg = when {
+                explicitHeadingDeg != null && observedBearingDeg != null && observedSpanKm >= 5.0 &&
+                    GeoMath.angularDifferenceDegrees(explicitHeadingDeg, observedBearingDeg) > 85f ->
+                    observedBearingDeg
+                explicitHeadingDeg != null -> explicitHeadingDeg
+                observedBearingDeg != null -> observedBearingDeg
+                waypoints.size >= 2 -> com.example.data.geo.TargetFlightPhysics.initialBearingDegrees(waypoints[waypoints.size - 2], waypoints.last())
+                else -> null
+            }
             val prevHeadingDeg = if (waypoints.size >= 3) {
-                GeoMath.bearingDegrees(waypoints[waypoints.size - 3], waypoints[waypoints.size - 2])
+                com.example.data.geo.TargetFlightPhysics.initialBearingDegrees(waypoints[waypoints.size - 3], waypoints[waypoints.size - 2])
             } else null
 
             val headingLbl = newest.headingLabel
@@ -2185,7 +2358,6 @@ object TargetGeoParser {
                 isHighSpeed = highSpeedFlag
             )
             val altitudeMeters = chronological.lastOrNull { it.parsedAltitudeMeters != null }?.parsedAltitudeMeters
-            val resolvedCoord = newest.coordinate!!
             val resolvedMotionCue = when {
                 track.isFalling -> MotionCue.FALLING
                 newest.motionCue != MotionCue.STATIC -> newest.motionCue
@@ -2198,9 +2370,9 @@ object TargetGeoParser {
                 threatType = chosenThreatType,
                 quantity = maxQty,
                 coordinate = resolvedCoord,
-                oblastId = newest.oblastId,
-                raionId = newest.raionId,
-                cityId = newest.cityId,
+                oblastId = anchorObs.oblastId,
+                raionId = anchorObs.raionId,
+                cityId = anchorObs.cityId,
                 targetCityId = destCityId,
                 locationLabel = locationLabel,
                 destinationLabel = destLabel,
@@ -2237,14 +2409,14 @@ object TargetGeoParser {
                     headingDeg = computedHeadingDeg,
                     speedKmh = dynSpeedKmh,
                     explicitDest = destLabel,
-                    currentCityId = newest.cityId
+                    currentCityId = anchorObs.cityId
                 ),
-                precisionLevel = newest.precisionLevel,
-                precisionRadiusKm = newest.precisionRadiusKm,
+                precisionLevel = anchorObs.precisionLevel,
+                precisionRadiusKm = anchorObs.precisionRadiusKm,
                 isCircling = chronological.any { it.isCircling },
                 hasExitedUkraine = !com.example.data.geo.UkrainianHighwaysData.isInsideUkraineBounds(resolvedCoord),
                 waveNumber = chronological.lastOrNull { it.waveNumber != null }?.waveNumber,
-                isDirectionOnlyArrow = newest.isDirectionOnlyArrow && chronological.none { !it.isDirectionOnlyArrow && it.cityId != null },
+                isDirectionOnlyArrow = anchorObs.isDirectionOnlyArrow && chronological.none { !it.isDirectionOnlyArrow && it.cityId != null },
                 isMergedGroup = chronological.any { it.isMergeNotice },
                 formationCount = maxQty.coerceAtLeast(1)
             )
@@ -2880,5 +3052,60 @@ object TargetGeoParser {
     ): Boolean {
         val homeCityId = home.cityId ?: return false
         return target.targetCityId != null && target.targetCityId == homeCityId
+    }
+
+    /**
+     * Strict district-only gate for voice announcements:
+     * returns true ONLY if the user configured a Home Location AND the target is actually
+     * located INSIDE that district (raion) / Kyiv city — never for oblast-wide ballistics,
+     * neighboring raions, or distant targets flying in the general direction.
+     */
+    fun isTargetInUserRaion(
+        target: RadarTarget,
+        home: com.example.data.model.HomeLocation
+    ): Boolean {
+        if (!home.isConfigured) return false
+        val wholeKyivHome = home.cityId == "kyiv" || home.raionId == "r_kyiv_city" ||
+            (home.oblastId == "kyiv_city" && home.raionId == null && home.cityId == null)
+        if (wholeKyivHome) {
+            return target.oblastId == "kyiv_city" || target.cityId == "kyiv"
+        }
+        val homeRaionId = home.raionId
+        if (homeRaionId != null) {
+            if (target.raionId == homeRaionId) return true
+            if (home.cityId != null && target.cityId == home.cityId) return true
+            if (target.raionId == null) {
+                val poly = RaionBoundariesData.findRaionById(homeRaionId)?.polygon
+                if (poly != null && GeoMath.containsPoint(poly, target.coordinate)) return true
+            }
+            return false
+        }
+        if (home.cityId != null && target.cityId == home.cityId) return true
+        return home.oblastId != null && target.oblastId == home.oblastId
+    }
+
+    /**
+     * Strict district-only gate for tactical event voice announcements (explosions, falling debris, etc.).
+     */
+    fun isEventInUserRaion(
+        event: TacticalEventMarker,
+        home: com.example.data.model.HomeLocation
+    ): Boolean {
+        if (!home.isConfigured) return false
+        val wholeKyivHome = home.cityId == "kyiv" || home.raionId == "r_kyiv_city" ||
+            (home.oblastId == "kyiv_city" && home.raionId == null && home.cityId == null)
+        if (wholeKyivHome) {
+            return event.oblastId == "kyiv_city"
+        }
+        val homeRaionId = home.raionId
+        if (homeRaionId != null) {
+            if (event.raionId == homeRaionId) return true
+            if (event.raionId == null) {
+                val poly = RaionBoundariesData.findRaionById(homeRaionId)?.polygon
+                if (poly != null && GeoMath.containsPoint(poly, event.coordinate)) return true
+            }
+            return false
+        }
+        return home.oblastId != null && event.oblastId == home.oblastId
     }
 }

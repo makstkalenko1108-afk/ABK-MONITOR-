@@ -161,8 +161,6 @@ fun AdminConsoleScreen(
     onDismissAiMergeSuggestion: () -> Unit = {},
     onResolveMapErrorReport: (String, String) -> Unit = { _, _ -> },
     onForcePromoteRejected: (RejectedMessageItem) -> Unit = {},
-    onGoogleSignIn: () -> Unit = {},
-    onGoogleSignOut: () -> Unit = {},
     onUpdateReactiveTriggerWords: (List<String>) -> Unit = {},
     onUpdateTargetSpeedsByType: (Map<String, Int>) -> Unit = {},
     onSetIconSetVariant: (com.example.data.model.IconSetVariant) -> Unit = {},
@@ -1043,18 +1041,17 @@ fun AdminConsoleScreen(
                     }
                 }
             }
-            3 -> Column(modifier = Modifier.fillMaxSize()) {
-                AdminTargetTuningCard(
-                    uiState = uiState,
-                    onUpdateReactiveTriggerWords = onUpdateReactiveTriggerWords,
-                    onUpdateTargetSpeedsByType = onUpdateTargetSpeedsByType,
-                    onSetIconSetVariant = onSetIconSetVariant
-                )
-                Box(modifier = Modifier.weight(1f)) {
-                    AdminAccountTab(
+            3 -> LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                item {
+                    AdminTargetTuningCard(
                         uiState = uiState,
-                        onGoogleSignIn = onGoogleSignIn,
-                        onGoogleSignOut = onGoogleSignOut
+                        onUpdateReactiveTriggerWords = onUpdateReactiveTriggerWords,
+                        onUpdateTargetSpeedsByType = onUpdateTargetSpeedsByType,
+                        onSetIconSetVariant = onSetIconSetVariant
                     )
                 }
             }

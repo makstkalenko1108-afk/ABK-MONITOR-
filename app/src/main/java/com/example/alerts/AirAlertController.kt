@@ -89,6 +89,33 @@ class AirAlertController(
         const val EARLY_ALERT_MAX_POST_AGE_MS = 90_000L
         const val EARLY_ALERT_TTL_MS = 45_000L
 
+        /**
+         * Safely merges Firestore /alerts documents into local state without ever allowing an empty
+         * or lagging cloud snapshot to wipe live official API-driven air-raid alerts.
+         */
+        internal fun mergeRemoteAlertsWithLocal(
+            local: Map<String, ActiveRegionAlertRecord>,
+            remote: Map<String, ActiveRegionAlertRecord>,
+            hasLocalApiBaseline: Boolean
+        ): Map<String, ActiveRegionAlertRecord> {
+            if (remote.isEmpty()) return local
+            val merged = LinkedHashMap(local)
+            remote.forEach { (key, remoteRec) ->
+                val localRec = merged[key]
+                val isLocalFreshApi = localRec != null &&
+                    localRec.sourceChannel in setOf("alerts_in_ua", "ubilling_raw_api", "ubilling_api") &&
+                    !localRec.manualOverride
+                when {
+                    remoteRec.manualOverride -> merged[key] = remoteRec
+                    !hasLocalApiBaseline -> merged[key] = remoteRec
+                    localRec == null -> merged[key] = remoteRec
+                    !isLocalFreshApi && remoteRec.receivedAtMillis >= localRec.receivedAtMillis ->
+                        merged[key] = remoteRec
+                }
+            }
+            return merged
+        }
+
         internal fun extractEarlyDistrictAlertEvents(
             messages: List<com.example.data.model.ParsedTelegramMessage>,
             nowMillis: Long = System.currentTimeMillis()
@@ -295,35 +322,48 @@ class AirAlertController(
 
         scope.launch {
             repo.observeSharedAlerts().collect { (remoteMap, meta) ->
-                if (remoteMap.isNotEmpty() || !meta.isFromCache) {
-                    val now = System.currentTimeMillis()
-                    if (!meta.isFromCache) {
+                // Never wipe live official API alerts with an empty Firestore /alerts collection
+                if (remoteMap.isEmpty()) return@collect
+                val now = System.currentTimeMillis()
+                mutex.withLock {
+                    val previous = _alerts.value
+                    val cfg = _config.value
+                    val hasLocalApiBaseline = lastReconciledSource != null ||
+                        previous.values.any { it.sourceChannel in setOf("alerts_in_ua", "ubilling_raw_api", "ubilling_api") }
+                    val merged = mergeRemoteAlertsWithLocal(
+                        local = previous,
+                        remote = remoteMap,
+                        hasLocalApiBaseline = hasLocalApiBaseline
+                    )
+                    if (merged == previous) return@withLock
+                    if (!meta.isFromCache && lastSuccessfulSyncMillis <= 0L) {
                         lastSuccessfulSyncMillis = now
                     }
-                    mutex.withLock {
-                        val previous = _alerts.value
-                        val cfg = _config.value
-                        val merged = LinkedHashMap(remoteMap)
-                        val flagged = AlertMessageParser.applyHealthFlags(
-                            merged,
-                            lastSuccessfulSyncMillis,
-                            now,
-                            cfg.staleThresholdSeconds,
-                            cfg.overdueAlertMinutes
-                        )
-                        _alerts.value = flagged
-                        repository.saveActiveAirAlerts(flagged, lastSuccessfulSyncMillis)
-                        if (hasAlertBaseline) {
-                            dispatchAudioForTransitions(previous, flagged)
-                        } else {
-                            hasAlertBaseline = true
-                        }
-                        refreshHealthState(
-                            isConnected = !meta.isFromCache || lastSuccessfulSyncMillis > 0L,
-                            sourceLabel = if (!meta.isFromCache) "Firestore /alerts (realtime)" else "Кеш /alerts",
-                            error = null
-                        )
+                    val flagged = AlertMessageParser.applyHealthFlags(
+                        merged,
+                        if (lastSuccessfulSyncMillis > 0L) lastSuccessfulSyncMillis else now,
+                        now,
+                        cfg.staleThresholdSeconds,
+                        cfg.overdueAlertMinutes
+                    )
+                    _alerts.value = flagged
+                    repository.saveActiveAirAlerts(flagged, lastSuccessfulSyncMillis)
+                    if (hasAlertBaseline) {
+                        dispatchAudioForTransitions(previous, flagged)
+                    } else if (flagged.isNotEmpty()) {
+                        hasAlertBaseline = true
                     }
+                    refreshHealthState(
+                        isConnected = !meta.isFromCache || lastSuccessfulSyncMillis > 0L,
+                        sourceLabel = if (hasLocalApiBaseline) {
+                            _syncHealth.value.sourceLabel.ifBlank { "alerts.in.ua API" }
+                        } else if (!meta.isFromCache) {
+                            "Firestore /alerts (realtime)"
+                        } else {
+                            "Кеш /alerts"
+                        },
+                        error = null
+                    )
                 }
             }
         }
@@ -377,8 +417,9 @@ class AirAlertController(
         }
 
         // Fast path for HTTP 304 Not Modified / rate-limit cached hits:
-        // skip full reconcile, JSON serialization, disk write, and map recomposition.
-        if (apiSnap.notModified && hasAlertBaseline) {
+        // skip full reconcile only when local active alerts already reflect the cached snapshot.
+        val missingLocalAlerts = apiSnap.alerts.isNotEmpty() && _alerts.value.values.none { it.active }
+        if (apiSnap.notModified && hasAlertBaseline && !missingLocalAlerts) {
             val now = System.currentTimeMillis()
             val hasExpiredEarly = _alerts.value.values.any {
                 it.active && !it.manualOverride &&
@@ -578,7 +619,7 @@ class AirAlertController(
         }
 
         if (newHistoryEntries.isNotEmpty()) {
-            val trimmed = updatedHistory.take(300)
+            val trimmed = updatedHistory.take(1000)
             _history.value = trimmed
             repository.saveAlertHistory(trimmed)
         }
@@ -678,7 +719,7 @@ class AirAlertController(
                 messageText = "Ручний відбій ($authorName)",
                 manualOverride = true
             )
-            val updatedHist = (listOf(historyEntry) + _history.value).take(300)
+            val updatedHist = (listOf(historyEntry) + _history.value).take(1000)
             _history.value = updatedHist
             repository.saveAlertHistory(updatedHist)
         }
