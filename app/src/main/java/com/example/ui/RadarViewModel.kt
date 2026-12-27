@@ -1002,6 +1002,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
                 val hasInternet = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) != false
                 networkAvailableFlow.value = hasInternet
                 if (hasInternet && uiState.value.settings.refreshIntervalSeconds > 0) {
+                    airAlertController.triggerImmediatePoll("network_recovery")
                     val ageMs = System.currentTimeMillis() - syncState.value.lastSyncMillis
                     if (ageMs >= 1_000L && !syncState.value.isSyncing) {
                         refreshNow(silent = true)

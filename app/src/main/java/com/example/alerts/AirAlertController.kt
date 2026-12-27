@@ -90,6 +90,26 @@ class AirAlertController(
         const val EARLY_ALERT_TTL_MS = 45_000L
 
         /**
+         * Decides whether a 304 / not-modified snapshot can safely bypass full reconciliation.
+         * Never skips when a region is awaiting a second confirmation poll to clear
+         * (otherwise HTTP 304 leaves cleared alerts stuck active until another region changes).
+         */
+        internal fun shouldSkipNotModifiedReconcile(
+            notModified: Boolean,
+            fromNetwork: Boolean,
+            hasAlertBaseline: Boolean,
+            missingLocalAlerts: Boolean,
+            hasExpiredEarly: Boolean,
+            hasPendingClears: Boolean
+        ): Boolean {
+            if (!notModified || !hasAlertBaseline) return false
+            if (missingLocalAlerts || hasExpiredEarly) return false
+            // A real network 304 while awaiting clear confirmation must advance missingPollsByKey.
+            if (fromNetwork && hasPendingClears) return false
+            return true
+        }
+
+        /**
          * Safely merges Firestore /alerts documents into local state without ever allowing an empty
          * or lagging cloud snapshot to wipe live official API-driven air-raid alerts.
          */
@@ -181,6 +201,7 @@ class AirAlertController(
     @Volatile private var lastSuccessfulSyncMillis: Long = 0L
     @Volatile private var lastDiskSaveMillis: Long = 0L
     @Volatile private var lastMeasuredLatencyMs: Long = 0L
+    @Volatile private var lastRoundTripMs: Long = 0L
     @Volatile private var hasAlertBaseline: Boolean = false
     @Volatile private var lastSoundContext: Triple<HomeLocation, Set<String>, AlertSettings>? = null
     private val apiFetchInFlight = AtomicBoolean(false)
@@ -220,18 +241,36 @@ class AirAlertController(
     }
 
     /**
+     * Triggers an immediate non-blocking API check (e.g., when background service starts
+     * or network connectivity is restored) without waiting for Telegram channel scraping.
+     */
+    fun triggerImmediatePoll(authorName: String = "immediate_wakeup") {
+        scope.launch {
+            runCatching {
+                syncFromApi(isSuperadmin = false, uid = null, authorName = authorName)
+            }
+        }
+    }
+
+    /**
      * Independent API polling loop paced strictly to devs.alerts.in.ua official limits
-     * (7.5s = 8 req/min soft limit) with If-Modified-Since / 304 caching and Firestore push.
+     * (7.5s = 8 req/min soft limit) when primary token is healthy, or 2.5s on the open
+     * UkraineAlarm/Ubilling fallback feed with uncached periodic refreshes.
      */
     private fun startRealtimePollingLoop() {
         if (realtimeLoopStarted) return
         realtimeLoopStarted = true
         scope.launch {
             while (isActive) {
-                runCatching {
-                    syncFromApi(isSuperadmin = false, uid = null, authorName = "realtime_poll")
+                val executed = runCatching {
+                    syncFromApiAndReport(isSuperadmin = false, uid = null, authorName = "realtime_poll")
+                }.getOrDefault(false)
+                val intervalMs = if (executed) {
+                    liveAlertsFetcher.recommendedPollDelayMs()
+                } else {
+                    // Another caller already had an HTTP fetch in flight — retry soon instead of sleeping a full cycle.
+                    800L
                 }
-                val intervalMs = liveAlertsFetcher.recommendedPollDelayMs()
                 delay(intervalMs)
             }
         }
@@ -388,8 +427,16 @@ class AirAlertController(
         isSuperadmin: Boolean,
         uid: String?,
         authorName: String
-    ) = withContext(Dispatchers.IO) {
-        if (!apiFetchInFlight.compareAndSet(false, true)) return@withContext
+    ) {
+        syncFromApiAndReport(isSuperadmin = isSuperadmin, uid = uid, authorName = authorName)
+    }
+
+    private suspend fun syncFromApiAndReport(
+        isSuperadmin: Boolean,
+        uid: String?,
+        authorName: String
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (!apiFetchInFlight.compareAndSet(false, true)) return@withContext false
         val apiSnap = try {
             runCatching { liveAlertsFetcher.fetchAlertsSnapshot() }.getOrNull()
         } finally {
@@ -407,7 +454,11 @@ class AirAlertController(
                     error = "Не вдалося отримати дані від alerts.in.ua та резервного API"
                 )
             }
-            return@withContext
+            return@withContext true
+        }
+
+        if (apiSnap.fromNetwork && apiSnap.roundTripMs > 0L) {
+            lastRoundTripMs = apiSnap.roundTripMs
         }
 
         val (sourceChannel, sourceLabel) = when (apiSnap.source) {
@@ -417,24 +468,31 @@ class AirAlertController(
         }
 
         // Fast path for HTTP 304 Not Modified / rate-limit cached hits:
-        // skip full reconcile only when local active alerts already reflect the cached snapshot.
+        // Never skip when a pending all-clear awaits a second confirmation poll from the network.
         val missingLocalAlerts = apiSnap.alerts.isNotEmpty() && _alerts.value.values.none { it.active }
-        if (apiSnap.notModified && hasAlertBaseline && !missingLocalAlerts) {
-            val now = System.currentTimeMillis()
-            val hasExpiredEarly = _alerts.value.values.any {
-                it.active && !it.manualOverride &&
-                    it.sourceChannel == EARLY_SOURCE_CHANNEL &&
-                    (now - it.receivedAtMillis) >= EARLY_ALERT_TTL_MS
+        val now = System.currentTimeMillis()
+        val hasExpiredEarly = _alerts.value.values.any {
+            it.active && !it.manualOverride &&
+                it.sourceChannel == EARLY_SOURCE_CHANNEL &&
+                (now - it.receivedAtMillis) >= EARLY_ALERT_TTL_MS
+        }
+        val hasPendingClears = mutex.withLock { missingPollsByKey.isNotEmpty() }
+        if (shouldSkipNotModifiedReconcile(
+                notModified = apiSnap.notModified,
+                fromNetwork = apiSnap.fromNetwork,
+                hasAlertBaseline = hasAlertBaseline,
+                missingLocalAlerts = missingLocalAlerts,
+                hasExpiredEarly = hasExpiredEarly,
+                hasPendingClears = hasPendingClears
+            )
+        ) {
+            if (apiSnap.fromNetwork && apiSnap.fetchedAtMillis > lastSuccessfulSyncMillis) {
+                lastSuccessfulSyncMillis = apiSnap.fetchedAtMillis
             }
-            if (!hasExpiredEarly) {
-                if (apiSnap.fetchedAtMillis > lastSuccessfulSyncMillis) {
-                    lastSuccessfulSyncMillis = apiSnap.fetchedAtMillis
-                }
-                mutex.withLock {
-                    refreshHealthState(isConnected = true, sourceLabel = sourceLabel, error = apiSnap.warning)
-                }
-                return@withContext
+            mutex.withLock {
+                refreshHealthState(isConnected = true, sourceLabel = sourceLabel, error = apiSnap.warning)
             }
+            return@withContext true
         }
 
         reconcileAuthoritativeApiSnapshot(
@@ -443,8 +501,10 @@ class AirAlertController(
             sourceLabel = sourceLabel,
             isSuperadmin = isSuperadmin,
             uid = uid,
-            warning = apiSnap.warning
+            warning = apiSnap.warning,
+            fromNetwork = apiSnap.fromNetwork
         )
+        true
     }
 
     suspend fun syncFromAlertChannels(
@@ -464,8 +524,12 @@ class AirAlertController(
         sourceLabel: String,
         isSuperadmin: Boolean,
         uid: String?,
-        warning: String? = null
-    ) = mutex.withLock {
+        warning: String? = null,
+        fromNetwork: Boolean = true
+    ) {
+        var cloudChangedRecords: List<ActiveRegionAlertRecord> = emptyList()
+        var cloudNewHistory: List<AlertHistoryEntry> = emptyList()
+        mutex.withLock {
         val now = System.currentTimeMillis()
         val cfg = _config.value
         val prevMap = _alerts.value
@@ -551,6 +615,7 @@ class AirAlertController(
                 if (prev.sourceChannel == EARLY_SOURCE_CHANNEL) {
                     if ((now - prev.receivedAtMillis) < EARLY_ALERT_TTL_MS) return@forEach
                 } else {
+                    if (!fromNetwork) return@forEach
                     val firstMissing = missingSinceByKey.getOrPut(k) { now }
                     val polls = (missingPollsByKey[k] ?: 0) + 1
                     missingPollsByKey[k] = polls
@@ -599,8 +664,10 @@ class AirAlertController(
             }
         }
 
-        lastSuccessfulSyncMillis = now
-        lastMeasuredLatencyMs = freshestLatencyMs
+        if (fromNetwork || lastSuccessfulSyncMillis <= 0L) {
+            lastSuccessfulSyncMillis = now
+        }
+        lastMeasuredLatencyMs = if (freshestLatencyMs > 0L) freshestLatencyMs else lastRoundTripMs
 
         val flagged = AlertMessageParser.applyHealthFlags(
             nextMap,
@@ -631,13 +698,23 @@ class AirAlertController(
         }
 
         refreshHealthState(isConnected = true, sourceLabel = sourceLabel, error = warning)
+        cloudChangedRecords = changedRecords
+        cloudNewHistory = newHistoryEntries
+        }
 
-        if (isSuperadmin && !uid.isNullOrBlank() && cloudRepo != null) {
-            changedRecords.forEach { rec ->
-                cloudRepo.upsertAlert(rec, uid)
-            }
-            newHistoryEntries.forEach { h ->
-                cloudRepo.appendAlertHistory(h, uid)
+        // Release mutex before Firestore writes so slow cloud I/O never stalls alert polling or early TG hints.
+        if (isSuperadmin && !uid.isNullOrBlank() && cloudRepo != null &&
+            (cloudChangedRecords.isNotEmpty() || cloudNewHistory.isNotEmpty())
+        ) {
+            val recordsToPush = cloudChangedRecords
+            val historyToPush = cloudNewHistory
+            scope.launch {
+                recordsToPush.forEach { rec ->
+                    runCatching { cloudRepo.upsertAlert(rec, uid) }
+                }
+                historyToPush.forEach { h ->
+                    runCatching { cloudRepo.appendAlertHistory(h, uid) }
+                }
             }
         }
     }
@@ -927,7 +1004,7 @@ class AirAlertController(
             prev.activeRaionsCount == next.activeRaionsCount &&
             prev.overdueAlertsCount == next.overdueAlertsCount &&
             prev.sourceLabel == next.sourceLabel
-        if (!semanticSame || (next.lastUpdateMillis - prev.lastUpdateMillis) >= 5_000L) {
+        if (!semanticSame || (next.lastUpdateMillis - prev.lastUpdateMillis) >= 2_000L) {
             _syncHealth.value = next
         }
     }

@@ -49,6 +49,7 @@ class RadarMonitorService : Service() {
         val coordinator = RadarSyncCoordinator.getInstance(this)
         coordinator.alertEngine.ensureNotificationChannels()
         startForeground(NOTIFICATION_ID, buildStatusNotification("Моніторинг каналів та тривог у реальному часі"))
+        coordinator.airAlertController.triggerImmediatePoll("service_start")
 
         if (pollingJob?.isActive != true) {
             pollingJob = serviceScope.launch {
