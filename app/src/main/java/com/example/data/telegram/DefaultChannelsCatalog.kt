@@ -35,11 +35,15 @@ object DefaultChannelsCatalog {
         // === ОСНОВНИЙ ДЖЕРЕЛЬНИЙ КАНАЛ ТРИВОГ ТА РАДАРУ ===
         ch("ukrainealarmsignal", "UkraineAlarmSignal (@UkraineAlarmSignal)", ChannelCategory.NATIONAL, null, 2.5f, enabled = false),
         ch("abk_monitor", "ABK_MONITOR", ChannelCategory.NATIONAL, null, 2.0f),
+        ch("contact_monitor", "Contact Monitor (@contact_monitor)", ChannelCategory.NATIONAL, null, 1.75f, enabled = true),
 
         // === НАЦІОНАЛЬНІ ТА СТРАТЕГІЧНІ РАДАРИ ===
         ch("kpszsu", "Повітряні Сили ЗСУ", ChannelCategory.NATIONAL, null, 1.5f),
         ch("vanek_nikolaev", "Миколаївський Ваньок", ChannelCategory.NATIONAL, "mykolaiv", 1.4f),
+        ch("monitorwarr", "MonitorWar (резерв)", ChannelCategory.NATIONAL, null, 1.45f, enabled = true),
         ch("war_monitor", "war_monitor", ChannelCategory.NATIONAL, null, 1.35f),
+        ch("monitor1654", "Monitor 1654", ChannelCategory.NATIONAL, null, 1.35f, enabled = true),
+        ch("povitryanatrivogaaa", "Повітряна Тривога / Моніторинг", ChannelCategory.NATIONAL, null, 1.30f, enabled = true),
         ch("monitorwar_ua", "MonitorWar", ChannelCategory.NATIONAL, null, 1.3f),
         ch("radar_raketaa", "Радар Ракета", ChannelCategory.UAV_MISSILE, null, 1.3f),
         ch("raketa_trevoga", "Ракета / Тривога", ChannelCategory.UAV_MISSILE, null, 1.25f),

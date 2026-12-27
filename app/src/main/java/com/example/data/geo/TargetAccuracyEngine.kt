@@ -51,6 +51,28 @@ object TargetAccuracyEngine {
     fun formatKyivWithZone(utcMillis: Long): String =
         Instant.ofEpochMilli(utcMillis).atZone(kyivZone).format(kyivDateTimeFormatter)
 
+    private val compassPointsUk = arrayOf("Пн", "ПнСх", "Сх", "ПдСх", "Пд", "ПдЗх", "Зх", "ПнЗх")
+
+    fun formatCompassCardinal(headingDeg: Float?): String {
+        if (headingDeg == null) return "—"
+        val norm = ((headingDeg % 360f) + 360f) % 360f
+        val idx = (((norm + 22.5f) / 45f).toInt()) % 8
+        return compassPointsUk[idx]
+    }
+
+    fun formatTacticalHeading(headingDeg: Float?): String {
+        if (headingDeg == null) return "—"
+        val norm = ((kotlin.math.round(headingDeg).toInt() % 360) + 360) % 360
+        return "${norm.toString().padStart(3, '0')}° ${formatCompassCardinal(headingDeg)}"
+    }
+
+    fun formatSourceConfidenceTag(corroboratingCount: Int, isUnconfirmed: Boolean, isStale: Boolean = false): String = when {
+        isStale -> "ОСТ. ТОЧКА"
+        corroboratingCount >= 2 -> "ПІДТВ. ×$corroboratingCount"
+        isUnconfirmed -> "РОЗРАХ."
+        else -> "1 ДЖЕР."
+    }
+
     // --- #1 α-β (Kalman-style) smoothing ---
     data class SmoothedPoint(
         val coord: LatLon,
@@ -155,21 +177,29 @@ object TargetAccuracyEngine {
     fun parseRelativeOffset(lowerText: String, isOblastLevel: Boolean = false): RelativeOffset? {
         val baseKm = if (isOblastLevel) 42.0 else 12.0
         return when {
-            lowerText.contains("північно-схід") || lowerText.contains("северо-восток") || lowerText.contains("на північному сході") ->
+            lowerText.contains("північно-схід") || lowerText.contains("північний схід") || lowerText.contains("північного сходу") ||
+                lowerText.contains("северо-восток") || lowerText.contains("на північному сході") ->
                 RelativeOffset(45f, baseKm)
-            lowerText.contains("південно-схід") || lowerText.contains("юго-восток") || lowerText.contains("на південному сході") ->
+            lowerText.contains("південно-схід") || lowerText.contains("південний схід") || lowerText.contains("південного сходу") ||
+                lowerText.contains("юго-восток") || lowerText.contains("на південному сході") ->
                 RelativeOffset(135f, baseKm)
-            lowerText.contains("південно-захід") || lowerText.contains("юго-запад") || lowerText.contains("на південному заході") ->
+            lowerText.contains("південно-захід") || lowerText.contains("південний захід") || lowerText.contains("південного заходу") ||
+                lowerText.contains("юго-запад") || lowerText.contains("на південному заході") ->
                 RelativeOffset(225f, baseKm)
-            lowerText.contains("північно-захід") || lowerText.contains("северо-запад") || lowerText.contains("на північному заході") ->
+            lowerText.contains("північно-захід") || lowerText.contains("північний захід") || lowerText.contains("північного заходу") ||
+                lowerText.contains("северо-запад") || lowerText.contains("на північному заході") ->
                 RelativeOffset(315f, baseKm)
-            lowerText.contains("північніше") || lowerText.contains("севернее") || lowerText.contains("на півночі") || lowerText.contains("на севере") ->
+            lowerText.contains("північніше") || lowerText.contains("на північ від") || lowerText.contains("севернее") ||
+                lowerText.contains("на півночі") || lowerText.contains("на севере") ->
                 RelativeOffset(0f, baseKm)
-            lowerText.contains("східніше") || lowerText.contains("восточнее") || lowerText.contains("на сході") || lowerText.contains("на востоке") ->
+            lowerText.contains("східніше") || lowerText.contains("на схід від") || lowerText.contains("восточнее") ||
+                lowerText.contains("на сході") || lowerText.contains("на востоке") ->
                 RelativeOffset(90f, baseKm)
-            lowerText.contains("південніше") || lowerText.contains("южнее") || lowerText.contains("на півдні") || lowerText.contains("на юге") ->
+            lowerText.contains("південніше") || lowerText.contains("на південь від") || lowerText.contains("южнее") ||
+                lowerText.contains("на півдні") || lowerText.contains("на юге") ->
                 RelativeOffset(180f, baseKm)
-            lowerText.contains("західніше") || lowerText.contains("западнее") || lowerText.contains("на заході") || lowerText.contains("на западе") ->
+            lowerText.contains("західніше") || lowerText.contains("на захід від") || lowerText.contains("западнее") ||
+                lowerText.contains("на заході") || lowerText.contains("на западе") ->
                 RelativeOffset(270f, baseKm)
             else -> null
         }

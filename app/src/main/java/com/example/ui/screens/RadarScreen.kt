@@ -528,9 +528,9 @@ fun RadarScreen(
         ) {
             Surface(
                 color = glassPanelBg,
-                shape = RoundedCornerShape(18.dp),
-                border = BorderStroke(1.dp, glassBorder),
-                tonalElevation = 8.dp
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(0.9.dp, glassBorder),
+                tonalElevation = 4.dp
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
@@ -547,8 +547,8 @@ fun RadarScreen(
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
                                     .size(32.dp)
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .border(1.2.dp, RadarAmber.copy(alpha = 0.85f), RoundedCornerShape(9.dp))
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .border(1.dp, RadarAmber.copy(alpha = 0.72f), RoundedCornerShape(8.dp))
                             )
                             Box(
                                 modifier = Modifier
@@ -596,27 +596,27 @@ fun RadarScreen(
                                 ConnectionStatusKind.OFFLINE -> "НЕМАЄ ЗВ'ЯЗКУ"
                             }
                             val telemetryLabel = buildString {
-                                append("Цілей: ${uiState.totalTargetUnits}")
+                                append("ЦІЛІ ${uiState.totalTargetUnits}")
                                 if (uiState.settings.layers.showAlertFills && alertSyncHealth.activeOblastsCount > 0) {
-                                    append(" • Обл.тр.: ${alertSyncHealth.activeOblastsCount}")
+                                    append(" · ОБЛ ${alertSyncHealth.activeOblastsCount}")
                                 } else if (home.isConfigured && uiState.nextThreatToHomeEtaMinutes != null) {
-                                    append(" • ~${uiState.nextThreatToHomeEtaMinutes}хв")
+                                    append(" · ~${uiState.nextThreatToHomeEtaMinutes}хв")
                                 }
                             }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Surface(
-                                    color = connBadgeColor.copy(alpha = 0.16f),
-                                    shape = RoundedCornerShape(5.dp),
-                                    border = BorderStroke(1.dp, connBadgeColor.copy(alpha = 0.52f))
+                                    color = connBadgeColor.copy(alpha = 0.14f),
+                                    shape = RoundedCornerShape(4.dp),
+                                    border = BorderStroke(0.85.dp, connBadgeColor.copy(alpha = 0.48f))
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(3.dp),
                                         modifier = Modifier
-                                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                                            .padding(horizontal = 4.5.dp, vertical = 1.dp)
                                             .testTag("auto_sync_status_badge")
                                     ) {
                                         Box(
@@ -628,7 +628,8 @@ fun RadarScreen(
                                         Text(
                                             text = connBadgeLabel,
                                             style = MaterialTheme.typography.labelSmall.copy(
-                                                fontFamily = JetBrainsMonoFontFamily
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontFeatureSettings = "tnum"
                                             ),
                                             color = connBadgeColor,
                                             maxLines = 1,
@@ -638,7 +639,10 @@ fun RadarScreen(
                                 }
                                 Text(
                                     text = telemetryLabel,
-                                    style = MaterialTheme.typography.labelMedium,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontFeatureSettings = "tnum"
+                                    ),
                                     color = TextSecondary,
                                     maxLines = 1,
                                     softWrap = false,
@@ -870,36 +874,52 @@ fun RadarScreen(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(999.dp))
+                            .clip(RoundedCornerShape(8.dp))
                             .clickable { onSetFilter(type) }
                             .testTag("filter_chip_${type?.name ?: "ALL"}")
                     ) {
                         Surface(
-                            color = if (selected) accent.copy(alpha = 0.22f) else glassPanelBg,
-                            shape = RoundedCornerShape(999.dp),
-                            border = BorderStroke(1.dp, if (selected) accent else glassBorder),
+                            color = if (selected) accent.copy(alpha = 0.18f) else glassPanelBg,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(0.9.dp, if (selected) accent.copy(alpha = 0.85f) else glassBorder),
                             modifier = Modifier.height(30.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                if (type != null) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (type != null) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(3.dp)
+                                                .height(10.dp)
+                                                .clip(RoundedCornerShape(1.dp))
+                                                .background(accent)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                    }
+                                    Text(
+                                        text = if (count > 0 || type == null) "$label $count" else label,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = if (count > 0 || type == null) JetBrainsMonoFontFamily else MaterialTheme.typography.labelSmall.fontFamily,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) onPanelPrimary else TextSecondary,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                                if (selected) {
                                     Box(
                                         modifier = Modifier
-                                            .size(6.dp)
-                                            .clip(CircleShape)
+                                            .align(Alignment.BottomCenter)
+                                            .fillMaxWidth()
+                                            .height(2.dp)
                                             .background(accent)
                                     )
-                                    Spacer(modifier = Modifier.width(5.dp))
                                 }
-                                Text(
-                                    text = if (count > 0 || type == null) "$label ($count)" else label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (selected) TextPrimary else TextSecondary,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
                             }
                         }
                     }
@@ -2293,8 +2313,8 @@ private fun HudUtilityPill(
     TacticalGlassPillSurface(
         accent = accent,
         active = active,
-        glow = active,
-        cornerRadius = 999.dp,
+        glow = false,
+        cornerRadius = 8.dp,
         onClick = onClick,
         testTag = testTag,
         modifier = Modifier.minimumInteractiveComponentSize()
@@ -2554,16 +2574,37 @@ private fun TelemetryBreakdownStrip(uiState: RadarUiState) {
         if (uiState.settings.layers.showAlertFills) {
             Surface(
                 color = RadarSurfaceHighlight.copy(alpha = 0.68f),
-                shape = RoundedCornerShape(6.dp),
-                border = BorderStroke(1.dp, RadarBorderSubtle)
+                shape = RoundedCornerShape(5.dp),
+                border = BorderStroke(0.85.dp, RadarBorderSubtle)
             ) {
                 Text(
-                    text = "Обл: ${uiState.activeAlertRegionsCount} • Р-н: ${uiState.activeAlertRaionsCount}",
+                    text = "ОБЛ ${uiState.activeAlertRegionsCount} · Р-Н ${uiState.activeAlertRaionsCount}",
                     style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = JetBrainsMonoFontFamily
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontFeatureSettings = "tnum"
                     ),
                     color = if (uiState.activeAlertRaionsCount > 0) ThreatUavAmber else RadarGreen,
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+        }
+        if (uiState.syncSummary.totalChannels > 0) {
+            val chAccent = if (uiState.syncSummary.onlineChannels > 0) RadarCyan else TextSecondary
+            Surface(
+                color = RadarSurfaceHighlight.copy(alpha = 0.62f),
+                shape = RoundedCornerShape(5.dp),
+                border = BorderStroke(0.85.dp, chAccent.copy(alpha = 0.35f))
+            ) {
+                Text(
+                    text = "КАН ${uiState.syncSummary.onlineChannels}/${uiState.syncSummary.totalChannels}",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = chAccent,
+                    modifier = Modifier
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                        .testTag("telemetry_channels_health_badge")
                 )
             }
         }
@@ -2654,6 +2695,7 @@ private fun HudCircleAction(
         accent = RadarAmber,
         active = active,
         size = 42.dp,
+        shape = RoundedCornerShape(10.dp),
         testTag = testTag
     ) {
         content()

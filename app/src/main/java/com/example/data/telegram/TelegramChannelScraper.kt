@@ -47,39 +47,144 @@ class TelegramChannelScraper {
     private val etagByUrl = ConcurrentHashMap<String, String>()
     private val lastModifiedByUrl = ConcurrentHashMap<String, String>()
     private val cachedPageByUrl = ConcurrentHashMap<String, ParsedHtmlPage>()
+    private val failureCountByUser = ConcurrentHashMap<String, Int>()
+    private val backoffUntilByUser = ConcurrentHashMap<String, Long>()
 
     private val postAttrRegex = Regex("""data-post="([^"]+)"""")
     private val datetimeRegex = Regex("""datetime="([^"]+)"""")
     private val replyTagRegex = Regex("""<a\b[^>]*tgme_widget_message_reply[^>]*>""", RegexOption.IGNORE_CASE)
-    private val hrefTelegramRegex = Regex("""href="https?://t\.me/([^"?#\s]+)"""", RegexOption.IGNORE_CASE)
+    private val hrefTelegramRegex = Regex("""href="(?:https?://t\.me)?/([^"?#\s]+)"""", RegexOption.IGNORE_CASE)
     private val textDivStartRegex = Regex("""<div class="tgme_widget_message_text[^"]*"[^>]*>""")
     private val titleRegex = Regex(
         """<div class="tgme_channel_info_header_title"[^>]*><span[^>]*>([\s\S]*?)</span>""",
         RegexOption.MULTILINE
     )
-    private val htmlTagRegex = Regex("<[^>]+>")
-    private val brRegex = Regex("<br\\s*/?>", RegexOption.IGNORE_CASE)
-    private val numericEntityRegex = Regex("&#(\\d+);")
+
+    companion object {
+        private const val MAX_CACHE_ENTRIES = 128
+        private val htmlTagRegex = Regex("<[^>]+>")
+        private val brRegex = Regex("<br\\s*/?>", RegexOption.IGNORE_CASE)
+        private val numericEntityRegex = Regex("&#(\\d+);")
+        private val hexEntityRegex = Regex("&#x([0-9a-fA-F]+);")
+        private val whitespaceCollapseRegex = Regex("\\s{2,}")
+
+        private val isoPatterns = arrayOf(
+            "yyyy-MM-dd'T'HH:mm:ssXXX",
+            "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+            "yyyy-MM-dd'T'HH:mm:ss'Z'",
+            "yyyy-MM-dd'T'HH:mm:ssZ"
+        )
+
+        private val isoFormatters = ThreadLocal.withInitial {
+            isoPatterns.map { pattern ->
+                SimpleDateFormat(pattern, Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("UTC")
+                }
+            }
+        }
+
+        /**
+         * Adaptive exponential backoff for repeatedly unreachable/404 channels so they
+         * do not stall active monitoring channels behind 4.5s timeouts every poll cycle.
+         */
+        internal fun computeBackoffMs(consecutiveFailures: Int): Long = when {
+            consecutiveFailures <= 1 -> 0L
+            consecutiveFailures == 2 -> 20_000L
+            consecutiveFailures == 3 -> 60_000L
+            else -> 180_000L
+        }
+
+        internal fun cleanHtml(raw: String): String {
+            val withBreaks = brRegex.replace(raw, "\n")
+            val stripped = htmlTagRegex.replace(withBreaks, " ")
+            var decoded = stripped
+                .replace("&nbsp;", " ")
+                .replace("&amp;", "&")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&quot;", "\"")
+                .replace("&apos;", "'")
+                .replace("&#39;", "'")
+                .replace("&#039;", "'")
+                .replace("&lsquo;", "'")
+                .replace("&rsquo;", "'")
+                .replace("&laquo;", "«")
+                .replace("&raquo;", "»")
+                .replace("&mdash;", "—")
+                .replace("&ndash;", "–")
+                .replace("&hellip;", "…")
+            decoded = hexEntityRegex.replace(decoded) { m ->
+                m.groupValues[1].toIntOrNull(16)?.let { code ->
+                    if (code in 32..65535) code.toChar().toString() else ""
+                } ?: ""
+            }
+            decoded = numericEntityRegex.replace(decoded) { m ->
+                m.groupValues[1].toIntOrNull()?.let { code ->
+                    if (code in 32..65535) code.toChar().toString() else ""
+                } ?: ""
+            }
+            return decoded.lines()
+                .joinToString("\n") { it.trim().replace(whitespaceCollapseRegex, " ") }
+                .trim()
+        }
+    }
 
     suspend fun scrapeChannels(channels: List<TelegramChannelInfo>): List<ChannelScrapeResult> =
         coroutineScope {
             val semaphore = Semaphore(12)
+            val now = System.currentTimeMillis()
             val prioritized = channels.sortedByDescending { it.reliabilityWeight }
             prioritized.map { ch ->
                 async(Dispatchers.IO) {
+                    val cleanUser = ch.username.lowercase().removePrefix("@").trim()
+                    val backoffUntil = backoffUntilByUser[cleanUser] ?: 0L
+                    if (now < backoffUntil && cleanUser != "ukrainealarmsignal" && cleanUser != "contact_monitor") {
+                        return@async ChannelScrapeResult(
+                            username = cleanUser,
+                            status = ChannelSyncStatus.ERROR,
+                            posts = emptyList(),
+                            latencyMs = 0L
+                        )
+                    }
                     semaphore.withPermit {
-                        withTimeoutOrNull(4_500L) {
+                        val result = withTimeoutOrNull(4_500L) {
                             scrapeSingle(ch)
                         } ?: ChannelScrapeResult(
-                            username = ch.username.lowercase().removePrefix("@").trim(),
+                            username = cleanUser,
                             status = ChannelSyncStatus.ERROR,
                             posts = emptyList(),
                             latencyMs = 4_500L
                         )
+                        recordChannelHealth(cleanUser, result.status)
+                        result
                     }
                 }
             }.map { it.await() }
         }
+
+    private fun recordChannelHealth(cleanUser: String, status: ChannelSyncStatus) {
+        if (status == ChannelSyncStatus.ERROR) {
+            val fails = (failureCountByUser[cleanUser] ?: 0) + 1
+            failureCountByUser[cleanUser] = fails
+            val backoffMs = computeBackoffMs(fails)
+            if (backoffMs > 0L) {
+                backoffUntilByUser[cleanUser] = System.currentTimeMillis() + backoffMs
+            }
+        } else {
+            failureCountByUser.remove(cleanUser)
+            backoffUntilByUser.remove(cleanUser)
+        }
+    }
+
+    private fun trimCachesIfNeeded() {
+        if (cachedPageByUrl.size > MAX_CACHE_ENTRIES) {
+            cachedPageByUrl.keys.take(cachedPageByUrl.size - MAX_CACHE_ENTRIES / 2).forEach {
+                cachedPageByUrl.remove(it)
+                etagByUrl.remove(it)
+                lastModifiedByUrl.remove(it)
+            }
+        }
+    }
 
     private data class ParsedHtmlPage(
         val channelTitle: String,
@@ -226,6 +331,7 @@ class TelegramChannelScraper {
                 minNumericId = minId
             )
             cachedPageByUrl[url] = page
+            trimCachesIfNeeded()
             return page
         }
     }
@@ -253,39 +359,10 @@ class TelegramChannelScraper {
         return null
     }
 
-    private fun cleanHtml(raw: String): String {
-        val withBreaks = brRegex.replace(raw, "\n")
-        val stripped = htmlTagRegex.replace(withBreaks, " ")
-        var decoded = stripped
-            .replace("&nbsp;", " ")
-            .replace("&amp;", "&")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&quot;", "\"")
-            .replace("&#39;", "'")
-            .replace("&#039;", "'")
-        decoded = numericEntityRegex.replace(decoded) { m ->
-            m.groupValues[1].toIntOrNull()?.let { code ->
-                if (code in 32..65535) code.toChar().toString() else ""
-            } ?: ""
-        }
-        return decoded.lines()
-            .joinToString("\n") { it.trim().replace(Regex("\\s{2,}"), " ") }
-            .trim()
-    }
-
     private fun parseIsoTimestamp(iso: String): Long {
-        val formats = arrayOf(
-            "yyyy-MM-dd'T'HH:mm:ssXXX",
-            "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
-            "yyyy-MM-dd'T'HH:mm:ss'Z'",
-            "yyyy-MM-dd'T'HH:mm:ssZ"
-        )
-        for (pattern in formats) {
+        val formatters = isoFormatters.get() ?: return System.currentTimeMillis()
+        for (sdf in formatters) {
             try {
-                val sdf = SimpleDateFormat(pattern, Locale.US).apply {
-                    timeZone = TimeZone.getTimeZone("UTC")
-                }
                 val parsed = sdf.parse(iso)?.time
                 if (parsed != null) return parsed
             } catch (_: Exception) {

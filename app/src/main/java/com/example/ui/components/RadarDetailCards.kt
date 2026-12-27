@@ -196,9 +196,9 @@ fun TargetDetailCard(
 
     Surface(
         color = sheetBg,
-        shape = RoundedCornerShape(24.dp),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.65f)),
-        tonalElevation = 10.dp,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.58f)),
+        tonalElevation = 6.dp,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("target_detail_sheet")
@@ -359,19 +359,20 @@ fun TargetDetailCard(
                 }
             }
 
-            // Compact 1-line summary metrics (Alt • Heading • Speed • Status • Last Time)
+            // Compact 1-line aviation/plotter metrics (Alt • Heading+Cardinal • Speed • Source Confidence • Last Time)
             val altMetersPeek = target.effectiveAltitudeMeters
             val altShortPeek = if (altMetersPeek >= 1000) "${String.format(java.util.Locale.US, "%.1f", altMetersPeek / 1000f)} км" else "$altMetersPeek м"
-            val hdgShortPeek = target.headingDegrees?.let { d ->
-                val norm = ((d.roundToInt() % 360) + 360) % 360
-                "$norm°"
-            } ?: "—"
+            val hdgShortPeek = remember(target.headingDegrees) {
+                com.example.data.geo.TargetAccuracyEngine.formatTacticalHeading(target.headingDegrees)
+            }
             val spdShortPeek = if (target.calculatedSpeedKmh > 0) "${target.calculatedSpeedKmh} км/год" else "—"
+            val confirmationsPeek = target.corroboratingChannels.size.coerceAtLeast(1)
+            val isStalePeek = target.status == com.example.data.model.TrackStatus.STALE
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 TelemetryChip(Icons.Default.Height, altShortPeek, RadarCyan, mono = true)
@@ -380,7 +381,7 @@ fun TargetDetailCard(
                 target.waveNumber?.let { waveNum ->
                     TelemetryChip(
                         icon = Icons.Default.Waves,
-                        text = "Хвиля №$waveNum",
+                        text = "ХВИЛЯ $waveNum",
                         accent = RadarAmber,
                         mono = true
                     )
@@ -388,24 +389,27 @@ fun TargetDetailCard(
                 if (target.isDirectionOnlyArrow) {
                     TelemetryChip(
                         icon = Icons.Default.Explore,
-                        text = "Напрямок",
-                        accent = RadarCyan
+                        text = "НАПРЯМОК",
+                        accent = RadarCyan,
+                        mono = true
                     )
                 }
                 val statusColor = when {
-                    target.status == com.example.data.model.TrackStatus.STALE -> ThreatUavAmber
+                    isStalePeek -> ThreatUavAmber
+                    confirmationsPeek >= 2 -> RadarGreen
                     target.isUnconfirmed -> ThreatUavAmber
-                    else -> RadarGreen
+                    else -> RadarCyan
                 }
-                val statusLabel = when {
-                    target.status == com.example.data.model.TrackStatus.STALE -> "Ост. місце"
-                    target.isUnconfirmed -> "Розрах."
-                    else -> "Підтв."
-                }
+                val statusLabel = com.example.data.geo.TargetAccuracyEngine.formatSourceConfidenceTag(
+                    corroboratingCount = confirmationsPeek,
+                    isUnconfirmed = target.isUnconfirmed,
+                    isStale = isStalePeek
+                )
                 TelemetryChip(
                     icon = Icons.Default.Verified,
                     text = statusLabel,
-                    accent = statusColor
+                    accent = statusColor,
+                    mono = true
                 )
                 TelemetryChip(Icons.Default.Schedule, "$timeStrHms ($ageClock)", secondaryText, mono = true)
             }
@@ -1042,11 +1046,11 @@ private fun TelemetryChip(
 ) {
     Surface(
         color = RadarSurfaceHighlight.copy(alpha = 0.72f),
-        shape = RoundedCornerShape(8.dp),
-        border = BorderStroke(1.dp, RadarBorderSubtle)
+        shape = RoundedCornerShape(5.dp),
+        border = BorderStroke(0.85.dp, accent.copy(alpha = 0.28f))
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (icon != null) {
@@ -1054,14 +1058,15 @@ private fun TelemetryChip(
                     imageVector = icon,
                     contentDescription = null,
                     tint = accent,
-                    modifier = Modifier.size(13.dp)
+                    modifier = Modifier.size(12.dp)
                 )
                 Spacer(modifier = Modifier.width(4.dp))
             }
             Text(
                 text = text,
                 style = MaterialTheme.typography.labelSmall.copy(
-                    fontFamily = if (mono) JetBrainsMonoFontFamily else MaterialTheme.typography.labelSmall.fontFamily
+                    fontFamily = if (mono) JetBrainsMonoFontFamily else MaterialTheme.typography.labelSmall.fontFamily,
+                    fontFeatureSettings = if (mono) "tnum" else null
                 ),
                 color = accent
             )

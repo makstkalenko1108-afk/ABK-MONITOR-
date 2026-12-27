@@ -543,12 +543,15 @@ object TargetGeoParser {
         return null
     }
 
-    private fun normalizePhraseKey(raw: String): String {
+    internal fun isUkrainianApostropheChar(ch: Char): Boolean =
+        ch == '\'' || ch == '’' || ch == 'ʼ' || ch == '‘' || ch == '′' || ch == 'ʹ' || ch == '`'
+
+    internal fun normalizePhraseKey(raw: String): String {
         val sb = StringBuilder(raw.length)
         var lastSpace = true
         for (ch in raw.lowercase()) {
-            if (ch.isLetterOrDigit() || ch == '\'' || ch == '’' || ch == '-') {
-                sb.append(if (ch == '’') '\'' else ch)
+            if (ch.isLetterOrDigit() || isUkrainianApostropheChar(ch) || ch == '-') {
+                sb.append(if (isUkrainianApostropheChar(ch)) '\'' else ch)
                 lastSpace = false
             } else if (!lastSpace) {
                 sb.append(' ')
@@ -564,10 +567,10 @@ object TargetGeoParser {
         val sb = StringBuilder()
         for (i in lower.indices) {
             val ch = lower[i]
-            val isTokenChar = ch.isLetterOrDigit() || ch == '\'' || ch == '’' || ch == '-'
+            val isTokenChar = ch.isLetterOrDigit() || isUkrainianApostropheChar(ch) || ch == '-'
             if (isTokenChar) {
                 if (start < 0) start = i
-                sb.append(if (ch == '’') '\'' else ch)
+                sb.append(if (isUkrainianApostropheChar(ch)) '\'' else ch)
             } else if (start >= 0) {
                 result.add(TokenSpan(start, sb.toString()))
                 sb.setLength(0)

@@ -448,30 +448,37 @@ internal fun DrawScope.drawVirazhTargetFormula(
     drawLine(color = leaderColor, start = pos, end = elbow, strokeWidth = 1.1f)
     drawLine(color = leaderColor, start = elbow, end = lineEnd, strokeWidth = 1.1f)
 
-    val bgColor = if (isLightMap) Color(0xEB0F172A) else VirazhFormulaBg
+    val bgColor = if (isLightMap) Color(0xF010141B) else Color(0xEB10141B)
+    // Subtle dark drop plate so callouts stay razor-sharp over bright OSM tiles
     drawRoundRect(
-        color = bgColor.copy(alpha = 0.90f * a),
-        topLeft = Offset(boxLeft, boxTop),
+        color = Color.Black.copy(alpha = 0.32f * a),
+        topLeft = Offset(boxLeft + 1.5f, boxTop + 2f),
         size = Size(boxW, boxH),
-        cornerRadius = CornerRadius(4f, 4f)
+        cornerRadius = CornerRadius(3f, 3f)
     )
     drawRoundRect(
-        color = accentColor.copy(alpha = 0.72f * a),
+        color = bgColor.copy(alpha = 0.94f * a),
         topLeft = Offset(boxLeft, boxTop),
         size = Size(boxW, boxH),
-        cornerRadius = CornerRadius(4f, 4f),
-        style = Stroke(width = 1.0f)
+        cornerRadius = CornerRadius(3f, 3f)
     )
-    // Left vertical color bar
+    drawRoundRect(
+        color = accentColor.copy(alpha = 0.56f * a),
+        topLeft = Offset(boxLeft, boxTop),
+        size = Size(boxW, boxH),
+        cornerRadius = CornerRadius(3f, 3f),
+        style = Stroke(width = 0.9f)
+    )
+    // Left vertical classification bar
     drawRect(
         color = accentColor.copy(alpha = 0.95f * a),
         topLeft = Offset(boxLeft, boxTop),
-        size = Size(2.5f, boxH)
+        size = Size(2.8f, boxH)
     )
     drawText(
         textLayoutResult = layout,
-        color = TextPrimary.copy(alpha = 0.95f * a),
-        topLeft = Offset(boxLeft + padX + 2.5f, boxTop + padY)
+        color = TextPrimary.copy(alpha = 0.96f * a),
+        topLeft = Offset(boxLeft + padX + 2.8f, boxTop + padY)
     )
 }
 
@@ -544,28 +551,38 @@ internal fun DrawScope.drawGeodesicScaleBarAndCompassCached(
 
     val compassWidth = 22.dp.toPx()
     val totalPillW = compassWidth + barPx + 18.dp.toPx()
+    val bezelTop = baseY - 24f
+    val bezelH = 32f
     drawRoundRect(
-        color = Color(0xD615171D),
-        topLeft = Offset(startX - 6f, baseY - 22f),
-        size = Size(totalPillW, 30f),
-        cornerRadius = CornerRadius(10f, 10f)
+        color = Color(0xE812161D),
+        topLeft = Offset(startX - 7f, bezelTop),
+        size = Size(totalPillW, bezelH),
+        cornerRadius = CornerRadius(6f, 6f)
     )
     drawRoundRect(
-        color = Color(0x55474D5C),
-        topLeft = Offset(startX - 6f, baseY - 22f),
-        size = Size(totalPillW, 30f),
-        cornerRadius = CornerRadius(10f, 10f),
-        style = Stroke(width = 1f)
+        color = Color(0x6664748B),
+        topLeft = Offset(startX - 7f, bezelTop),
+        size = Size(totalPillW, bezelH),
+        cornerRadius = CornerRadius(6f, 6f),
+        style = Stroke(width = 0.9f)
+    )
+    // Crisp instrument divider between compass and scale bar
+    val dividerX = startX + compassWidth - 2.dp.toPx()
+    drawLine(
+        color = Color(0x3D94A3B8),
+        start = Offset(dividerX, bezelTop + 5f),
+        end = Offset(dividerX, bezelTop + bezelH - 5f),
+        strokeWidth = 0.9f
     )
 
-    val compassX = startX + 7.dp.toPx()
-    val compassY = baseY - 7f
+    val compassX = startX + 6.dp.toPx()
+    val compassY = baseY - 8f
     val arrow = cache.arrowPath.apply {
         reset()
-        moveTo(compassX, compassY - 8f)
-        lineTo(compassX + 4f, compassY + 2.5f)
+        moveTo(compassX, compassY - 8.5f)
+        lineTo(compassX + 4.2f, compassY + 2.5f)
         lineTo(compassX, compassY + 0.5f)
-        lineTo(compassX - 4f, compassY + 2.5f)
+        lineTo(compassX - 4.2f, compassY + 2.5f)
         close()
     }
     drawPath(arrow, color = RadarAmber)
@@ -574,15 +591,28 @@ internal fun DrawScope.drawGeodesicScaleBarAndCompassCached(
         topLeft = Offset(compassX - cache.northLayout.size.width / 2f, compassY + 3f)
     )
 
+    // Alternating cartographic dual-block geodesic scale bar (aviation/topo standard)
     val barStartX = startX + compassWidth + 2.dp.toPx()
-    drawLine(TextSecondary, Offset(barStartX, baseY), Offset(barStartX + barPx, baseY), strokeWidth = 1.8f)
-    drawLine(TextSecondary, Offset(barStartX, baseY - tickH), Offset(barStartX, baseY + 1f), strokeWidth = 1.8f)
-    drawLine(TextSecondary, Offset(barStartX + barPx, baseY - tickH), Offset(barStartX + barPx, baseY + 1f), strokeWidth = 1.8f)
+    val barH = 4.0f
+    val barTop = baseY - barH * 0.5f
+    val halfBar = barPx * 0.5f
+    drawRect(color = Color(0xFFE2E8F0), topLeft = Offset(barStartX, barTop), size = Size(halfBar, barH))
+    drawRect(color = Color(0xFF1E2530), topLeft = Offset(barStartX + halfBar, barTop), size = Size(halfBar, barH))
+    drawRect(
+        color = Color(0xFFCBD5E1),
+        topLeft = Offset(barStartX, barTop),
+        size = Size(barPx, barH),
+        style = Stroke(width = 0.85f)
+    )
+    // End & midpoint hairline ticks
+    drawLine(Color(0xFFE2E8F0), Offset(barStartX, barTop - tickH * 0.6f), Offset(barStartX, barTop + barH + 1f), strokeWidth = 1.1f)
+    drawLine(Color(0xFF94A3B8), Offset(barStartX + halfBar, barTop - 1.5f), Offset(barStartX + halfBar, barTop + barH + 0.5f), strokeWidth = 0.9f)
+    drawLine(Color(0xFFE2E8F0), Offset(barStartX + barPx, barTop - tickH * 0.6f), Offset(barStartX + barPx, barTop + barH + 1f), strokeWidth = 1.1f)
 
     cache.distanceLayouts[chosenKm]?.let { layout ->
         drawText(
             textLayoutResult = layout,
-            topLeft = Offset(barStartX + (barPx - layout.size.width) / 2f, baseY - layout.size.height - 3f)
+            topLeft = Offset(barStartX + (barPx - layout.size.width) / 2f, barTop - layout.size.height - 2.5f)
         )
     }
 }
@@ -1169,33 +1199,33 @@ internal fun DrawScope.drawCachedPillTag(
     accentColor: Color,
     scale: Float = 1.0f
 ) {
-    val padH = 6.5f * scale
-    val padV = 2.8f * scale
-    val dotSpace = 7f * scale
-    val w = layout.size.width + padH * 2 + dotSpace
+    val padH = 6.0f * scale
+    val padV = 2.6f * scale
+    val barSpace = 5.5f * scale
+    val w = layout.size.width + padH * 2 + barSpace
     val h = layout.size.height + padV * 2
     val topLeft = Offset(anchor.x - w / 2f, anchor.y - h / 2f)
     drawRoundRect(
-        color = Color(0xEB15171D),
+        color = Color(0xF011151C),
         topLeft = topLeft,
         size = Size(w, h),
-        cornerRadius = CornerRadius(8f, 8f)
+        cornerRadius = CornerRadius(4.5f, 4.5f)
     )
     drawRoundRect(
-        color = accentColor.copy(alpha = 0.78f),
+        color = accentColor.copy(alpha = 0.62f),
         topLeft = topLeft,
         size = Size(w, h),
-        cornerRadius = CornerRadius(8f, 8f),
-        style = Stroke(width = 1.15f)
+        cornerRadius = CornerRadius(4.5f, 4.5f),
+        style = Stroke(width = 0.9f)
     )
-    drawCircle(
+    drawRect(
         color = accentColor,
-        radius = 2.5f * scale,
-        center = Offset(topLeft.x + padH + 1.5f * scale, topLeft.y + h / 2f)
+        topLeft = topLeft,
+        size = Size(2.6f * scale, h)
     )
     drawText(
         textLayoutResult = layout,
-        topLeft = Offset(topLeft.x + padH + dotSpace, topLeft.y + padV)
+        topLeft = Offset(topLeft.x + padH + barSpace, topLeft.y + padV)
     )
 }
 

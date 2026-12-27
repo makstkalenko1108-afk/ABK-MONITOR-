@@ -140,6 +140,16 @@ class RadarRepository(context: Context) {
             channelDao.setEnabled("chyste_nebo_kyiv", true)
             sourcePrefs.edit().putBoolean("chyste_nebo_kyiv_v1", true).apply()
         }
+        if (!sourcePrefs.getBoolean("contact_monitor_v1", false)) {
+            val priorityNew = setOf("contact_monitor", "monitorwarr", "monitor1654", "povitryanatrivogaaa")
+            DefaultChannelsCatalog.builtInChannels
+                .filter { it.username in priorityNew }
+                .forEach { entity ->
+                    channelDao.upsert(entity)
+                    channelDao.setEnabled(entity.username, true)
+                }
+            sourcePrefs.edit().putBoolean("contact_monitor_v1", true).apply()
+        }
         if (!sourcePrefs.getBoolean("api_only_alerts_v1", false)) {
             channelDao.setEnabled("ukrainealarmsignal", false)
             channelDao.setEnabled("air_alert_ua", false)
