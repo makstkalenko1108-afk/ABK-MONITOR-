@@ -2951,6 +2951,28 @@ fun RadarMapCanvas(
                         }
                     }
 
+                    // Closest active threat bearing vector to user's home sector
+                    if (rulerPointA == null && homeCoord != null && homeLocation.isConfigured && targets.isNotEmpty()) {
+                        val closest = com.example.data.geo.TargetAccuracyEngine.findClosestThreat(targets, homeCoord)
+                        if (closest != null && (
+                                closest.distanceKm <= 260 ||
+                                    closest.target.threatType == com.example.data.model.ThreatType.BALLISTIC ||
+                                    closest.target.threatType == com.example.data.model.ThreatType.CRUISE_MISSILE
+                                )
+                        ) {
+                            val hScr = screenOfDouble(homeCoord)
+                            val tScr = screenOfDouble(closest.target.coordinate)
+                            val etaPart = closest.etaMinutes?.let { " · ~${it}хв" } ?: ""
+                            drawClosestThreatApproachVector(
+                                cache = scaleBarCache,
+                                homeScreen = hScr,
+                                targetScreen = tScr,
+                                accent = resolveThreatColor(closest.target.threatType, colorblindMode),
+                                label = "${closest.distanceKm}км$etaPart"
+                            )
+                        }
+                    }
+
                     // Interactive PVO Tactical Ruler (A -> B vector)
                     if (rulerPointA != null) {
                         val screenA = screenOfDouble(rulerPointA)
@@ -2962,6 +2984,15 @@ fun RadarMapCanvas(
                         )
                     }
                     } // end Layer 2 rotation transform
+                    val isRulerActive = rulerPointA != null
+                    drawCenterTacticalReticleAndCoords(
+                        cache = scaleBarCache,
+                        centerLat = normYToLatDouble(cNy),
+                        centerLon = normXToLonDouble(cNx),
+                        showReticle = isRulerActive || z >= 2.2f,
+                        showCoords = isRulerActive || z >= 1.55f,
+                        isRulerMode = isRulerActive
+                    )
                 }
         )
     }

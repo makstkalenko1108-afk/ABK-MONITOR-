@@ -26,8 +26,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -84,6 +86,20 @@ import com.example.ui.theme.ThreatUavAmber
 import com.example.ui.util.formatTimeHm
 import java.util.Locale
 
+private enum class ChannelStatusFilter(val labelUk: String) {
+    ALL("Усі"),
+    ONLINE("Онлайн"),
+    ERRORS("Помилки"),
+    DISABLED("Вимк.")
+}
+
+private enum class ChannelSortMode(val labelUk: String) {
+    STATUS("Статус"),
+    WEIGHT("Вага"),
+    LATENCY("Швидкі"),
+    POSTS("Події")
+}
+
 @Composable
 fun ChannelsScreen(
     uiState: RadarUiState,
@@ -95,20 +111,63 @@ fun ChannelsScreen(
     modifier: Modifier = Modifier
 ) {
     var selectedCategory by remember { mutableStateOf<ChannelCategory?>(null) }
+    var statusFilter by remember { mutableStateOf(ChannelStatusFilter.ALL) }
+    var sortMode by remember { mutableStateOf(ChannelSortMode.STATUS) }
+    var searchQuery by remember { mutableStateOf("") }
     var showAddDialog by remember { mutableStateOf(false) }
 
-    val filtered = remember(uiState.channels, selectedCategory) {
-        if (selectedCategory == null) uiState.channels
-        else uiState.channels.filter { it.category == selectedCategory }
+    val statusCounts = remember(uiState.channels) {
+        mapOf(
+            ChannelStatusFilter.ALL to uiState.channels.size,
+            ChannelStatusFilter.ONLINE to uiState.channels.count {
+                it.syncStatus == ChannelSyncStatus.ONLINE || it.syncStatus == ChannelSyncStatus.QUIET
+            },
+            ChannelStatusFilter.ERRORS to uiState.channels.count { it.syncStatus == ChannelSyncStatus.ERROR },
+            ChannelStatusFilter.DISABLED to uiState.channels.count { !it.isEnabled }
+        )
+    }
+
+    val filtered = remember(uiState.channels, selectedCategory, statusFilter, sortMode, searchQuery) {
+        val q = searchQuery.trim().lowercase(Locale.ROOT).removePrefix("@")
+        val base = uiState.channels.filter { ch ->
+            val catOk = selectedCategory == null || ch.category == selectedCategory
+            val statusOk = when (statusFilter) {
+                ChannelStatusFilter.ALL -> true
+                ChannelStatusFilter.ONLINE -> ch.syncStatus == ChannelSyncStatus.ONLINE || ch.syncStatus == ChannelSyncStatus.QUIET
+                ChannelStatusFilter.ERRORS -> ch.syncStatus == ChannelSyncStatus.ERROR
+                ChannelStatusFilter.DISABLED -> !ch.isEnabled
+            }
+            val queryOk = q.isEmpty() ||
+                ch.username.lowercase(Locale.ROOT).contains(q) ||
+                ch.title.lowercase(Locale.ROOT).contains(q)
+            catOk && statusOk && queryOk
+        }
+        when (sortMode) {
+            ChannelSortMode.STATUS -> base.sortedWith(
+                compareByDescending<TelegramChannelInfo> { it.isEnabled }
+                    .thenBy {
+                        when (it.syncStatus) {
+                            ChannelSyncStatus.ONLINE -> 0
+                            ChannelSyncStatus.QUIET -> 1
+                            ChannelSyncStatus.IDLE -> 2
+                            ChannelSyncStatus.ERROR -> 3
+                        }
+                    }
+                    .thenByDescending { it.reliabilityWeight }
+            )
+            ChannelSortMode.WEIGHT -> base.sortedByDescending { it.reliabilityWeight }
+            ChannelSortMode.LATENCY -> base.sortedBy { if (it.latencyMs > 0L) it.latencyMs else Long.MAX_VALUE }
+            ChannelSortMode.POSTS -> base.sortedByDescending { it.parsedMessagesCount }
+        }
     }
     val categoryCounts = remember(uiState.channels) {
         uiState.channels.groupingBy { it.category }.eachCount()
     }
     val enabledCount = remember(uiState.channels) { uiState.channels.count { it.isEnabled } }
-    val onlineCount = remember(uiState.channels) {
-        uiState.channels.count {
-            it.syncStatus == ChannelSyncStatus.ONLINE || it.syncStatus == ChannelSyncStatus.QUIET
-        }
+    val onlineCount = statusCounts[ChannelStatusFilter.ONLINE] ?: 0
+    val avgLatencyMs = remember(uiState.channels) {
+        val valid = uiState.channels.mapNotNull { ch -> ch.latencyMs.takeIf { it in 1L..15_000L } }
+        if (valid.isEmpty()) 0L else valid.average().toLong()
     }
 
     Scaffold(
@@ -188,8 +247,8 @@ fun ChannelsScreen(
             val allPopularEnabled = filterStats.activePopularChannelsCount >= popularTotal
             Surface(
                 color = TacticalPanelBg,
-                shape = RoundedCornerShape(18.dp),
-                border = BorderStroke(1.dp, RadarCyan.copy(alpha = 0.45f)),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(0.9.dp, RadarCyan.copy(alpha = 0.42f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("auto_filter_summary_card")
@@ -207,9 +266,13 @@ fun ChannelsScreen(
                                 fontWeight = FontWeight.SemiBold,
                                 color = RadarCyan
                             )
+                            val pingPart = if (avgLatencyMs > 0L) " · ~${avgLatencyMs}мс" else ""
                             Text(
-                                text = "${uiState.autoSyncHealth.labelUk} • Цілей: ${filterStats.acceptedTargetsCount} • Відсіяно шуму: ${filterStats.filteredNoiseCount}",
-                                style = MaterialTheme.typography.bodySmall,
+                                text = "${uiState.autoSyncHealth.labelUk} · Цілі ${filterStats.acceptedTargetsCount} · Шум -${filterStats.filteredNoiseCount}$pingPart",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontFeatureSettings = "tnum"
+                                ),
                                 color = TextSecondary
                             )
                         }
@@ -235,52 +298,148 @@ fun ChannelsScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
+            // Instant channel search bar
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Пошук каналу або @username…", style = MaterialTheme.typography.bodySmall) },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp)) },
+                trailingIcon = if (searchQuery.isNotEmpty()) {
+                    {
+                        IconButton(
+                            onClick = { searchQuery = "" },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "Очистити пошук", tint = TextSecondary, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                } else null,
+                singleLine = true,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("channels_search_input")
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Status filter tabs
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                ChannelStatusFilter.entries.forEach { sf ->
+                    val count = statusCounts[sf] ?: 0
+                    val isSel = statusFilter == sf
+                    val accent = when (sf) {
+                        ChannelStatusFilter.ALL -> RadarCyan
+                        ChannelStatusFilter.ONLINE -> RadarGreen
+                        ChannelStatusFilter.ERRORS -> ThreatBallisticRed
+                        ChannelStatusFilter.DISABLED -> ThreatUavAmber
+                    }
+                    Surface(
+                        color = if (isSel) accent.copy(alpha = 0.18f) else RadarSurface,
+                        shape = RoundedCornerShape(7.dp),
+                        border = BorderStroke(0.9.dp, if (isSel) accent.copy(alpha = 0.85f) else RadarBorderSubtle),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(7.dp))
+                            .clickable { statusFilter = sf }
+                            .testTag("channels_status_filter_${sf.name}")
+                    ) {
+                        Text(
+                            text = "${sf.labelUk} $count",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isSel) TextPrimary else TextSecondary,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // Category + Sort selector row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 val allSel = selectedCategory == null
                 Surface(
-                    color = if (allSel) RadarCyan.copy(alpha = 0.22f) else RadarSurface,
-                    shape = RoundedCornerShape(999.dp),
-                    border = BorderStroke(1.dp, if (allSel) RadarCyan else RadarBorderSubtle),
+                    color = if (allSel) RadarCyan.copy(alpha = 0.18f) else RadarSurface,
+                    shape = RoundedCornerShape(7.dp),
+                    border = BorderStroke(0.85.dp, if (allSel) RadarCyan else RadarBorderSubtle),
                     modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
+                        .clip(RoundedCornerShape(7.dp))
                         .clickable { selectedCategory = null }
                 ) {
                     Text(
-                        text = "Усі (${uiState.channels.size})",
-                        style = MaterialTheme.typography.labelMedium,
+                        text = "Усі кат.",
+                        style = MaterialTheme.typography.labelSmall,
                         color = if (allSel) TextPrimary else TextSecondary,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )
                 }
                 ChannelCategory.entries.forEach { cat ->
                     val count = categoryCounts[cat] ?: 0
                     val isSel = selectedCategory == cat
                     Surface(
-                        color = if (isSel) RadarCyan.copy(alpha = 0.22f) else RadarSurface,
-                        shape = RoundedCornerShape(999.dp),
-                        border = BorderStroke(1.dp, if (isSel) RadarCyan else RadarBorderSubtle),
+                        color = if (isSel) RadarCyan.copy(alpha = 0.18f) else RadarSurface,
+                        shape = RoundedCornerShape(7.dp),
+                        border = BorderStroke(0.85.dp, if (isSel) RadarCyan else RadarBorderSubtle),
                         modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
+                            .clip(RoundedCornerShape(7.dp))
                             .clickable { selectedCategory = if (isSel) null else cat }
                     ) {
                         Text(
-                            text = "${cat.labelRu} ($count)",
-                            style = MaterialTheme.typography.labelMedium,
+                            text = "${cat.labelRu} $count",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontFeatureSettings = "tnum"
+                            ),
                             color = if (isSel) TextPrimary else TextSecondary,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = "|",
+                    color = RadarBorderSubtle,
+                    modifier = Modifier.padding(horizontal = 2.dp)
+                )
+                ChannelSortMode.entries.forEach { sm ->
+                    val isSel = sortMode == sm
+                    Surface(
+                        color = if (isSel) RadarGreen.copy(alpha = 0.16f) else Color.Transparent,
+                        shape = RoundedCornerShape(7.dp),
+                        border = BorderStroke(0.85.dp, if (isSel) RadarGreen.copy(alpha = 0.72f) else RadarBorderSubtle.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(7.dp))
+                            .clickable { sortMode = sm }
+                            .testTag("channels_sort_${sm.name}")
+                    ) {
+                        Text(
+                            text = "⇅ ${sm.labelUk}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isSel) RadarGreen else TextMuted,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             LazyColumn(
                 contentPadding = PaddingValues(bottom = 88.dp),
@@ -326,8 +485,8 @@ private fun ChannelItemCard(
 
     Surface(
         color = RadarSurfaceElevated,
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, if (channel.isEnabled) RadarBorderSubtle else RadarBorderSubtle.copy(alpha = 0.5f)),
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(0.9.dp, if (channel.isEnabled) RadarBorderSubtle else RadarBorderSubtle.copy(alpha = 0.45f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(

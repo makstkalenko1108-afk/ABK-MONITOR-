@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
@@ -289,6 +290,14 @@ internal class ScaleBarLayoutCache(textMeasurer: TextMeasurer) {
                 )
             )
         }
+    val coordPaint: android.graphics.Paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.argb(230, 226, 232, 240)
+        typeface = android.graphics.Typeface.MONOSPACE
+        isFakeBoldText = true
+        textAlign = android.graphics.Paint.Align.CENTER
+    }
+    var lastCoordKey: Long = Long.MIN_VALUE
+    var lastCoordText: String = ""
 }
 
 internal class ClusterBadgeLayoutCache(textMeasurer: TextMeasurer) {
@@ -614,6 +623,140 @@ internal fun DrawScope.drawGeodesicScaleBarAndCompassCached(
             textLayoutResult = layout,
             topLeft = Offset(barStartX + (barPx - layout.size.width) / 2f, barTop - layout.size.height - 2.5f)
         )
+    }
+}
+
+/**
+ * Screen-space tactical center crosshair reticle (shown during ruler mode or zoomed inspection)
+ * plus a zero-allocation live WGS-84 coordinate readout badge above the scale bar.
+ */
+internal fun DrawScope.drawCenterTacticalReticleAndCoords(
+    cache: ScaleBarLayoutCache,
+    centerLat: Double,
+    centerLon: Double,
+    showReticle: Boolean,
+    showCoords: Boolean,
+    isRulerMode: Boolean
+) {
+    if (size.width < 120f || size.height < 220f) return
+
+    if (showReticle) {
+        val cx = size.width * 0.5f
+        val cy = size.height * 0.5f
+        val accent = if (isRulerMode) RadarCyan else Color(0xFFCBD5E1)
+        val armInner = 6.dp.toPx()
+        val armOuter = 16.dp.toPx()
+        val haloStroke = 2.4f
+        val lineStroke = 1.1f
+        val alpha = if (isRulerMode) 0.85f else 0.45f
+
+        // Subtle dark backing for readability on bright OSM tiles
+        val backing = Color.Black.copy(alpha = alpha * 0.55f)
+        drawLine(backing, Offset(cx - armOuter, cy), Offset(cx - armInner, cy), strokeWidth = haloStroke)
+        drawLine(backing, Offset(cx + armInner, cy), Offset(cx + armOuter, cy), strokeWidth = haloStroke)
+        drawLine(backing, Offset(cx, cy - armOuter), Offset(cx, cy - armInner), strokeWidth = haloStroke)
+        drawLine(backing, Offset(cx, cy + armInner), Offset(cx, cy + armOuter), strokeWidth = haloStroke)
+
+        val fg = accent.copy(alpha = alpha)
+        drawLine(fg, Offset(cx - armOuter, cy), Offset(cx - armInner, cy), strokeWidth = lineStroke)
+        drawLine(fg, Offset(cx + armInner, cy), Offset(cx + armOuter, cy), strokeWidth = lineStroke)
+        drawLine(fg, Offset(cx, cy - armOuter), Offset(cx, cy - armInner), strokeWidth = lineStroke)
+        drawLine(fg, Offset(cx, cy + armInner), Offset(cx, cy + armOuter), strokeWidth = lineStroke)
+        drawCircle(color = fg, radius = 1.6f, center = Offset(cx, cy))
+    }
+
+    if (showCoords) {
+        val keyLat = (centerLat * 1000.0).toLong()
+        val keyLon = (centerLon * 1000.0).toLong()
+        val key = (keyLat shl 32) xor (keyLon and 0xFFFFFFFFL)
+        if (key != cache.lastCoordKey) {
+            cache.lastCoordKey = key
+            cache.lastCoordText = com.example.data.geo.TargetAccuracyEngine.formatCompactLatLon(centerLat, centerLon)
+        }
+        val coordText = cache.lastCoordText
+        if (coordText.isNotEmpty()) {
+            cache.coordPaint.textSize = 9.sp.toPx()
+            val textW = cache.coordPaint.measureText(coordText)
+            val padX = 7.dp.toPx()
+            val boxW = textW + padX * 2f
+            val boxH = 18.dp.toPx()
+            val left = 67.dp.toPx()
+            val top = size.height - 96.dp.toPx() - 24f - boxH - 6.dp.toPx()
+            drawRoundRect(
+                color = Color(0xE011151C),
+                topLeft = Offset(left, top),
+                size = Size(boxW, boxH),
+                cornerRadius = CornerRadius(4.5f, 4.5f)
+            )
+            drawRoundRect(
+                color = if (isRulerMode) RadarCyan.copy(alpha = 0.58f) else Color(0x5264748B),
+                topLeft = Offset(left, top),
+                size = Size(boxW, boxH),
+                cornerRadius = CornerRadius(4.5f, 4.5f),
+                style = Stroke(width = 0.85f)
+            )
+            val baseline = top + boxH * 0.5f - (cache.coordPaint.ascent() + cache.coordPaint.descent()) * 0.5f
+            drawContext.canvas.nativeCanvas.drawText(coordText, left + boxW * 0.5f, baseline, cache.coordPaint)
+        }
+    }
+}
+
+/**
+ * Draws a subtle dashed tactical bearing vector from the user's home sector beacon to the
+ * closest active approaching threat, with a compact midpoint distance & ETA readout.
+ */
+internal fun DrawScope.drawClosestThreatApproachVector(
+    cache: ScaleBarLayoutCache,
+    homeScreen: Offset,
+    targetScreen: Offset,
+    accent: Color,
+    label: String
+) {
+    val dx = targetScreen.x - homeScreen.x
+    val dy = targetScreen.y - homeScreen.y
+    val distPx = hypot(dx, dy)
+    if (distPx < 48f) return
+
+    // Soft dark backing for legibility over OSM/bright tiles
+    drawLine(
+        color = Color.Black.copy(alpha = 0.36f),
+        start = homeScreen,
+        end = targetScreen,
+        strokeWidth = 3.0f,
+        pathEffect = PathEffect.dashPathEffect(floatArrayOf(9f, 7f))
+    )
+    drawLine(
+        color = accent.copy(alpha = 0.68f),
+        start = homeScreen,
+        end = targetScreen,
+        strokeWidth = 1.4f,
+        pathEffect = PathEffect.dashPathEffect(floatArrayOf(9f, 7f))
+    )
+
+    if (distPx >= 96f && label.isNotEmpty()) {
+        val mid = Offset((homeScreen.x + targetScreen.x) * 0.5f, (homeScreen.y + targetScreen.y) * 0.5f)
+        cache.coordPaint.textSize = 8.5.sp.toPx()
+        val textW = cache.coordPaint.measureText(label)
+        val padX = 5.5.dp.toPx()
+        val boxW = textW + padX * 2f
+        val boxH = 15.dp.toPx()
+        val left = mid.x - boxW * 0.5f
+        val top = mid.y - boxH * 0.5f
+        drawRoundRect(
+            color = Color(0xEC10141B),
+            topLeft = Offset(left, top),
+            size = Size(boxW, boxH),
+            cornerRadius = CornerRadius(4f, 4f)
+        )
+        drawRoundRect(
+            color = accent.copy(alpha = 0.62f),
+            topLeft = Offset(left, top),
+            size = Size(boxW, boxH),
+            cornerRadius = CornerRadius(4f, 4f),
+            style = Stroke(width = 0.85f)
+        )
+        val baseline = top + boxH * 0.5f - (cache.coordPaint.ascent() + cache.coordPaint.descent()) * 0.5f
+        drawContext.canvas.nativeCanvas.drawText(label, mid.x, baseline, cache.coordPaint)
     }
 }
 

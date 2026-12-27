@@ -777,7 +777,7 @@ fun RadarScreen(
                                         }
                                         val isHomeAirAlertActive = homeAlertRec?.active == true
                                         val isHomeYellowAlert = isHomeAirAlertActive &&
-                                            homeAlertRec?.alertLevel == com.example.data.model.AirAlertLevel.YELLOW
+                                            homeAlertRec.alertLevel == com.example.data.model.AirAlertLevel.YELLOW
                                         Text(
                                             text = when {
                                                 !home.isConfigured -> "Обрати"
@@ -926,6 +926,87 @@ fun RadarScreen(
                 }
             }
 
+            // Live Closest-Threat Telemetry Strip (when user has selected a home city/district)
+            val closestThreatInfo = remember(uiState.allTargets, home) {
+                if (!home.isConfigured) null
+                else com.example.data.geo.TargetAccuracyEngine.findClosestThreat(
+                    targets = uiState.allTargets,
+                    homeCoord = com.example.data.telegram.TargetGeoParser.resolveHomeCoordinate(home)
+                )
+            }
+            if (closestThreatInfo != null) {
+                val ct = closestThreatInfo.target
+                val ctAccent = resolveThreatColor(ct.threatType, colorblindMode)
+                val ctTitle = if (ct.quantity > 1) "${ct.threatType.shortCode} ×${ct.quantity}" else ct.threatType.shortCode
+                val ctLoc = ct.locationLabel.ifBlank { "невідомо" }
+                val ctEtaPart = closestThreatInfo.etaMinutes?.let { " · ~${it}хв" } ?: ""
+                Surface(
+                    color = glassPanelBg,
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(
+                        width = if (closestThreatInfo.isUrgent) 1.dp else 0.85.dp,
+                        color = if (closestThreatInfo.isUrgent) ctAccent.copy(alpha = 0.72f) else glassBorder
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onSelectTarget(ct) }
+                        .testTag("closest_threat_strip")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 9.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(3.dp)
+                                    .height(16.dp)
+                                    .clip(RoundedCornerShape(1.dp))
+                                    .background(ctAccent)
+                            )
+                            Text(
+                                text = "НАЙБЛ.",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily
+                                ),
+                                fontWeight = FontWeight.Bold,
+                                color = ctAccent,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = "$ctTitle · $ctLoc",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = onPanelPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "${closestThreatInfo.distanceKm}км · ${closestThreatInfo.bearingLabel}$ctEtaPart",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            fontWeight = FontWeight.Bold,
+                            color = if (closestThreatInfo.isUrgent) ctAccent else TextSecondary,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
             // Follow Mode Pill (only visible while actively following a target)
             val followedTarget = remember(uiState.followedTargetId, uiState.allTargets) {
                 uiState.followedTargetId?.let { fid -> uiState.allTargets.firstOrNull { it.id == fid } }
@@ -1053,11 +1134,11 @@ fun RadarScreen(
             ) {
                 Surface(
                     color = glassPanelBg,
-                    shape = RoundedCornerShape(999.dp),
-                    border = BorderStroke(1.dp, RadarCyan.copy(alpha = 0.72f)),
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(0.9.dp, RadarCyan.copy(alpha = 0.65f)),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(999.dp))
+                        .clip(RoundedCornerShape(8.dp))
                         .clickable { showHomePicker = true }
                         .testTag("alert_pick_home_district_chip")
                 ) {
@@ -1098,11 +1179,11 @@ fun RadarScreen(
             if (hasAlertInUserDistrict && uiState.settings.alerts.soundOptInCompleted && (appSoundMuted || isSystemSoundMuted)) {
                 Surface(
                     color = glassPanelBg,
-                    shape = RoundedCornerShape(999.dp),
-                    border = BorderStroke(1.dp, ThreatUavAmber.copy(alpha = 0.72f)),
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(0.9.dp, ThreatUavAmber.copy(alpha = 0.68f)),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(999.dp))
+                        .clip(RoundedCornerShape(8.dp))
                         .clickable { if (appSoundMuted) onToggleQuickMute() }
                         .testTag("alert_muted_warning_chip")
                 ) {
@@ -1139,8 +1220,8 @@ fun RadarScreen(
 
                         TacticalGlassPillSurface(
                             accent = RadarCyan,
-                            cornerRadius = 999.dp,
-                            glow = true,
+                            cornerRadius = 9.dp,
+                            glow = false,
                             onClick = onOpenAnalytics,
                             testTag = "open_analytics_button",
                             modifier = Modifier.minimumInteractiveComponentSize()
@@ -2571,6 +2652,42 @@ private fun TelemetryBreakdownStrip(uiState: RadarUiState) {
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        val threatAssessment = remember(
+            uiState.allTargets,
+            uiState.activeAlertRegionsCount,
+            uiState.activeAlertRaionsCount
+        ) {
+            com.example.data.geo.AirspaceThreatEngine.assess(
+                targets = uiState.allTargets,
+                activeOblastsCount = uiState.activeAlertRegionsCount,
+                activeRaionsCount = uiState.activeAlertRaionsCount
+            )
+        }
+        val idxColor = when (threatAssessment.level) {
+            com.example.data.geo.AirspaceThreatLevel.CALM -> RadarGreen
+            com.example.data.geo.AirspaceThreatLevel.ELEVATED -> RadarCyan
+            com.example.data.geo.AirspaceThreatLevel.HIGH -> ThreatUavAmber
+            com.example.data.geo.AirspaceThreatLevel.CRITICAL,
+            com.example.data.geo.AirspaceThreatLevel.MASSIVE -> ThreatBallisticRed
+        }
+        Surface(
+            color = idxColor.copy(alpha = 0.14f),
+            shape = RoundedCornerShape(5.dp),
+            border = BorderStroke(0.85.dp, idxColor.copy(alpha = 0.48f))
+        ) {
+            Text(
+                text = "IDX ${threatAssessment.score}",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontFeatureSettings = "tnum"
+                ),
+                fontWeight = FontWeight.Bold,
+                color = idxColor,
+                modifier = Modifier
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                    .testTag("telemetry_threat_index_badge")
+            )
+        }
         if (uiState.settings.layers.showAlertFills) {
             Surface(
                 color = RadarSurfaceHighlight.copy(alpha = 0.68f),

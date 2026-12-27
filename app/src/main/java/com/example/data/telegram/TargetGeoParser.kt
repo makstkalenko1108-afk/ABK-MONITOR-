@@ -633,6 +633,94 @@ object TargetGeoParser {
         return null
     }
 
+    private val shorthandBilaTserkvaRegex = Regex("""(?<![а-яіїєґa-z0-9])бц(?![а-яіїєґa-z0-9])""")
+    private val shorthandIvanoFrankivskRegex = Regex("""(?<![а-яіїєґa-z0-9])і-ф(?![а-яіїєґa-z0-9])""")
+    private val shorthandIfAfterPrepRegex = Regex("""((?:^|[\s,.;:()])(?:на|над|до|біля|возле|около|курс|курсом|в|у|під|под)\s+)іф(?![а-яіїєґa-z0-9])""")
+    private val shorthandKropRegex = Regex("""(?<![а-яіїєґa-z0-9])кроп(?![а-яіїєґa-z0-9])""")
+    private val shorthandKhmelRegex = Regex("""(?<![а-яіїєґa-z0-9])хмель(?![а-яіїєґa-z0-9])""")
+    private val shorthandDniprodzRegex = Regex("""(?<![а-яіїєґa-z0-9])дніпродзержинськ[а-яіїєґ]*""")
+    private val shorthandDnipropetrovskRegex = Regex("""(?<![а-яіїєґa-z0-9])дніпропетровськ[а-яіїєґ]*""")
+    private val shorthandArtemivskRegex = Regex("""(?<![а-яіїєґa-z0-9])артемівськ[а-яіїєґ]*""")
+    private val shorthandKrasnoarmiiskRegex = Regex("""(?<![а-яіїєґa-z0-9])красноармійськ[а-яіїєґ]*""")
+    private val shorthandNovohradRegex = Regex("""(?<![а-яіїєґa-z0-9])новоград-?волинськ[а-яіїєґ]*""")
+
+    private val decimalCoordRegex = Regex(
+        """(?<!\d)(4[4-9]|5[0-2])[.,](\d{3,6})\s*°?\s*[nNсСпП]?\s*[,;/\s]\s*(2[1-9]|3\d|40)[.,](\d{3,6})\s*°?\s*[eEвВсС]?"""
+    )
+    private val dmsCoordRegex = Regex(
+        """(4[4-9]|5[0-2])°\s*(\d{1,2})['′]\s*(\d{1,2}(?:\.\d+)?)?["″]?\s*[nN]?\s*[,;/\s]\s*(2[1-9]|3\d|40)°\s*(\d{1,2})['′]\s*(\d{1,2}(?:\.\d+)?)?["″]?\s*[eE]?"""
+    )
+    private val reportedSpeedRangeRegex = Regex(
+        """(?<!\d)(\d{2,4})\s*[-–—]\s*(\d{2,4})\s*км\s*/\s*(?:год|г|ч)(?![а-яіїєґa-z])"""
+    )
+    private val reportedSpeedSingleRegex = Regex(
+        """(?:~|≈|близько|около|до|швидк[а-яіїєґ]*|скорост[а-яіїєґ]*|спід)?\s*(\d{2,4})\s*км\s*/\s*(?:год|г|ч)(?![а-яіїєґa-z])"""
+    )
+
+    /**
+     * Extracts pinpoint WGS-84 coordinates (decimal or DMS) posted directly in monitoring channels,
+     * strictly validated inside Ukraine's geographic envelope (lat 44.0..52.8, lon 21.5..40.6).
+     */
+    internal fun extractExplicitCoordinate(rawText: String): LatLon? {
+        dmsCoordRegex.find(rawText)?.let { m ->
+            val latD = m.groupValues[1].toDoubleOrNull() ?: return@let
+            val latM = m.groupValues[2].toDoubleOrNull() ?: return@let
+            val latS = m.groupValues[3].toDoubleOrNull() ?: 0.0
+            val lonD = m.groupValues[4].toDoubleOrNull() ?: return@let
+            val lonM = m.groupValues[5].toDoubleOrNull() ?: return@let
+            val lonS = m.groupValues[6].toDoubleOrNull() ?: 0.0
+            if (latM < 60.0 && latS < 60.0 && lonM < 60.0 && lonS < 60.0) {
+                val lat = latD + latM / 60.0 + latS / 3600.0
+                val lon = lonD + lonM / 60.0 + lonS / 3600.0
+                if (lat in 44.0..52.8 && lon in 21.5..40.6) return LatLon(lat, lon)
+            }
+        }
+        decimalCoordRegex.find(rawText)?.let { m ->
+            val lat = "${m.groupValues[1]}.${m.groupValues[2]}".toDoubleOrNull() ?: return@let
+            val lon = "${m.groupValues[3]}.${m.groupValues[4]}".toDoubleOrNull() ?: return@let
+            if (lat in 44.0..52.8 && lon in 21.5..40.6) return LatLon(lat, lon)
+        }
+        return null
+    }
+
+    /**
+     * Extracts explicitly reported target speed in km/h from monitoring posts
+     * (handles ranges like "180-220 км/год" -> 200 and single values like "550 км/г").
+     */
+    internal fun extractReportedSpeedKmh(lower: String): Int? {
+        if (!lower.contains("км/")) return null
+        reportedSpeedRangeRegex.find(lower)?.let { m ->
+            val a = m.groupValues[1].toIntOrNull() ?: return@let
+            val b = m.groupValues[2].toIntOrNull() ?: return@let
+            val avg = (a + b) / 2
+            if (avg in 60..5800) return avg
+        }
+        reportedSpeedSingleRegex.find(lower)?.let { m ->
+            val v = m.groupValues[1].toIntOrNull() ?: return@let
+            if (v in 60..5800) return v
+        }
+        return null
+    }
+
+    /**
+     * Expands unambiguous Ukrainian monitoring-channel location shorthands and older names.
+     * Deliberately excludes "кр" because in air-defense channels "КР" means cruise missile.
+     */
+    internal fun expandLocationShorthand(lower: String): String {
+        var out = lower
+        if (out.contains("бц")) out = shorthandBilaTserkvaRegex.replace(out, "біла церква")
+        if (out.contains("і-ф")) out = shorthandIvanoFrankivskRegex.replace(out, "івано-франківськ")
+        if (out.contains("іф")) out = shorthandIfAfterPrepRegex.replace(out) { "${it.groupValues[1]}івано-франківськ" }
+        if (out.contains("кроп")) out = shorthandKropRegex.replace(out, "кропивницький")
+        if (out.contains("хмель")) out = shorthandKhmelRegex.replace(out, "хмельницький")
+        if (out.contains("дніпродзержинськ")) out = shorthandDniprodzRegex.replace(out, "кам'янське")
+        if (out.contains("дніпропетровськ")) out = shorthandDnipropetrovskRegex.replace(out, "дніпро")
+        if (out.contains("артемівськ")) out = shorthandArtemivskRegex.replace(out, "бахмут")
+        if (out.contains("красноармійськ")) out = shorthandKrasnoarmiiskRegex.replace(out, "покровськ")
+        if (out.contains("новоград")) out = shorthandNovohradRegex.replace(out, "звягель")
+        return out
+    }
+
     fun parseMessage(
         id: String,
         channelUsername: String,
@@ -652,7 +740,13 @@ object TargetGeoParser {
         inheritedCityId: String? = null,
         inheritedCityName: String? = null
     ): ParsedTelegramMessage {
-        val lower = rawText.lowercase().replace('’', '\'').replace('_', ' ')
+        val rawLower = rawText.lowercase()
+            .replace('’', '\'')
+            .replace('ʼ', '\'')
+            .replace('‘', '\'')
+            .replace('′', '\'')
+            .replace('_', ' ')
+        val lower = expandLocationShorthand(rawLower)
         val rawThreatType = classifyThreat(lower)
         val isAirAlertNotice = rawThreatType != ThreatType.ALL_CLEAR && (
             rawThreatType == ThreatType.AIR_ALERT ||
@@ -1033,7 +1127,8 @@ object TargetGeoParser {
         val dirArrowPair = if (isDirOnly && resolvedArrowOblastId != null) {
             TargetRulesEngine.resolveDirectionArrowForOblast(lower, resolvedArrowOblastId)
         } else null
-        val finalCoord = dirArrowPair?.first ?: adjustedCoord
+        val explicitCoord = extractExplicitCoordinate(rawText)
+        val finalCoord = explicitCoord ?: dirArrowPair?.first ?: adjustedCoord
         val finalHeadingDeg = dirArrowPair?.second ?: headingDeg
         val finalHeadingLabel = if (dirArrowPair != null && resolvedArrowOblast != null) {
             "→ ${resolvedArrowOblast.nameUk}"
@@ -1287,7 +1382,9 @@ object TargetGeoParser {
             lower,
             "відбій", "отбой", "відміна тривоги", "отмена тревоги",
             "локаційно чисто", "локационно чисто", "загрози немає", "угрозы нет",
-            "небезпека минула", "опасность миновала"
+            "небезпека минула", "опасность миновала",
+            "чистий горизонт", "небо чисте", "відбій загрози", "відбій балістики",
+            "балістична чисто", "балістика чисто"
         ) || lower.trim() == "чисто" || containsAny(lower, "область, чисто", "район, чисто", "області чисто")
         val hasNewActiveDeclaration = containsAny(
             lower,

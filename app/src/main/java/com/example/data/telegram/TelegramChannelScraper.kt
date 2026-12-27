@@ -302,7 +302,8 @@ class TelegramChannelScraper {
             val posts = chunks.drop(1).mapNotNull { chunk ->
                 val postId = postAttrRegex.find(chunk)?.groupValues?.getOrNull(1) ?: return@mapNotNull null
                 val numId = postId.substringAfterLast('/').toLongOrNull()
-                if (numId != null && (minId == null || numId < minId!!)) {
+                val currentMin = minId
+                if (numId != null && (currentMin == null || numId < currentMin)) {
                     minId = numId
                 }
                 val rawHtml = extractMessageTextHtml(chunk) ?: return@mapNotNull null

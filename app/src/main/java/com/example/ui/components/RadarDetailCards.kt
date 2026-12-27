@@ -784,9 +784,10 @@ fun TargetDetailCard(
                             val min = ((distanceKm.toDouble() / speed) * 60.0).roundToInt().coerceAtLeast(1)
                             " (~$min хв)"
                         } else ""
+                        val formattedBearing = com.example.data.geo.TargetAccuracyEngine.formatTacticalHeading(bearingFromHome.toFloat())
                         TelemetryChip(
                             icon = Icons.Default.Straighten,
-                            text = "До нас: $distanceKm км • П${bearingFromHome}°$directEtaSuffix",
+                            text = "Від нас: $distanceKm км · $formattedBearing$directEtaSuffix",
                             accent = RadarCyan,
                             mono = true
                         )

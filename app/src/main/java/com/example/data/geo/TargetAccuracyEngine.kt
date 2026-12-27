@@ -73,6 +73,73 @@ object TargetAccuracyEngine {
         else -> "1 ДЖЕР."
     }
 
+    fun formatCompactLatLon(lat: Double, lon: Double): String {
+        val ns = if (lat >= 0.0) "N" else "S"
+        val ew = if (lon >= 0.0) "E" else "W"
+        return String.format(Locale.US, "%.3f°%s  %.3f°%s", abs(lat), ns, abs(lon), ew)
+    }
+
+    fun estimateEtaMinutes(distanceKm: Double, speedKmh: Int, threatType: ThreatType? = null): Int? {
+        if (distanceKm < 0.5) return 0
+        val effectiveSpeed = when {
+            speedKmh in 40..6000 -> speedKmh
+            threatType == ThreatType.BALLISTIC -> 3600
+            threatType == ThreatType.CRUISE_MISSILE -> 850
+            threatType == ThreatType.CAB_GLIDE_BOMB -> 700
+            threatType == ThreatType.REACTIVE_UAV -> 520
+            threatType == ThreatType.AVIATION -> 900
+            threatType == ThreatType.HELICOPTER -> 240
+            threatType == ThreatType.UAV -> 175
+            threatType == ThreatType.RECON_DRONE -> 110
+            else -> return null
+        }
+        return ((distanceKm / effectiveSpeed.toDouble()) * 60.0).let { kotlin.math.round(it).toInt().coerceAtLeast(1) }
+    }
+
+    data class ClosestThreatInfo(
+        val target: RadarTarget,
+        val distanceKm: Int,
+        val bearingFromHomeDeg: Float,
+        val bearingLabel: String,
+        val etaMinutes: Int?,
+        val isUrgent: Boolean
+    )
+
+    fun findClosestThreat(
+        targets: List<RadarTarget>,
+        homeCoord: LatLon?
+    ): ClosestThreatInfo? {
+        if (homeCoord == null || targets.isEmpty()) return null
+        val candidates = targets.filter {
+            it.status != com.example.data.model.TrackStatus.STALE &&
+                !it.isDowned &&
+                it.threatType != ThreatType.ALL_CLEAR
+        }
+        if (candidates.isEmpty()) return null
+        var bestTarget: RadarTarget? = null
+        var bestDistKm = Double.MAX_VALUE
+        for (t in candidates) {
+            val d = TargetFlightPhysics.greatCircleDistanceKm(homeCoord, t.coordinate)
+            if (d < bestDistKm) {
+                bestDistKm = d
+                bestTarget = t
+            }
+        }
+        val winner = bestTarget ?: return null
+        val bearing = TargetFlightPhysics.initialBearingDegrees(homeCoord, winner.coordinate)
+        val eta = estimateEtaMinutes(bestDistKm, winner.calculatedSpeedKmh, winner.threatType)
+        val urgent = bestDistKm <= 65.0 || (eta != null && eta <= 15) ||
+            winner.threatType == ThreatType.BALLISTIC || winner.threatType == ThreatType.CRUISE_MISSILE
+        return ClosestThreatInfo(
+            target = winner,
+            distanceKm = kotlin.math.round(bestDistKm).toInt(),
+            bearingFromHomeDeg = bearing,
+            bearingLabel = formatTacticalHeading(bearing),
+            etaMinutes = eta,
+            isUrgent = urgent
+        )
+    }
+
     // --- #1 α-β (Kalman-style) smoothing ---
     data class SmoothedPoint(
         val coord: LatLon,
