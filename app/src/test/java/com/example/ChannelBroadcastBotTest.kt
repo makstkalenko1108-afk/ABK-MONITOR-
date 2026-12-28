@@ -188,5 +188,26 @@ class ChannelBroadcastBotTest {
         assertEquals(sampleValid, com.example.data.telegram.ChannelBroadcastBotManager.sanitizeTokenInput(" \"$sampleValid\" "))
         assertTrue(com.example.data.telegram.ChannelBroadcastBotManager.isValidBotToken("'$sampleValid'"))
         assertFalse(com.example.data.telegram.ChannelBroadcastBotManager.isValidBotToken("TELEGRAM_BOT_1_TOKEN_DEFAULT_VALUE"))
+        assertEquals("ABK-1042", com.example.data.telegram.ChannelBroadcastBotManager.sanitizeCustomId(" abk-1042! "))
+        assertEquals(24, com.example.data.telegram.ChannelBroadcastBotManager.sanitizeCustomId("A".repeat(80)).length)
+
+        assertEquals(
+            com.example.data.telegram.ChannelAccessStatus.READY,
+            ChannelSubscriptionLogic.evaluateBotChannelMemberStatus("administrator", true)
+        )
+        assertEquals(
+            com.example.data.telegram.ChannelAccessStatus.READY,
+            ChannelSubscriptionLogic.evaluateBotChannelMemberStatus("creator", null)
+        )
+        assertEquals(
+            com.example.data.telegram.ChannelAccessStatus.MISSING_POST_RIGHT,
+            ChannelSubscriptionLogic.evaluateBotChannelMemberStatus("administrator", false)
+        )
+        assertEquals(
+            com.example.data.telegram.ChannelAccessStatus.NOT_ADMIN,
+            ChannelSubscriptionLogic.evaluateBotChannelMemberStatus("left", null)
+        )
+        assertFalse(subDefault.botAdminVerified)
+        assertEquals(0L, subDefault.lastReadAtMillis)
     }
 }

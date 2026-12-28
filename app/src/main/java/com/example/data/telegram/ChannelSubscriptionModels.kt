@@ -22,8 +22,17 @@ data class ChannelSubscription(
     val note: String = "15 грн/міс",
     val createdAtMillis: Long = System.currentTimeMillis(),
     val lastSentAtMillis: Long = 0L,
-    val sentCount: Int = 0
+    val sentCount: Int = 0,
+    val botAdminVerified: Boolean = false,
+    val lastReadAtMillis: Long = 0L,
+    val lastReadSnippet: String = ""
 )
+
+enum class ChannelAccessStatus {
+    READY,
+    MISSING_POST_RIGHT,
+    NOT_ADMIN
+}
 
 enum class AdminWizardStep {
     WAIT_ID,
@@ -179,6 +188,19 @@ object ChannelSubscriptionLogic {
             }
         }
         return BindValidationResult.ALLOWED
+    }
+
+    fun evaluateBotChannelMemberStatus(status: String?, canPostMessages: Boolean?): ChannelAccessStatus {
+        val clean = status?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        return when (clean) {
+            "creator" -> ChannelAccessStatus.READY
+            "administrator" -> if (canPostMessages == false) {
+                ChannelAccessStatus.MISSING_POST_RIGHT
+            } else {
+                ChannelAccessStatus.READY
+            }
+            else -> ChannelAccessStatus.NOT_ADMIN
+        }
     }
 
     fun subscriptionStatus(sub: ChannelSubscription, nowMillis: Long = System.currentTimeMillis()): SubscriptionStatus {

@@ -34,6 +34,21 @@ fun formatDurationClock(elapsedMillis: Long): String {
     }
 }
 
+fun formatRelativeAgeUk(timestampMillis: Long, nowMillis: Long = System.currentTimeMillis()): String {
+    if (timestampMillis <= 0L) return ""
+    val diffSec = ((nowMillis - timestampMillis).coerceAtLeast(0L)) / 1000L
+    return when {
+        diffSec < 45L -> "щойно"
+        diffSec < 3600L -> "${diffSec / 60L} хв"
+        diffSec < 86_400L -> {
+            val h = diffSec / 3600L
+            val m = (diffSec % 3600L) / 60L
+            if (m > 0L) "$h год $m хв" else "$h год"
+        }
+        else -> "${diffSec / 86_400L} дн."
+    }
+}
+
 fun formatCoordWgs84(lat: Double, lon: Double): String {
     return String.format(Locale.US, "%.3f°N %.3f°E", lat, lon)
 }

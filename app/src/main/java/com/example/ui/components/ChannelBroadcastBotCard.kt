@@ -168,6 +168,9 @@ fun ChannelBroadcastBotCard(
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            val hasError = !botState.errorMessage.isNullOrBlank()
+            val pollFmt = remember { SimpleDateFormat("HH:mm:ss", Locale.US) }
+            val pollFresh = botState.lastPollMillis > 0L && (now - botState.lastPollMillis) < 25_000L
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -176,7 +179,12 @@ fun ChannelBroadcastBotCard(
                 Icon(
                     imageVector = Icons.Default.Campaign,
                     contentDescription = "Бот розсилки у канали",
-                    tint = if (botState.hasToken) RadarGreen else RadarCyan,
+                    tint = when {
+                        hasError -> ThreatBallisticRed
+                        botState.hasToken && pollFresh -> RadarGreen
+                        botState.hasToken -> ThreatUavAmber
+                        else -> RadarCyan
+                    },
                     modifier = Modifier.size(22.dp)
                 )
                 Column(modifier = Modifier.weight(1f)) {
@@ -186,16 +194,21 @@ fun ChannelBroadcastBotCard(
                         color = TextPrimary,
                         fontWeight = FontWeight.SemiBold
                     )
-                    val subtitle = if (botState.hasToken) {
-                        "@${botState.botUsername.ifBlank { "broadcast_bot" }} • тільки @${botState.allowedAdminUsername} • активних: $activeCount (~$monthlyRevenue грн/міс)"
-                    } else {
-                        "Додайте TELEGRAM_BOT_1_TOKEN у Secrets • адмін: тільки @${botState.allowedAdminUsername}"
+                    val subtitle = when {
+                        hasError -> botState.errorMessage.orEmpty()
+                        botState.hasToken -> {
+                            val pollLabel = if (botState.lastPollMillis > 0L) {
+                                " • опит ${pollFmt.format(Date(botState.lastPollMillis))}"
+                            } else " • запуск…"
+                            "@${botState.botUsername.ifBlank { "broadcast_bot" }}$pollLabel • активних: $activeCount (~$monthlyRevenue грн/міс)"
+                        }
+                        else -> "Додайте TELEGRAM_BOT_1_TOKEN у Secrets • адмін: тільки @${botState.allowedAdminUsername}"
                     }
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                        color = TextSecondary,
-                        maxLines = 1,
+                        color = if (hasError) ThreatBallisticRed else TextSecondary,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -563,14 +576,28 @@ private fun SubscriptionItemCard(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = if (sub.boundChatId != null) {
-                    "Прив'язано chat_id: ${sub.boundChatId} ${sub.boundTitle.takeIf { it.isNotBlank() }?.let { "($it)" }.orEmpty()}"
-                } else {
-                    "Не прив'язано — клієнту: /start ${sub.id} (або /bind ${sub.id} у каналі)"
+                text = when {
+                    sub.boundChatId != null && sub.botAdminVerified ->
+                        "✅ Канал активовано • chat_id: ${sub.boundChatId} ${sub.boundTitle.takeIf { it.isNotBlank() }?.let { "($it)" }.orEmpty()}"
+                    sub.boundChatId != null ->
+                        "⚠️ Прив'язано chat_id: ${sub.boundChatId} — перевірте права адміна"
+                    else ->
+                        "Не прив'язано — клієнту: /start ${sub.id} (або /bind ${sub.id} у каналі)"
                 },
                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                color = if (sub.boundChatId != null) RadarGreen else ThreatUavAmber
+                color = when {
+                    sub.boundChatId != null && sub.botAdminVerified -> RadarGreen
+                    else -> ThreatUavAmber
+                }
             )
+            if (sub.lastReadAtMillis > 0L) {
+                val readFmt = remember { SimpleDateFormat("dd.MM HH:mm", Locale.US) }
+                Text(
+                    text = "Читає канал • останній пост: ${readFmt.format(Date(sub.lastReadAtMillis))}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = RadarCyan
+                )
+            }
             Text(
                 text = "Регіони: ${ChannelSubscriptionLogic.formatRegionsSummary(sub)} • до ${dateFmt.format(Date(sub.expiresAtMillis))} • надіслано: ${sub.sentCount}",
                 style = MaterialTheme.typography.labelSmall,

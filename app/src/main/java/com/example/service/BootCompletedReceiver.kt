@@ -19,7 +19,8 @@ class BootCompletedReceiver : BroadcastReceiver() {
             try {
                 val coordinator = RadarSyncCoordinator.getInstance(context.applicationContext)
                 val settings = runCatching { coordinator.repository.settingsFlow.first() }.getOrNull()
-                if (settings != null && settings.alerts.backgroundMonitoringEnabled) {
+                val channelBot = com.example.data.telegram.ChannelBroadcastBotManager.getInstance(context.applicationContext)
+                if ((settings != null && settings.alerts.backgroundMonitoringEnabled) || channelBot.shouldKeepServiceAlive()) {
                     RadarMonitorService.syncServiceState(context.applicationContext, true)
                 }
             } finally {

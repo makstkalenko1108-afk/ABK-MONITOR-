@@ -946,13 +946,17 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch {
-            repository.settingsFlow
-                .map { it.alerts.backgroundMonitoringEnabled to it.refreshIntervalSeconds }
+            combine(
+                repository.settingsFlow.map { it.alerts.backgroundMonitoringEnabled to it.refreshIntervalSeconds },
+                channelBroadcastBot.state.map { it.hasToken && (it.commandPollingEnabled || it.autoBroadcastEnabled) }
+            ) { (bgEnabled, intervalSec), botNeedsService ->
+                (bgEnabled && intervalSec > 0) || botNeedsService
+            }
                 .distinctUntilChanged()
-                .collectLatest { (bgEnabled, intervalSec) ->
+                .collectLatest { shouldRun ->
                     RadarMonitorService.syncServiceState(
                         getApplication(),
-                        shouldRun = bgEnabled && intervalSec > 0
+                        shouldRun = shouldRun
                     )
                 }
         }

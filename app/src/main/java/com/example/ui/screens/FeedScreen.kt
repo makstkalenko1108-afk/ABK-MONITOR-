@@ -26,13 +26,23 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import android.content.Intent
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import kotlinx.coroutines.delay
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -82,6 +92,7 @@ import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.ThreatUavAmber
+import com.example.ui.util.formatRelativeAgeUk
 import com.example.ui.util.formatTimeHms
 
 private val FeedFilterChips = listOf(
@@ -105,24 +116,42 @@ fun FeedScreen(
     var searchQuery by remember { mutableStateOf("") }
     var selectedType by remember { mutableStateOf<ThreatType?>(null) }
     var mySectorOnly by remember(home.isConfigured) { mutableStateOf(home.isConfigured) }
+    var nowMillis by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(15_000L)
+            nowMillis = System.currentTimeMillis()
+        }
+    }
 
     val oblastNamesById = remember {
         OblastPolygonsData.oblasts.associate { it.id to it.nameUk }
     }
 
-    val filtered = remember(uiState.parsedMessages, searchQuery, selectedType, mySectorOnly, home) {
+    val scopeAndSearchMatches = remember(uiState.parsedMessages, searchQuery, mySectorOnly, home) {
         val q = searchQuery.trim().lowercase()
         uiState.parsedMessages.filter { msg ->
             val matchesScope = !mySectorOnly || !home.isConfigured || TargetGeoParser.isMessageRelevantToHome(msg, home)
-            val matchesType = selectedType == null || msg.threatType == selectedType
             val matchesQuery = q.isEmpty() ||
                 msg.rawText.lowercase().contains(q) ||
                 msg.channelUsername.lowercase().contains(q) ||
                 msg.channelTitle.lowercase().contains(q) ||
                 msg.matchedKeywords.any { it.lowercase().contains(q) } ||
                 (msg.cityNameRu?.lowercase()?.contains(q) == true)
-            matchesScope && matchesType && matchesQuery
+            matchesScope && matchesQuery
         }
+    }
+
+    val typeCounts = remember(scopeAndSearchMatches) {
+        val counts = HashMap<ThreatType, Int>()
+        for (m in scopeAndSearchMatches) {
+            counts[m.threatType] = (counts[m.threatType] ?: 0) + 1
+        }
+        counts
+    }
+
+    val filtered = remember(scopeAndSearchMatches, selectedType) {
+        if (selectedType == null) scopeAndSearchMatches else scopeAndSearchMatches.filter { it.threatType == selectedType }
     }
 
     Column(
@@ -242,6 +271,18 @@ fun FeedScreen(
             onValueChange = { searchQuery = it },
             placeholder = { Text("Пошук по місту, району чи тексту...", color = TextMuted) },
             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = RadarCyan) },
+            trailingIcon = if (searchQuery.isNotEmpty()) {
+                {
+                    IconButton(
+                        onClick = { searchQuery = "" },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("feed_search_clear")
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = "Очистити пошук", tint = TextSecondary)
+                    }
+                }
+            } else null,
             singleLine = true,
             shape = RoundedCornerShape(14.dp),
             colors = OutlinedTextFieldDefaults.colors(
@@ -268,16 +309,19 @@ fun FeedScreen(
             FeedFilterChips.forEach { (type, label) ->
                 val isSelected = selectedType == type
                 val accent = type?.color ?: RadarCyan
+                val chipCount = if (type == null) scopeAndSearchMatches.size else (typeCounts[type] ?: 0)
+                val chipText = if (chipCount > 0 || type == null) "$label ($chipCount)" else label
                 Surface(
                     color = if (isSelected) accent.copy(alpha = 0.22f) else RadarSurface,
                     shape = RoundedCornerShape(999.dp),
                     border = BorderStroke(1.dp, if (isSelected) accent else RadarBorderSubtle),
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(999.dp))
                         .clickable { selectedType = if (isSelected) null else type }
                 ) {
                     Text(
-                        text = label,
+                        text = chipText,
                         style = MaterialTheme.typography.labelMedium,
                         color = if (isSelected) TextPrimary else TextSecondary,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
@@ -291,8 +335,13 @@ fun FeedScreen(
         if (filtered.isEmpty()) {
             BoxEmptyFeed(
                 hasHomeScope = mySectorOnly && home.isConfigured,
+                hasActiveFilters = searchQuery.isNotEmpty() || selectedType != null,
                 homeLabel = home.displayLabel,
-                onShowAllUkraine = { mySectorOnly = false }
+                onShowAllUkraine = { mySectorOnly = false },
+                onResetFilters = {
+                    searchQuery = ""
+                    selectedType = null
+                }
             )
         } else {
             LazyColumn(
@@ -304,6 +353,7 @@ fun FeedScreen(
                     FeedMessageCard(
                         message = msg,
                         oblastName = oblastName,
+                        nowMillis = nowMillis,
                         onLocate = { msg.coordinate?.let(onLocateOnRadar) }
                     )
                 }
@@ -377,9 +427,20 @@ private fun FeedScopePill(
 private fun FeedMessageCard(
     message: ParsedTelegramMessage,
     oblastName: String?,
+    nowMillis: Long,
     onLocate: () -> Unit
 ) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1_800L)
+            copied = false
+        }
+    }
     val timeStr = remember(message.timestampMillis) { formatTimeHms(message.timestampMillis) }
+    val ageStr = remember(message.timestampMillis, nowMillis) { formatRelativeAgeUk(message.timestampMillis, nowMillis) }
     val accent = if (message.threatType != ThreatType.INFO) message.threatType.color else RadarBorderSubtle
 
     Surface(
@@ -435,7 +496,7 @@ private fun FeedMessageCard(
                         }
                     }
                     Text(
-                        text = timeStr,
+                        text = if (ageStr.isNotBlank()) "$ageStr • $timeStr" else timeStr,
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontFamily = JetBrainsMonoFontFamily
                         ),
@@ -493,31 +554,68 @@ private fun FeedMessageCard(
                     )
                 }
 
-                if (message.cityNameRu != null || oblastName != null || message.coordinate != null) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        val geoLabel = listOfNotNull(
-                            message.cityNameRu ?: oblastName,
-                            message.headingLabel
-                        ).joinToString(" • ")
-                        Text(
-                            text = geoLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = TextSecondary,
-                            modifier = Modifier.weight(1f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    val geoLabel = listOfNotNull(
+                        message.cityNameRu ?: oblastName,
+                        message.headingLabel
+                    ).joinToString(" • ")
+                    Text(
+                        text = geoLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TextSecondary,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val shareText = "${message.threatType.shortCode} (@${message.channelUsername}, $timeStr):\n${message.rawText}"
+                        IconButton(
+                            onClick = {
+                                clipboard.setText(AnnotatedString(shareText))
+                                copied = true
+                            },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("copy_msg_${message.id}")
+                        ) {
+                            Icon(
+                                imageVector = if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
+                                contentDescription = if (copied) "Скопійовано" else "Копіювати повідомлення",
+                                tint = if (copied) RadarGreen else TextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, shareText)
+                                }
+                                context.startActivity(Intent.createChooser(sendIntent, "Поділитися повідомленням"))
+                            },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("share_msg_${message.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Share,
+                                contentDescription = "Поділитися повідомленням",
+                                tint = TextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                         if (message.coordinate != null) {
                             Surface(
                                 color = RadarCyan.copy(alpha = 0.14f),
                                 shape = RoundedCornerShape(10.dp),
                                 border = BorderStroke(1.dp, RadarCyan.copy(alpha = 0.4f)),
                                 modifier = Modifier
+                                    .minimumInteractiveComponentSize()
                                     .clip(RoundedCornerShape(10.dp))
                                     .clickable(onClick = onLocate)
                                     .testTag("locate_msg_${message.id}")
@@ -547,8 +645,10 @@ private fun FeedMessageCard(
 @Composable
 private fun BoxEmptyFeed(
     hasHomeScope: Boolean,
+    hasActiveFilters: Boolean,
     homeLabel: String,
-    onShowAllUkraine: () -> Unit
+    onShowAllUkraine: () -> Unit,
+    onResetFilters: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -565,24 +665,34 @@ private fun BoxEmptyFeed(
         )
         Spacer(modifier = Modifier.height(12.dp))
         Text(
-            text = if (hasHomeScope) "Для сектора «$homeLabel» загроз немає" else "Стрічка поки порожня",
+            text = when {
+                hasActiveFilters -> "За вибраними фільтрами нічого не знайдено"
+                hasHomeScope -> "Для сектора «$homeLabel» загроз немає"
+                else -> "Стрічка поки порожня"
+            },
             style = MaterialTheme.typography.titleMedium,
             color = TextPrimary,
             textAlign = TextAlign.Center
         )
         Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = if (hasHomeScope) {
-                "По вашому місту та напрямку до вас перехоплень немає. Інші регіони приховано."
-            } else {
-                "Натисніть «Оновити» для завантаження свіжих даних із підключених каналів."
+            text = when {
+                hasActiveFilters -> "Спробуйте скинути пошук або вибраний тип загрози."
+                hasHomeScope -> "По вашому місту та напрямку до вас перехоплень немає. Інші регіони приховано."
+                else -> "Натисніть «Оновити» для завантаження свіжих даних із підключених каналів."
             },
             style = MaterialTheme.typography.bodySmall,
             color = TextSecondary,
             textAlign = TextAlign.Center
         )
-        if (hasHomeScope) {
+        if (hasActiveFilters) {
             Spacer(modifier = Modifier.height(8.dp))
+            TextButton(onClick = onResetFilters) {
+                Text("Скинути фільтри", color = RadarCyan)
+            }
+        }
+        if (hasHomeScope) {
+            Spacer(modifier = Modifier.height(4.dp))
             TextButton(onClick = onShowAllUkraine) {
                 Text("Показати всю Україну", color = RadarCyan)
             }

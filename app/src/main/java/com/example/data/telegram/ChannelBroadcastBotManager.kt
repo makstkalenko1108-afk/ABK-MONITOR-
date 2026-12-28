@@ -19,6 +19,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -53,6 +54,8 @@ class ChannelBroadcastBotManager private constructor(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val stateMutex = Mutex()
+    private val pollMutex = Mutex()
+    private val pollingLock = Any()
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val httpClient = OkHttpClient.Builder()
         .connectionPool(ConnectionPool(4, 3, TimeUnit.MINUTES))
@@ -65,7 +68,10 @@ class ChannelBroadcastBotManager private constructor(context: Context) {
     private val _state = MutableStateFlow(loadInitialState())
     val state: StateFlow<ChannelBroadcastBotState> = _state.asStateFlow()
 
+    @Volatile
     private var pollingJob: Job? = null
+    @Volatile
+    private var nextPollDelayMs: Long = 3_000L
     private val sentEventKeys = LinkedHashSet<String>()
     private val adminWizardByChat = ConcurrentHashMap<Long, AdminWizardState>()
     private val pendingClientBindByChat = ConcurrentHashMap<Long, String>()
@@ -233,8 +239,10 @@ class ChannelBroadcastBotManager private constructor(context: Context) {
     }
 
     fun disconnect(clearToken: Boolean = true) {
-        pollingJob?.cancel()
-        pollingJob = null
+        synchronized(pollingLock) {
+            pollingJob?.cancel()
+            pollingJob = null
+        }
         val editor = prefs.edit()
         if (clearToken) {
             editor.remove(KEY_TOKEN).remove(KEY_BOT_USERNAME).remove(KEY_BOT_FIRST_NAME)
@@ -276,8 +284,10 @@ class ChannelBroadcastBotManager private constructor(context: Context) {
         prefs.edit().putBoolean(KEY_CMD_POLLING, enabled).apply()
         _state.value = _state.value.copy(commandPollingEnabled = enabled)
         if (enabled) startPollingIfEnabled() else {
-            pollingJob?.cancel()
-            pollingJob = null
+            synchronized(pollingLock) {
+                pollingJob?.cancel()
+                pollingJob = null
+            }
         }
     }
 
@@ -297,7 +307,9 @@ class ChannelBroadcastBotManager private constructor(context: Context) {
         var created: ChannelSubscription? = null
         stateMutex.withLock {
             val existingIds = _state.value.subscriptions.map { it.id }.toSet()
-            val cleanCustom = customId?.trim()?.uppercase(Locale.ROOT)?.takeIf { it.isNotBlank() && it !in existingIds }
+            val cleanCustom = customId
+                ?.let { sanitizeCustomId(it) }
+                ?.takeIf { it.length >= 3 && it !in existingIds }
             val newId = cleanCustom ?: ChannelSubscriptionLogic.generateSubscriptionId(existingIds)
             val sub = ChannelSubscription(
                 id = newId,
@@ -465,21 +477,30 @@ class ChannelBroadcastBotManager private constructor(context: Context) {
     fun startPollingIfEnabled() {
         val s = _state.value
         if (!s.hasToken || !s.commandPollingEnabled) return
-        if (pollingJob?.isActive == true) return
-        pollingJob = scope.launch {
-            while (isActive) {
-                val curr = _state.value
-                if (!curr.hasToken || !curr.commandPollingEnabled) break
-                runCatching { pollUpdatesOnce() }.onFailure { t ->
-                    val token = getToken()
-                    val safeMsg = t.message?.let { if (token.isNotBlank()) it.replace(token, "***") else it }
-                    _state.value = _state.value.copy(
-                        errorMessage = "Помилка опитування бота: ${safeMsg ?: "невідома помилка"}"
-                    )
+        synchronized(pollingLock) {
+            if (pollingJob?.isActive == true) return
+            nextPollDelayMs = 3_000L
+            pollingJob = scope.launch {
+                while (isActive) {
+                    val curr = _state.value
+                    if (!curr.hasToken || !curr.commandPollingEnabled) break
+                    runCatching { pollUpdatesOnce() }.onFailure { t ->
+                        val token = getToken()
+                        val safeMsg = t.message?.let { if (token.isNotBlank()) it.replace(token, "***") else it }
+                        nextPollDelayMs = 6_000L
+                        _state.value = _state.value.copy(
+                            errorMessage = "Помилка опитування бота: ${safeMsg ?: "невідома помилка"}"
+                        )
+                    }
+                    delay(nextPollDelayMs.coerceIn(2_500L, 15_000L))
                 }
-                delay(3_500L)
             }
         }
+    }
+
+    fun shouldKeepServiceAlive(): Boolean {
+        val s = _state.value
+        return s.hasToken && (s.commandPollingEnabled || s.autoBroadcastEnabled)
     }
 
     private fun tryDeleteWebhook(token: String) {
@@ -491,100 +512,121 @@ class ChannelBroadcastBotManager private constructor(context: Context) {
     }
 
     suspend fun pollUpdatesOnce() = withContext(Dispatchers.IO) {
-        val token = getToken()
-        if (!isValidBotToken(token)) return@withContext
-        val offset = prefs.getLong(KEY_LAST_UPDATE_ID, 0L)
-        val allowed = "%5B%22message%22%2C%22channel_post%22%2C%22callback_query%22%5D"
-        val url = if (offset > 0L) {
-            "https://api.telegram.org/bot$token/getUpdates?offset=${offset + 1}&timeout=0&limit=30&allowed_updates=$allowed"
-        } else {
-            "https://api.telegram.org/bot$token/getUpdates?timeout=0&limit=30&allowed_updates=$allowed"
-        }
-        val req = Request.Builder().url(url).get().build()
-        val body = runCatching {
-            httpClient.newCall(req).execute().use { resp ->
-                val respBody = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    val lower = respBody.lowercase(Locale.ROOT)
-                    val msg = when {
-                        resp.code == 401 || resp.code == 404 ->
-                            "Telegram відхилив токен бота (HTTP ${resp.code}). Перевірте TELEGRAM_BOT_1_TOKEN."
-                        resp.code == 409 && lower.contains("webhook") -> {
-                            if (webhookDeleteAttemptedForToken != token) {
-                                webhookDeleteAttemptedForToken = token
-                                tryDeleteWebhook(token)
-                                "Виявлено webhook — автоматично вимикаю його для роботи бота…"
-                            } else {
-                                "Конфлікт webhook (HTTP 409). Вимкніть webhook у бота."
+        if (!pollMutex.tryLock()) return@withContext
+        try {
+            val token = getToken()
+            if (!isValidBotToken(token)) return@withContext
+            val offset = prefs.getLong(KEY_LAST_UPDATE_ID, 0L)
+            val allowed = "%5B%22message%22%2C%22channel_post%22%2C%22edited_channel_post%22%2C%22callback_query%22%2C%22my_chat_member%22%5D"
+            val url = if (offset > 0L) {
+                "https://api.telegram.org/bot$token/getUpdates?offset=${offset + 1}&timeout=0&limit=30&allowed_updates=$allowed"
+            } else {
+                "https://api.telegram.org/bot$token/getUpdates?timeout=0&limit=30&allowed_updates=$allowed"
+            }
+            val req = Request.Builder().url(url).get().build()
+            val body = runCatching {
+                httpClient.newCall(req).execute().use { resp ->
+                    val respBody = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        val lower = respBody.lowercase(Locale.ROOT)
+                        val msg = when {
+                            resp.code == 401 || resp.code == 404 -> {
+                                nextPollDelayMs = 15_000L
+                                "Telegram відхилив токен бота (HTTP ${resp.code}). Перевірте TELEGRAM_BOT_1_TOKEN."
+                            }
+                            resp.code == 409 && lower.contains("webhook") -> {
+                                nextPollDelayMs = 5_000L
+                                if (webhookDeleteAttemptedForToken != token) {
+                                    webhookDeleteAttemptedForToken = token
+                                    tryDeleteWebhook(token)
+                                    "Виявлено webhook — автоматично вимикаю його для роботи бота…"
+                                } else {
+                                    "Конфлікт webhook (HTTP 409). Вимкніть webhook у бота."
+                                }
+                            }
+                            resp.code == 409 -> {
+                                nextPollDelayMs = 12_000L
+                                "Конфлікт getUpdates (HTTP 409): цей же токен одночасно опитується на іншому пристрої/емуляторі."
+                            }
+                            resp.code == 429 -> {
+                                nextPollDelayMs = 10_000L
+                                "Забагато запитів до Telegram API (HTTP 429), пауза…"
+                            }
+                            else -> {
+                                nextPollDelayMs = 6_000L
+                                "Помилка Telegram getUpdates (HTTP ${resp.code})"
                             }
                         }
-                        resp.code == 409 ->
-                            "Конфлікт getUpdates (HTTP 409): цей же токен одночасно опитується на іншому пристрої/емуляторі."
-                        resp.code == 429 ->
-                            "Забагато запитів до Telegram API (HTTP 429), пауза…"
-                        else ->
-                            "Помилка Telegram getUpdates (HTTP ${resp.code})"
+                        _state.value = _state.value.copy(errorMessage = msg)
+                        return@withContext
                     }
-                    _state.value = _state.value.copy(errorMessage = msg)
-                    return@withContext
+                    respBody
                 }
-                respBody
+            }.getOrElse { t ->
+                nextPollDelayMs = 6_000L
+                val safeMsg = t.message?.replace(token, "***") ?: "помилка мережі"
+                _state.value = _state.value.copy(errorMessage = "Немає зв'язку з Telegram: $safeMsg")
+                return@withContext
             }
-        }.getOrElse { t ->
-            val safeMsg = t.message?.replace(token, "***") ?: "помилка мережі"
-            _state.value = _state.value.copy(errorMessage = "Немає зв'язку з Telegram: $safeMsg")
-            return@withContext
-        }
 
-        val results = runCatching {
-            json.parseToJsonElement(body).jsonObject["result"]?.jsonArray
-        }.getOrNull() ?: return@withContext
+            val results = runCatching {
+                json.parseToJsonElement(body).jsonObject["result"]?.jsonArray
+            }.getOrNull() ?: return@withContext
 
-        var maxUpdateId = offset
-        try {
-            for (el in results) {
-                val upd = runCatching { el.jsonObject }.getOrNull() ?: continue
-                val updateId = upd["update_id"]?.jsonPrimitive?.longOrNull ?: continue
-                if (updateId > maxUpdateId) maxUpdateId = updateId
+            var maxUpdateId = offset
+            try {
+                for (el in results) {
+                    val upd = runCatching { el.jsonObject }.getOrNull() ?: continue
+                    val updateId = upd["update_id"]?.jsonPrimitive?.longOrNull ?: continue
+                    if (updateId > maxUpdateId) maxUpdateId = updateId
 
-                runCatching {
-                    val callback = upd["callback_query"]?.jsonObject
-                    if (callback != null) {
-                        handleCallbackQuery(token, callback)
-                        return@runCatching
+                    runCatching {
+                        val callback = upd["callback_query"]?.jsonObject
+                        if (callback != null) {
+                            handleCallbackQuery(token, callback)
+                            return@runCatching
+                        }
+                        val myChatMember = upd["my_chat_member"]?.jsonObject
+                        if (myChatMember != null) {
+                            handleMyChatMember(token, myChatMember)
+                            return@runCatching
+                        }
+                        val channelPost = (upd["channel_post"] ?: upd["edited_channel_post"])?.jsonObject
+                        if (channelPost != null) {
+                            handleChannelPost(token, channelPost)
+                            return@runCatching
+                        }
+                        val message = upd["message"]?.jsonObject
+                        if (message != null) {
+                            handlePrivateMessage(token, message)
+                        }
+                    }.onFailure { t ->
+                        val safeMsg = t.message?.replace(token, "***") ?: "помилка обробки команди"
+                        _state.value = _state.value.copy(errorMessage = "Помилка команди в боті: $safeMsg")
                     }
-                    val channelPost = upd["channel_post"]?.jsonObject
-                    if (channelPost != null) {
-                        handleChannelPost(token, channelPost)
-                        return@runCatching
-                    }
-                    val message = upd["message"]?.jsonObject
-                    if (message != null) {
-                        handlePrivateMessage(token, message)
-                    }
-                }.onFailure { t ->
-                    val safeMsg = t.message?.replace(token, "***") ?: "помилка обробки команди"
-                    _state.value = _state.value.copy(errorMessage = "Помилка команди в боті: $safeMsg")
+                }
+            } finally {
+                if (maxUpdateId > offset) {
+                    prefs.edit().putLong(KEY_LAST_UPDATE_ID, maxUpdateId).apply()
                 }
             }
-        } finally {
-            if (maxUpdateId > offset) {
-                prefs.edit().putLong(KEY_LAST_UPDATE_ID, maxUpdateId).apply()
-            }
-        }
-        val currErr = _state.value.errorMessage
-        val shouldClearPollingError = currErr != null && (
-            currErr.startsWith("Немає зв'язку") ||
-                currErr.startsWith("Помилка Telegram getUpdates") ||
-                currErr.startsWith("Конфлікт getUpdates") ||
-                currErr.startsWith("Виявлено webhook") ||
-                currErr.startsWith("Забагато запитів") ||
-                currErr.startsWith("Помилка опитування бота")
+            nextPollDelayMs = 3_000L
+            val currErr = _state.value.errorMessage
+            val shouldClearPollingError = currErr != null && (
+                currErr.startsWith("Немає зв'язку") ||
+                    currErr.startsWith("Помилка Telegram getUpdates") ||
+                    currErr.startsWith("Конфлікт getUpdates") ||
+                    currErr.startsWith("Виявлено webhook") ||
+                    currErr.startsWith("Забагато запитів") ||
+                    currErr.startsWith("Помилка опитування бота")
+                )
+            _state.value = _state.value.copy(
+                lastPollMillis = System.currentTimeMillis(),
+                errorMessage = if (shouldClearPollingError) null else currErr
             )
-        _state.value = _state.value.copy(
-            lastPollMillis = System.currentTimeMillis(),
-            errorMessage = if (shouldClearPollingError) null else currErr
-        )
+        } finally {
+            pollMutex.unlock()
+        }
     }
 
     private suspend fun handleCallbackQuery(token: String, callback: JsonObject) {
@@ -596,7 +638,9 @@ class ChannelBroadcastBotManager private constructor(context: Context) {
         val chatId = callback["message"]?.jsonObject?.get("chat")?.jsonObject?.get("id")?.jsonPrimitive?.longOrNull
             ?: fromId
 
-        if (cbId.isNotBlank()) answerCallbackQuery(token, cbId)
+        if (cbId.isNotBlank()) {
+            scope.launch { answerCallbackQuery(token, cbId) }
+        }
 
         val pinnedAdminId = _state.value.adminTelegramUserId
         val isOwner = ChannelSubscriptionLogic.isAuthorizedBotAdmin(
@@ -615,10 +659,14 @@ class ChannelBroadcastBotManager private constructor(context: Context) {
                 adminWizardByChat.remove(chatId)
                 sendAdminPanel(token, chatId)
             }
-            data == "panel:list" -> sendRawMessage(token, chatId, executeOwnerCommand(AdminBotCommand.ListAll), buildBackToPanelMarkup())
+            data == "panel:list" -> sendAllChannelsPanel(token, chatId)
             data == "panel:extend_menu" -> sendChannelPicker(token, chatId, "Оберіть канал для +30 днів:", "act:ext30:")
             data == "panel:block_menu" -> sendChannelPicker(token, chatId, "Оберіть канал для блокування/розблокування:", "act:blk:")
             data == "panel:del_menu" -> sendChannelPicker(token, chatId, "Оберіть канал для видалення:", "act:del:")
+            data.startsWith("act:info:") -> {
+                val id = data.removePrefix("act:info:")
+                sendChannelInfoCard(token, chatId, id)
+            }
             data.startsWith("act:ext30:") -> {
                 val id = data.removePrefix("act:ext30:")
                 sendRawMessage(token, chatId, executeOwnerCommand(AdminBotCommand.Extend(id, 30)), buildBackToPanelMarkup())
@@ -662,21 +710,151 @@ class ChannelBroadcastBotManager private constructor(context: Context) {
                 val curr = adminWizardByChat.remove(chatId) ?: return
                 finalizeWizardSubscription(token, chatId, curr, "all")
             }
+            else -> sendAdminPanel(token, chatId)
+        }
+    }
+
+    private suspend fun handleMyChatMember(token: String, memberUpdate: JsonObject) {
+        val chat = memberUpdate["chat"]?.jsonObject ?: return
+        if (chat["type"]?.jsonPrimitive?.contentOrNull != "channel") return
+        val chatId = chat["id"]?.jsonPrimitive?.longOrNull ?: return
+        val chatUsername = chat["username"]?.jsonPrimitive?.contentOrNull
+        val chatTitle = chat["title"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val newMember = memberUpdate["new_chat_member"]?.jsonObject ?: return
+        val status = newMember["status"]?.jsonPrimitive?.contentOrNull
+        val canPost = newMember["can_post_messages"]?.jsonPrimitive?.booleanOrNull
+        val access = ChannelSubscriptionLogic.evaluateBotChannelMemberStatus(status, canPost)
+
+        val subs = _state.value.subscriptions
+        val existingBound = subs.firstOrNull { it.boundChatId == chatId }
+        val lowerUsername = chatUsername?.trim()?.removePrefix("@")?.lowercase(Locale.ROOT).orEmpty()
+
+        if (access == ChannelAccessStatus.NOT_ADMIN) {
+            if (existingBound != null) {
+                updateSubscriptionsLocked(
+                    transform = { list ->
+                        list.map { if (it.id == existingBound.id) it.copy(botAdminVerified = false) else it }
+                    },
+                    statusMsg = "Бот втратив права адміна у ${existingBound.id}"
+                )
+                notifyAdmin(token, "⚠️ Бота видалено з адмінів каналу ${existingBound.id} (${chatTitle.ifBlank { existingBound.expectedLink }}).")
+            }
+            return
+        }
+
+        // If already bound to this channel, update verification state and confirm activation if newly granted post right.
+        if (existingBound != null) {
+            val wasVerified = existingBound.botAdminVerified
+            val nowVerified = access == ChannelAccessStatus.READY
+            updateSubscriptionsLocked(
+                transform = { list ->
+                    list.map {
+                        if (it.id == existingBound.id) {
+                            it.copy(botAdminVerified = nowVerified, boundTitle = chatTitle.ifBlank { it.boundTitle })
+                        } else it
+                    }
+                },
+                statusMsg = if (nowVerified) "Канал ${existingBound.id} активовано" else "У каналі ${existingBound.id} немає права публікації"
+            )
+            if (nowVerified && !wasVerified) {
+                val clientChatId = pendingClientBindByChat.entries.firstOrNull { it.value == existingBound.id }?.key
+                if (clientChatId != null) pendingClientBindByChat.remove(clientChatId)
+                sendChannelActivatedMessages(
+                    token = token,
+                    sub = existingBound.copy(boundChatId = chatId, boundTitle = chatTitle.ifBlank { existingBound.boundTitle }, botAdminVerified = true),
+                    channelChatId = chatId,
+                    clientChatId = clientChatId
+                )
+            } else if (!nowVerified) {
+                notifyAdmin(token, "⚠️ Бот у каналі ${existingBound.id} (${chatTitle.ifBlank { existingBound.expectedLink }}) без права «Публікувати повідомлення».")
+            }
+            return
+        }
+
+        // Try matching a pending /start <ID> session or an unbound subscription with the exact @username.
+        val pendingEntry = pendingClientBindByChat.entries.firstOrNull { (_, subId) ->
+            val candidate = subs.firstOrNull { it.id == subId && it.boundChatId == null } ?: return@firstOrNull false
+            ChannelSubscriptionLogic.isValidChannelBindMatch(candidate, chatId, chatUsername) == BindValidationResult.ALLOWED
+        }
+        val matchedSub = pendingEntry?.let { entry -> subs.firstOrNull { it.id == entry.value } }
+            ?: if (lowerUsername.isNotBlank()) {
+                subs.firstOrNull {
+                    it.boundChatId == null &&
+                        it.expectedUsername.equals(lowerUsername, ignoreCase = true) &&
+                        ChannelSubscriptionLogic.isValidChannelBindMatch(it, chatId, chatUsername) == BindValidationResult.ALLOWED
+                }
+            } else null
+
+        if (matchedSub == null) return
+        val clientChatId = pendingEntry?.key
+
+        if (access == ChannelAccessStatus.MISSING_POST_RIGHT) {
+            val warn = "⚠️ Бот доданий у канал ${matchedSub.id} (${chatTitle.ifBlank { matchedSub.expectedLink }}), але немає права «Публікувати повідомлення». Увімкніть це право в налаштуваннях адмінів каналу."
+            if (clientChatId != null) sendRawMessage(token, clientChatId, warn)
+            notifyAdmin(token, warn)
+            return
+        }
+
+        val (reply, success) = processBindCommand(
+            rawId = matchedSub.id,
+            chatId = chatId,
+            chatUsername = chatUsername,
+            chatTitle = chatTitle,
+            token = token,
+            notifyClientChatId = clientChatId,
+            preVerifiedAccess = access
+        )
+        if (success && clientChatId != null) {
+            pendingClientBindByChat.remove(clientChatId)
+        } else if (!success && clientChatId != null) {
+            sendRawMessage(token, clientChatId, reply)
         }
     }
 
     private suspend fun handleChannelPost(token: String, post: JsonObject) {
-        val text = post["text"]?.jsonPrimitive?.contentOrNull
-            ?: post["caption"]?.jsonPrimitive?.contentOrNull
-            ?: return
-        val cmd = ChannelSubscriptionLogic.parseAdminCommand(text)
-        if (cmd !is AdminBotCommand.Bind) return
         val chat = post["chat"]?.jsonObject ?: return
         val chatId = chat["id"]?.jsonPrimitive?.longOrNull ?: return
         val chatUsername = chat["username"]?.jsonPrimitive?.contentOrNull
         val chatTitle = chat["title"]?.jsonPrimitive?.contentOrNull.orEmpty()
-        val (reply, _) = processBindCommand(cmd.id, chatId, chatUsername, chatTitle)
-        sendRawMessage(token, chatId, reply)
+        val text = post["text"]?.jsonPrimitive?.contentOrNull
+            ?: post["caption"]?.jsonPrimitive?.contentOrNull
+            ?: ""
+
+        // Track live channel reading for already-bound subscriptions.
+        val boundSub = _state.value.subscriptions.firstOrNull { it.boundChatId == chatId }
+        if (boundSub != null) {
+            val now = System.currentTimeMillis()
+            val snippet = text.replace(Regex("\\s+"), " ").trim().take(80)
+            updateSubscriptionsLocked(
+                transform = { list ->
+                    list.map { item ->
+                        if (item.id == boundSub.id) {
+                            item.copy(
+                                boundTitle = chatTitle.ifBlank { item.boundTitle },
+                                botAdminVerified = true,
+                                lastReadAtMillis = now,
+                                lastReadSnippet = snippet.ifBlank { item.lastReadSnippet }
+                            )
+                        } else item
+                    }
+                }
+            )
+        }
+
+        if (text.isBlank()) return
+        val cmd = ChannelSubscriptionLogic.parseAdminCommand(text)
+        if (cmd !is AdminBotCommand.Bind) return
+        val (reply, success) = processBindCommand(
+            rawId = cmd.id,
+            chatId = chatId,
+            chatUsername = chatUsername,
+            chatTitle = chatTitle,
+            token = token,
+            notifyClientChatId = null
+        )
+        if (!success) {
+            sendRawMessage(token, chatId, reply)
+        }
     }
 
     private suspend fun handlePrivateMessage(token: String, message: JsonObject) {
@@ -701,9 +879,19 @@ class ChannelBroadcastBotManager private constructor(context: Context) {
                 val fId = forwardChat["id"]?.jsonPrimitive?.longOrNull ?: return
                 val fUser = forwardChat["username"]?.jsonPrimitive?.contentOrNull
                 val fTitle = forwardChat["title"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                val (reply, success) = processBindCommand(targetId, fId, fUser, fTitle)
-                if (success) pendingClientBindByChat.remove(senderChatId)
-                sendRawMessage(token, senderChatId, reply)
+                val (reply, success) = processBindCommand(
+                    rawId = targetId,
+                    chatId = fId,
+                    chatUsername = fUser,
+                    chatTitle = fTitle,
+                    token = token,
+                    notifyClientChatId = senderChatId
+                )
+                if (success) {
+                    pendingClientBindByChat.remove(senderChatId)
+                } else {
+                    sendRawMessage(token, senderChatId, reply)
+                }
                 return
             }
         }
@@ -761,8 +949,13 @@ class ChannelBroadcastBotManager private constructor(context: Context) {
             return
         }
 
+        if (cmd is AdminBotCommand.ListAll) {
+            sendAllChannelsPanel(token, senderChatId)
+            return
+        }
+
         val reply = executeOwnerCommand(cmd)
-        sendRawMessage(token, senderChatId, reply, if (cmd is AdminBotCommand.ListAll) buildBackToPanelMarkup() else null)
+        sendRawMessage(token, senderChatId, reply)
     }
 
     private fun handleClientStartWithId(token: String, chatId: Long, rawId: String) {
@@ -855,9 +1048,9 @@ class ChannelBroadcastBotManager private constructor(context: Context) {
     ) {
         when (wizard.step) {
             AdminWizardStep.WAIT_ID -> {
-                val cleanId = text.uppercase(Locale.ROOT).replace(Regex("[^A-Z0-9_-]"), "")
+                val cleanId = sanitizeCustomId(text)
                 if (cleanId.length < 3) {
-                    sendRawMessage(token, chatId, "ID занадто короткий (мінімум 3 символи). Спробуйте ще раз:", buildCancelMarkup())
+                    sendRawMessage(token, chatId, "ID занадто короткий (мінімум 3 латинські символи/цифри). Спробуйте ще раз:", buildCancelMarkup())
                     return
                 }
                 if (_state.value.subscriptions.any { it.id == cleanId }) {
@@ -1021,6 +1214,120 @@ class ChannelBroadcastBotManager private constructor(context: Context) {
         sendRawMessage(token, chatId, text, markup)
     }
 
+    private suspend fun sendAllChannelsPanel(token: String, chatId: Long) {
+        val subs = _state.value.subscriptions
+        if (subs.isEmpty()) {
+            val emptyMarkup = buildJsonObject {
+                put(
+                    "inline_keyboard",
+                    buildJsonArray {
+                        add(buildJsonArray {
+                            addJsonObject { put("text", "➕ Додати канал"); put("callback_data", "wiz:start") }
+                        })
+                        add(buildJsonArray {
+                            addJsonObject { put("text", "⬅️ Панель керування"); put("callback_data", "panel:home") }
+                        })
+                    }
+                )
+            }
+            sendRawMessage(
+                token,
+                chatId,
+                "📋 Усі канали (0)\n\nСписок порожній. Натисніть «➕ Додати канал», щоб активувати першу підписку.",
+                emptyMarkup
+            )
+            return
+        }
+        val now = System.currentTimeMillis()
+        val summary = executeOwnerCommand(AdminBotCommand.ListAll)
+        val markup = buildJsonObject {
+            put(
+                "inline_keyboard",
+                buildJsonArray {
+                    subs.take(20).forEach { sub ->
+                        val cbData = "act:info:${sub.id}"
+                        if (cbData.toByteArray(Charsets.UTF_8).size > 64) return@forEach
+                        val emoji = formatStatusEmoji(ChannelSubscriptionLogic.subscriptionStatus(sub, now))
+                        val days = ChannelSubscriptionLogic.remainingDays(sub, now)
+                        val labelName = sub.channelName.ifBlank { sub.expectedLink }.take(22)
+                        add(buildJsonArray {
+                            addJsonObject {
+                                put("text", "$emoji $labelName (${days}д)")
+                                put("callback_data", cbData)
+                            }
+                        })
+                    }
+                    add(buildJsonArray {
+                        addJsonObject { put("text", "➕ Додати канал"); put("callback_data", "wiz:start") }
+                        addJsonObject { put("text", "⬅️ Панель"); put("callback_data", "panel:home") }
+                    })
+                }
+            )
+        }
+        sendRawMessage(token, chatId, "$summary\n\nНатисніть на канал нижче для керування:", markup)
+    }
+
+    private fun sendChannelInfoCard(token: String, chatId: Long, rawId: String) {
+        val cleanId = rawId.trim().uppercase(Locale.ROOT)
+        val sub = _state.value.subscriptions.firstOrNull { it.id == cleanId }
+        if (sub == null) {
+            sendRawMessage(token, chatId, "❌ ID $cleanId не знайдено.", buildBackToPanelMarkup())
+            return
+        }
+        val now = System.currentTimeMillis()
+        val st = formatStatusEmoji(ChannelSubscriptionLogic.subscriptionStatus(sub, now))
+        val days = ChannelSubscriptionLogic.remainingDays(sub, now)
+        val titleLine = if (sub.channelName.isNotBlank()) "Назва: ${sub.channelName}\n" else ""
+        val botUser = _state.value.botUsername.trim().removePrefix("@")
+        val startLine = if (botUser.isNotBlank()) "https://t.me/$botUser?start=${sub.id}" else "/start ${sub.id}"
+        val accessLine = when {
+            sub.boundChatId == null -> "Статус: очікує підключення"
+            sub.botAdminVerified -> "Статус: ✅ активовано (читає канал)"
+            else -> "Статус: ⚠️ перевірте права адміна"
+        }
+        val readLine = if (sub.lastReadAtMillis > 0L) {
+            "Останнє читання: ${formatDateTime(sub.lastReadAtMillis)}\n"
+        } else ""
+        val text = "$st ${sub.id}\n" +
+            "${titleLine}Посилання: ${sub.expectedLink}\n" +
+            "Прив'язаний chat_id: ${sub.boundChatId ?: "очікує /start"}\n" +
+            "$accessLine\n$readLine" +
+            "Регіони: ${ChannelSubscriptionLogic.formatRegionsSummary(sub)}\n" +
+            "До: ${formatDate(sub.expiresAtMillis)} ($days дн.)\n" +
+            "Надіслано: ${sub.sentCount}\n\n" +
+            "Для клієнта: /start ${sub.id}\n$startLine"
+
+        val extData = "act:ext30:${sub.id}"
+        val blkData = "act:blk:${sub.id}"
+        val delData = "act:del:${sub.id}"
+        val markup = buildJsonObject {
+            put(
+                "inline_keyboard",
+                buildJsonArray {
+                    if (extData.toByteArray(Charsets.UTF_8).size <= 64 && blkData.toByteArray(Charsets.UTF_8).size <= 64) {
+                        add(buildJsonArray {
+                            addJsonObject { put("text", "⏳ +30 дн."); put("callback_data", extData) }
+                            addJsonObject {
+                                put("text", if (sub.blocked) "🟢 Розбл." else "⛔ Блок")
+                                put("callback_data", blkData)
+                            }
+                        })
+                    }
+                    if (delData.toByteArray(Charsets.UTF_8).size <= 64) {
+                        add(buildJsonArray {
+                            addJsonObject { put("text", "🗑 Видалити"); put("callback_data", delData) }
+                        })
+                    }
+                    add(buildJsonArray {
+                        addJsonObject { put("text", "⬅️ Усі канали"); put("callback_data", "panel:list") }
+                        addJsonObject { put("text", "🏠 Панель"); put("callback_data", "panel:home") }
+                    })
+                }
+            )
+        }
+        sendRawMessage(token, chatId, text, markup)
+    }
+
     private fun sendChannelPicker(token: String, chatId: Long, title: String, callbackPrefix: String) {
         val subs = _state.value.subscriptions
         if (subs.isEmpty()) {
@@ -1033,12 +1340,14 @@ class ChannelBroadcastBotManager private constructor(context: Context) {
                 "inline_keyboard",
                 buildJsonArray {
                     subs.take(20).forEach { sub ->
+                        val cbData = "$callbackPrefix${sub.id}"
+                        if (cbData.toByteArray(Charsets.UTF_8).size > 64) return@forEach
                         val emoji = formatStatusEmoji(ChannelSubscriptionLogic.subscriptionStatus(sub, now))
                         val labelName = sub.channelName.ifBlank { sub.expectedLink }.take(20)
                         add(buildJsonArray {
                             addJsonObject {
                                 put("text", "$emoji ${sub.id} • $labelName")
-                                put("callback_data", "$callbackPrefix${sub.id}")
+                                put("callback_data", cbData)
                             }
                         })
                     }
@@ -1082,11 +1391,80 @@ class ChannelBroadcastBotManager private constructor(context: Context) {
         runCatching { httpClient.newCall(req).execute().close() }
     }
 
+    private fun resolveBotNumericId(token: String): Long {
+        prefs.getString(KEY_BOT_NUMERIC_ID, "").orEmpty().toLongOrNull()?.takeIf { it > 0L }?.let { return it }
+        val prefix = token.substringBefore(":").toLongOrNull()?.takeIf { it > 0L }
+        if (prefix != null) {
+            prefs.edit().putString(KEY_BOT_NUMERIC_ID, prefix.toString()).apply()
+            return prefix
+        }
+        return 0L
+    }
+
+    private fun checkBotChannelAccess(token: String, chatId: Long): ChannelAccessStatus {
+        val botId = resolveBotNumericId(token)
+        if (botId <= 0L) return ChannelAccessStatus.READY
+        val req = Request.Builder()
+            .url("https://api.telegram.org/bot$token/getChatMember?chat_id=$chatId&user_id=$botId")
+            .get()
+            .build()
+        return runCatching {
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use ChannelAccessStatus.NOT_ADMIN
+                val body = resp.body?.string().orEmpty()
+                val member = json.parseToJsonElement(body).jsonObject["result"]?.jsonObject ?: return@use ChannelAccessStatus.NOT_ADMIN
+                val status = member["status"]?.jsonPrimitive?.contentOrNull
+                val canPost = member["can_post_messages"]?.jsonPrimitive?.booleanOrNull
+                ChannelSubscriptionLogic.evaluateBotChannelMemberStatus(status, canPost)
+            }
+        }.getOrDefault(ChannelAccessStatus.NOT_ADMIN)
+    }
+
+    private fun notifyAdmin(token: String, text: String) {
+        val adminChatId = _state.value.adminTelegramUserId
+        if (adminChatId > 0L) {
+            sendRawMessage(token, adminChatId, text)
+        }
+    }
+
+    private fun buildActivationMessage(sub: ChannelSubscription): String {
+        val days = ChannelSubscriptionLogic.remainingDays(sub)
+        val regions = ChannelSubscriptionLogic.formatRegionsSummary(sub)
+        val titleLine = if (sub.channelName.isNotBlank()) "Назва: ${sub.channelName}\n" else ""
+        return "✅ Канал активовано!\n" +
+            "ID: ${sub.id}\n" +
+            titleLine +
+            "Регіони: $regions\n" +
+            "Статус: бот бачить канал і має право публікувати тривоги\n" +
+            "Активно до: ${formatDate(sub.expiresAtMillis)} ($days дн.)"
+    }
+
+    private fun sendChannelActivatedMessages(
+        token: String,
+        sub: ChannelSubscription,
+        channelChatId: Long,
+        clientChatId: Long?
+    ): String {
+        val text = buildActivationMessage(sub)
+        val postedToChannel = sendRawMessage(token, channelChatId, text)
+        if (clientChatId != null && clientChatId != channelChatId) {
+            sendRawMessage(token, clientChatId, text)
+        }
+        val adminChatId = _state.value.adminTelegramUserId
+        if (adminChatId > 0L && adminChatId != clientChatId && adminChatId != channelChatId) {
+            sendRawMessage(token, adminChatId, "🔔 Нове підключення!\n$text")
+        }
+        return if (postedToChannel) text else "$text\n(Перевірте право «Публікувати повідомлення» у боті)"
+    }
+
     private suspend fun processBindCommand(
         rawId: String,
         chatId: Long,
         chatUsername: String?,
-        chatTitle: String
+        chatTitle: String,
+        token: String,
+        notifyClientChatId: Long?,
+        preVerifiedAccess: ChannelAccessStatus? = null
     ): Pair<String, Boolean> {
         val cleanId = rawId.trim().uppercase(Locale.ROOT)
         val sub = _state.value.subscriptions.firstOrNull { it.id == cleanId }
@@ -1099,23 +1477,31 @@ class ChannelBroadcastBotManager private constructor(context: Context) {
             BindValidationResult.REJECTED_LINK_MISMATCH ->
                 "⛔ Посилання цього каналу не збігається з вказаним для $cleanId (${sub.expectedLink})." to false
             BindValidationResult.ALLOWED -> {
+                val access = preVerifiedAccess ?: checkBotChannelAccess(token, chatId)
+                if (access == ChannelAccessStatus.NOT_ADMIN) {
+                    return "⚠️ Спочатку додайте цього бота адміністратором у канал «${chatTitle.ifBlank { sub.expectedLink }}» (з правом публікувати повідомлення), а потім повторіть спробу." to false
+                }
+                if (access == ChannelAccessStatus.MISSING_POST_RIGHT) {
+                    return "⚠️ Бот вже у каналі «${chatTitle.ifBlank { sub.expectedLink }}», але увімкніть право «Публікувати повідомлення» в налаштуваннях адмінів каналу." to false
+                }
+                val activatedSub = sub.copy(
+                    boundChatId = chatId,
+                    boundTitle = chatTitle.ifBlank { sub.boundTitle },
+                    botAdminVerified = true
+                )
                 updateSubscriptionsLocked(
                     transform = { list ->
-                        list.map { item ->
-                            if (item.id == cleanId) {
-                                item.copy(
-                                    boundChatId = chatId,
-                                    boundTitle = chatTitle.ifBlank { item.boundTitle }
-                                )
-                            } else item
-                        }
+                        list.map { item -> if (item.id == cleanId) activatedSub else item }
                     },
-                    statusMsg = "Канал ${chatTitle.ifBlank { chatId.toString() }} прив'язано до $cleanId"
+                    statusMsg = "Канал активовано: ${chatTitle.ifBlank { chatId.toString() }} ($cleanId)"
                 )
-                val days = ChannelSubscriptionLogic.remainingDays(sub)
-                val regions = ChannelSubscriptionLogic.formatRegionsSummary(sub)
-                val titleLine = if (sub.channelName.isNotBlank()) "Назва: ${sub.channelName}\n" else ""
-                "✅ Канал успішно підключено до $cleanId!\n${titleLine}Регіони: $regions\nАктивно ще: $days дн." to true
+                val msg = sendChannelActivatedMessages(
+                    token = token,
+                    sub = activatedSub,
+                    channelChatId = chatId,
+                    clientChatId = notifyClientChatId
+                )
+                msg to true
             }
         }
     }
@@ -1176,16 +1562,23 @@ class ChannelBroadcastBotManager private constructor(context: Context) {
             AdminBotCommand.ListAll -> {
                 val subs = _state.value.subscriptions
                 if (subs.isEmpty()) return "Список порожній. Натисніть «➕ Додати канал» у панелі (/panel)."
-                buildString {
-                    appendLine("Канали (${subs.size}):")
-                    subs.take(35).forEach { sub ->
-                        val emoji = formatStatusEmoji(ChannelSubscriptionLogic.subscriptionStatus(sub, now))
-                        val days = ChannelSubscriptionLogic.remainingDays(sub, now)
-                        val bindMark = if (sub.boundChatId != null) "✓" else "очік."
-                        val label = sub.channelName.ifBlank { sub.expectedLink }
-                        appendLine("$emoji ${sub.id} • $label • ${days}д • $bindMark")
-                    }
-                }.trim()
+                val sb = StringBuilder()
+                sb.appendLine("Канали (${subs.size}):")
+                var shown = 0
+                for (sub in subs) {
+                    val emoji = formatStatusEmoji(ChannelSubscriptionLogic.subscriptionStatus(sub, now))
+                    val days = ChannelSubscriptionLogic.remainingDays(sub, now)
+                    val bindMark = if (sub.boundChatId != null) "✓" else "очік."
+                    val label = sub.channelName.ifBlank { sub.expectedLink }.take(40)
+                    val line = "$emoji ${sub.id} • $label • ${days}д • $bindMark\n"
+                    if (sb.length + line.length > 3800) break
+                    sb.append(line)
+                    shown++
+                }
+                if (shown < subs.size) {
+                    sb.append("…та ще ${subs.size - shown}")
+                }
+                sb.toString().trim()
             }
             is AdminBotCommand.StartWithId -> "Для клієнта: відкрити бота та надіслати /start ${cmd.id}"
             AdminBotCommand.Panel -> "Відкрийте панель: /panel"
@@ -1298,9 +1691,14 @@ class ChannelBroadcastBotManager private constructor(context: Context) {
             .build()
         return runCatching {
             httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful && (resp.code == 400 || resp.code == 403)) {
+                if (!resp.isSuccessful) {
+                    val errBody = runCatching { resp.body?.string().orEmpty() }.getOrDefault("")
+                    val desc = runCatching {
+                        json.parseToJsonElement(errBody).jsonObject["description"]?.jsonPrimitive?.contentOrNull
+                    }.getOrNull()?.replace(token, "***").orEmpty()
+                    val reason = if (desc.isNotBlank()) " — $desc" else " (перевірте права адміна бота)"
                     _state.value = _state.value.copy(
-                        errorMessage = "Telegram HTTP ${resp.code} для chat_id $chatId (перевірте права адміна бота)"
+                        errorMessage = "Telegram HTTP ${resp.code} для chat_id $chatId$reason"
                     )
                 }
                 resp.isSuccessful
@@ -1317,6 +1715,9 @@ class ChannelBroadcastBotManager private constructor(context: Context) {
 
     private fun formatDate(millis: Long): String =
         SimpleDateFormat("dd.MM.yyyy", Locale.US).format(Date(millis))
+
+    private fun formatDateTime(millis: Long): String =
+        SimpleDateFormat("dd.MM HH:mm", Locale.US).format(Date(millis))
 
     companion object {
         private const val PREFS_NAME = "abk_channel_broadcast_bot"
@@ -1335,6 +1736,9 @@ class ChannelBroadcastBotManager private constructor(context: Context) {
         private val TOKEN_REGEX = Regex("""^\d{6,15}:[A-Za-z0-9_-]{25,80}$""")
 
         fun sanitizeTokenInput(raw: String): String = raw.trim().trim('"', '\'').trim()
+
+        fun sanitizeCustomId(raw: String): String =
+            raw.trim().uppercase(Locale.ROOT).replace(Regex("[^A-Z0-9_-]"), "").take(24)
 
         fun isValidBotToken(token: String): Boolean = TOKEN_REGEX.matches(sanitizeTokenInput(token))
 

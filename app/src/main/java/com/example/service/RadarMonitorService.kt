@@ -50,30 +50,42 @@ class RadarMonitorService : Service() {
         coordinator.alertEngine.ensureNotificationChannels()
         startForeground(NOTIFICATION_ID, buildStatusNotification("Моніторинг каналів та тривог у реальному часі"))
         coordinator.airAlertController.triggerImmediatePoll("service_start")
-        com.example.data.telegram.ChannelBroadcastBotManager.getInstance(this).startPollingIfEnabled()
+        val channelBot = com.example.data.telegram.ChannelBroadcastBotManager.getInstance(this)
+        channelBot.startPollingIfEnabled()
 
         if (pollingJob?.isActive != true) {
             pollingJob = serviceScope.launch {
                 coordinator.repository.ensureInitialized()
                 while (isActive) {
                     val settings = runCatching { coordinator.repository.settingsFlow.first() }.getOrNull()
-                    if (settings != null && !settings.alerts.backgroundMonitoringEnabled) {
+                    val bgEnabled = settings?.alerts?.backgroundMonitoringEnabled == true
+                    val botAliveNeeded = channelBot.shouldKeepServiceAlive()
+                    if (settings != null && !bgEnabled && !botAliveNeeded) {
                         stopSelf()
                         break
+                    }
+                    if (botAliveNeeded) {
+                        channelBot.startPollingIfEnabled()
                     }
                     val intervalSec = (settings?.refreshIntervalSeconds ?: 3).let {
                         if (it <= 0) 3 else it.coerceAtLeast(2)
                     }
                     val summary = runCatching { coordinator.performSync() }.getOrNull()
-                    if (summary != null) {
-                        val activeAlertsCount = coordinator.airAlertController.alerts.value.values.count { it.active }
-                        val notifText = if (summary.onlineChannels > 0 || activeAlertsCount > 0) {
-                            "Онлайн: ${summary.onlineChannels}/${summary.totalChannels} кан. • Тривог: $activeAlertsCount"
-                        } else {
+                    val activeAlertsCount = coordinator.airAlertController.alerts.value.values.count { it.active }
+                    val botSuffix = if (botAliveNeeded) {
+                        val activeSubs = channelBot.state.value.subscriptions.count { !it.blocked && it.boundChatId != null }
+                        " • Бот: $activeSubs кан."
+                    } else ""
+                    val notifText = when {
+                        summary != null && (summary.onlineChannels > 0 || activeAlertsCount > 0) ->
+                            "Онлайн: ${summary.onlineChannels}/${summary.totalChannels} • Тривог: $activeAlertsCount$botSuffix"
+                        botAliveNeeded ->
+                            "Бот активний 24/7$botSuffix • Тривог: $activeAlertsCount"
+                        summary != null ->
                             "Очікування з'єднання • авто-повтор"
-                        }
-                        updateNotification(notifText)
+                        else -> null
                     }
+                    if (notifText != null) updateNotification(notifText)
                     delay(intervalSec * 1000L)
                 }
             }
