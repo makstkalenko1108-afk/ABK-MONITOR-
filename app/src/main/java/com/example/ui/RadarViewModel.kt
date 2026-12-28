@@ -271,6 +271,10 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     val telegramSyncState: StateFlow<com.example.data.telegram.TelegramBotSyncState> =
         telegramSyncManager.state
 
+    private val channelBroadcastBot = com.example.data.telegram.ChannelBroadcastBotManager.getInstance(application)
+    val channelBroadcastBotState: StateFlow<com.example.data.telegram.ChannelBroadcastBotState> =
+        channelBroadcastBot.state
+
     companion object {
         const val CURRENT_CHANGELOG_VERSION = 3
     }
@@ -2292,6 +2296,109 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     fun disconnectTelegramBot(clearToken: Boolean = true) {
         telegramSyncManager.disconnect(clearToken)
         showBanner("Telegram-бота відв'язано")
+    }
+
+    fun connectChannelBroadcastBotToken(token: String) {
+        viewModelScope.launch {
+            val res = channelBroadcastBot.validateAndSaveToken(token)
+            res.onSuccess { info ->
+                showBanner("Бот розсилки @${info.username} підключено")
+            }.onFailure { err ->
+                showBanner(err.message ?: "Не вдалося підключити бота розсилки")
+            }
+        }
+    }
+
+    fun disconnectChannelBroadcastBot() {
+        channelBroadcastBot.disconnect(clearToken = true)
+        showBanner("Бот розсилки відключено")
+    }
+
+    fun saveChannelBotAdminUserId(userId: Long) {
+        channelBroadcastBot.setAdminTelegramUserId(userId)
+        showBanner("ID власника збережено: $userId")
+    }
+
+    fun detectChannelBotAdminUserId() {
+        viewModelScope.launch {
+            channelBroadcastBot.detectAdminUserIdFromUpdates()
+                .onSuccess { showBanner("Визначено ID власника: $it") }
+                .onFailure { showBanner(it.message ?: "Не вдалося визначити ID") }
+        }
+    }
+
+    fun setChannelBotAutoBroadcast(enabled: Boolean) {
+        channelBroadcastBot.setAutoBroadcastEnabled(enabled)
+    }
+
+    fun setChannelBotCommandPolling(enabled: Boolean) {
+        channelBroadcastBot.setCommandPollingEnabled(enabled)
+    }
+
+    fun createChannelSubscription(
+        link: String,
+        days: Int,
+        allRegions: Boolean,
+        oblastIds: Set<String>,
+        note: String,
+        customId: String = "",
+        channelName: String = ""
+    ) {
+        viewModelScope.launch {
+            val sub = channelBroadcastBot.createSubscription(
+                rawLink = link,
+                days = days,
+                allRegions = allRegions,
+                selectedOblastIds = oblastIds,
+                note = note,
+                customId = customId.takeIf { it.isNotBlank() },
+                channelName = channelName
+            )
+            showBanner("Видано ID: ${sub.id} (${sub.channelName.ifBlank { sub.expectedLink }})")
+        }
+    }
+
+    fun extendChannelSubscription(id: String, days: Int) {
+        viewModelScope.launch {
+            channelBroadcastBot.extendSubscription(id, days)
+            showBanner("Продовжено $id на +$days дн.")
+        }
+    }
+
+    fun setChannelSubscriptionBlocked(id: String, blocked: Boolean) {
+        viewModelScope.launch {
+            channelBroadcastBot.setBlocked(id, blocked)
+            showBanner(if (blocked) "Заблоковано $id" else "Розблоковано $id")
+        }
+    }
+
+    fun updateChannelSubscriptionLink(id: String, newLink: String, resetChatId: Boolean) {
+        viewModelScope.launch {
+            channelBroadcastBot.updateLink(id, newLink, resetChatId)
+            showBanner("Посилання для $id оновлено")
+        }
+    }
+
+    fun updateChannelSubscriptionRegions(id: String, allRegions: Boolean, oblastIds: Set<String>) {
+        viewModelScope.launch {
+            channelBroadcastBot.updateRegions(id, allRegions, oblastIds, emptySet())
+            showBanner("Регіони для $id оновлено")
+        }
+    }
+
+    fun sendChannelSubscriptionTest(id: String) {
+        viewModelScope.launch {
+            channelBroadcastBot.sendTestMessage(id)
+                .onSuccess { showBanner("Тест надіслано у канал $id") }
+                .onFailure { showBanner(it.message ?: "Помилка відправки тесту") }
+        }
+    }
+
+    fun deleteChannelSubscription(id: String) {
+        viewModelScope.launch {
+            channelBroadcastBot.deleteSubscription(id)
+            showBanner("Підписку $id видалено")
+        }
     }
 
     fun dismissBanner() {

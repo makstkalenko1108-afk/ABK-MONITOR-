@@ -629,6 +629,7 @@ fun SkyRadarApp(
                         }
                         composable<RouteSettings> {
                             val telegramSyncState by viewModel.telegramSyncState.collectAsStateWithLifecycle()
+                            val channelBroadcastBotState by viewModel.channelBroadcastBotState.collectAsStateWithLifecycle()
                             SettingsScreen(
                                 uiState = uiState,
                                 onSetHomeCity = { viewModel.setHomeCity(it) },
@@ -664,6 +665,30 @@ fun SkyRadarApp(
                                 onTelegramImportManualBackup = { viewModel.importTelegramBackupText(it) },
                                 onTelegramTogglePushAlerts = { viewModel.setTelegramPushAlerts(it) },
                                 onTelegramDisconnect = { viewModel.disconnectTelegramBot(it) },
+                                channelBroadcastBotState = channelBroadcastBotState,
+                                onChannelBotConnectToken = { viewModel.connectChannelBroadcastBotToken(it) },
+                                onChannelBotDisconnect = { viewModel.disconnectChannelBroadcastBot() },
+                                onChannelBotSaveAdminId = { viewModel.saveChannelBotAdminUserId(it) },
+                                onChannelBotDetectAdminId = { viewModel.detectChannelBotAdminUserId() },
+                                onChannelBotToggleAutoBroadcast = { viewModel.setChannelBotAutoBroadcast(it) },
+                                onChannelBotToggleCommandPolling = { viewModel.setChannelBotCommandPolling(it) },
+                                onChannelBotCreateSubscription = { customId, channelName, link, days, all, oblasts, note ->
+                                    viewModel.createChannelSubscription(link, days, all, oblasts, note, customId, channelName)
+                                },
+                                onChannelBotExtendSubscription = { id, days ->
+                                    viewModel.extendChannelSubscription(id, days)
+                                },
+                                onChannelBotSetBlocked = { id, blocked ->
+                                    viewModel.setChannelSubscriptionBlocked(id, blocked)
+                                },
+                                onChannelBotUpdateLink = { id, link, resetChat ->
+                                    viewModel.updateChannelSubscriptionLink(id, link, resetChat)
+                                },
+                                onChannelBotUpdateRegions = { id, all, oblasts ->
+                                    viewModel.updateChannelSubscriptionRegions(id, all, oblasts)
+                                },
+                                onChannelBotSendTest = { viewModel.sendChannelSubscriptionTest(it) },
+                                onChannelBotDeleteSubscription = { viewModel.deleteChannelSubscription(it) },
                                 onSetLightAppTheme = { viewModel.setLightAppTheme(it) },
                                 onSetColorblindMode = { viewModel.setColorblindMode(it) },
                                 onSetAnimationQuality = { viewModel.setAnimationQuality(it) },

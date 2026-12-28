@@ -50,6 +50,7 @@ class RadarMonitorService : Service() {
         coordinator.alertEngine.ensureNotificationChannels()
         startForeground(NOTIFICATION_ID, buildStatusNotification("Моніторинг каналів та тривог у реальному часі"))
         coordinator.airAlertController.triggerImmediatePoll("service_start")
+        com.example.data.telegram.ChannelBroadcastBotManager.getInstance(this).startPollingIfEnabled()
 
         if (pollingJob?.isActive != true) {
             pollingJob = serviceScope.launch {

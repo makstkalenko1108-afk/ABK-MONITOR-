@@ -95,6 +95,7 @@ import com.example.data.telegram.TelegramBotSyncState
 import com.example.ui.RadarUiState
 import com.example.ui.auth.isMainAdminNickSpoof
 import com.example.ui.components.HomeLocationPickerSheet
+import com.example.ui.components.ChannelBroadcastBotCard
 import com.example.ui.components.TelegramBotSyncCard
 import com.example.ui.i18n.tr
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -151,6 +152,20 @@ fun SettingsScreen(
     onTelegramImportManualBackup: (String) -> Unit = {},
     onTelegramTogglePushAlerts: (Boolean) -> Unit = {},
     onTelegramDisconnect: (Boolean) -> Unit = {},
+    channelBroadcastBotState: com.example.data.telegram.ChannelBroadcastBotState = com.example.data.telegram.ChannelBroadcastBotState(),
+    onChannelBotConnectToken: (String) -> Unit = {},
+    onChannelBotDisconnect: () -> Unit = {},
+    onChannelBotSaveAdminId: (Long) -> Unit = {},
+    onChannelBotDetectAdminId: () -> Unit = {},
+    onChannelBotToggleAutoBroadcast: (Boolean) -> Unit = {},
+    onChannelBotToggleCommandPolling: (Boolean) -> Unit = {},
+    onChannelBotCreateSubscription: (String, String, String, Int, Boolean, Set<String>, String) -> Unit = { _, _, _, _, _, _, _ -> },
+    onChannelBotExtendSubscription: (String, Int) -> Unit = { _, _ -> },
+    onChannelBotSetBlocked: (String, Boolean) -> Unit = { _, _ -> },
+    onChannelBotUpdateLink: (String, String, Boolean) -> Unit = { _, _, _ -> },
+    onChannelBotUpdateRegions: (String, Boolean, Set<String>) -> Unit = { _, _, _ -> },
+    onChannelBotSendTest: (String) -> Unit = {},
+    onChannelBotDeleteSubscription: (String) -> Unit = {},
     onSetLightAppTheme: (Boolean) -> Unit = {},
     onSetColorblindMode: (Boolean) -> Unit = {},
     onSetAnimationQuality: (com.example.data.model.AnimationQuality) -> Unit = {},
@@ -242,6 +257,23 @@ fun SettingsScreen(
             onImportManualBackup = onTelegramImportManualBackup,
             onTogglePushAlerts = onTelegramTogglePushAlerts,
             onDisconnect = onTelegramDisconnect
+        )
+
+        ChannelBroadcastBotCard(
+            botState = channelBroadcastBotState,
+            onConnectToken = onChannelBotConnectToken,
+            onDisconnect = onChannelBotDisconnect,
+            onSaveAdminUserId = onChannelBotSaveAdminId,
+            onDetectAdminUserId = onChannelBotDetectAdminId,
+            onToggleAutoBroadcast = onChannelBotToggleAutoBroadcast,
+            onToggleCommandPolling = onChannelBotToggleCommandPolling,
+            onCreateSubscription = onChannelBotCreateSubscription,
+            onExtendSubscription = onChannelBotExtendSubscription,
+            onSetBlocked = onChannelBotSetBlocked,
+            onUpdateSubscriptionLink = onChannelBotUpdateLink,
+            onUpdateSubscriptionRegions = onChannelBotUpdateRegions,
+            onSendTest = onChannelBotSendTest,
+            onDeleteSubscription = onChannelBotDeleteSubscription
         )
 
         // 00. Chat Nickname Card (with strict main admin anti-spoofing guard)

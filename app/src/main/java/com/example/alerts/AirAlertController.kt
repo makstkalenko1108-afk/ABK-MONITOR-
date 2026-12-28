@@ -200,6 +200,7 @@ class AirAlertController(
     private val liveAlertsFetcher = LiveAlertsFetcher()
     val soundPlayer = AlertSoundQueuePlayer(appContext)
     private val telegramSyncManager = com.example.data.telegram.TelegramBotSyncManager.getInstance(appContext)
+    private val channelBroadcastBot = com.example.data.telegram.ChannelBroadcastBotManager.getInstance(appContext)
 
     private val cloudRepo: CloudAlertsRepository? = if (isFirebaseConfigured(appContext)) {
         runCatching { CloudAlertsRepository(appContext) }.getOrNull()
@@ -737,6 +738,7 @@ class AirAlertController(
 
         if (hasAlertBaseline) {
             dispatchAudioForTransitions(prevMap, flagged)
+            dispatchChannelBroadcasts(prevMap, flagged)
         } else {
             hasAlertBaseline = true
         }
@@ -1013,6 +1015,53 @@ class AirAlertController(
                         clearKey,
                         "🟢 Відбій повітряної тривоги\nРегіон: ${curr.regionName}"
                     )
+                }
+            }
+        }
+    }
+
+    private fun dispatchChannelBroadcasts(
+        previous: Map<String, ActiveRegionAlertRecord>,
+        current: Map<String, ActiveRegionAlertRecord>
+    ) {
+        if (!channelBroadcastBot.state.value.hasToken || !channelBroadcastBot.state.value.autoBroadcastEnabled) return
+        current.forEach { (key, curr) ->
+            // Skip standing permanent-alert regions unless explicitly switched
+            if (isStandingAlertRegion(key, curr.oblastId)) return@forEach
+            val prev = previous[key]
+            val wasActive = prev?.active == true
+            val escalatedToRed = wasActive && curr.active &&
+                prev?.alertLevel == AirAlertLevel.YELLOW && curr.alertLevel == AirAlertLevel.RED
+            when {
+                (!wasActive && curr.active) || escalatedToRed -> {
+                    val eventKey = if (escalatedToRed) {
+                        "bc_esc_${key}_${curr.receivedAtMillis}"
+                    } else {
+                        "bc_start_${key}_${curr.alertLevel.name}_${curr.startedAtMillis}"
+                    }
+                    scope.launch {
+                        channelBroadcastBot.broadcastAlertTransition(
+                            eventKey = eventKey,
+                            oblastId = curr.oblastId,
+                            raionId = curr.raionId,
+                            regionName = curr.regionName,
+                            isStart = true,
+                            alertLevel = curr.alertLevel
+                        )
+                    }
+                }
+                wasActive && !curr.active -> {
+                    val clearKey = "bc_clear_${key}_${curr.endedAtMillis ?: curr.receivedAtMillis}"
+                    scope.launch {
+                        channelBroadcastBot.broadcastAlertTransition(
+                            eventKey = clearKey,
+                            oblastId = curr.oblastId,
+                            raionId = curr.raionId,
+                            regionName = curr.regionName,
+                            isStart = false,
+                            alertLevel = curr.alertLevel
+                        )
+                    }
                 }
             }
         }
