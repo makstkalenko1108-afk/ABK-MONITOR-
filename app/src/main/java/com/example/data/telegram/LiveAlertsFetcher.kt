@@ -60,10 +60,12 @@ class LiveAlertsFetcher(
         // devs.alerts.in.ua: soft limit 8–10 req/min, hard limit 12 req/min per IP.
         // 7.5s = exactly 8 req/min (stays inside soft limit with zero 429 risk).
         internal const val MIN_ALERTS_IN_UA_INTERVAL_MS = 7_500L
-        // Fast open fallback cadence (used when no token is configured or primary is degraded).
-        internal const val MIN_FALLBACK_INTERVAL_MS = 2_500L
-        // Periodically force a full uncached ubilling fetch so reverse proxies/weak ETags never freeze state.
-        internal const val FALLBACK_CONDITIONAL_MAX_AGE_MS = 10_000L
+        // Balanced open fallback cadence (faster than 4.5s without triggering ubilling rate-limits).
+        internal const val MIN_FALLBACK_INTERVAL_MS = 3_500L
+        // Periodically force a fresh ubilling fetch so reverse proxies/weak ETags never freeze state.
+        internal const val FALLBACK_CONDITIONAL_MAX_AGE_MS = 15_000L
+        // Hold fresh district-level ubilling_raw briefly on a single blip instead of flapping to oblast-only states.
+        internal const val RAW_FALLBACK_GRACE_MS = 12_000L
         internal const val TRANSIENT_PRIMARY_BACKOFF_MS = 12_000L
         private const val AUTH_ERROR_BACKOFF_MS = 120_000L
         private const val MAX_RETRY_AFTER_MS = 300_000L
@@ -562,8 +564,8 @@ class LiveAlertsFetcher(
     private val client = OkHttpClient.Builder()
         .connectionPool(okhttp3.ConnectionPool(4, 5, TimeUnit.MINUTES))
         .connectTimeout(3, TimeUnit.SECONDS)
-        .readTimeout(3_500, TimeUnit.MILLISECONDS)
-        .callTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(5, TimeUnit.SECONDS)
+        .callTimeout(7, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .followRedirects(true)
         .build()
@@ -765,6 +767,21 @@ class LiveAlertsFetcher(
             lastFallbackFull200Millis = finishedAt
             lastFallbackSnapshot = snap
             return@withContext snap
+        }
+
+        // Avoid flapping immediately to oblast-only UBILLING_STATES on a single transient raw blip.
+        if (cachedFb != null &&
+            cachedFb.source == AlertsFeedSource.UBILLING_RAW &&
+            lastFallbackFull200Millis > 0L &&
+            (now - lastFallbackFull200Millis) < RAW_FALLBACK_GRACE_MS
+        ) {
+            lastFallbackFetchMillis = System.currentTimeMillis()
+            return@withContext cachedFb.copy(
+                warning = apiWarning ?: "UkraineAlarm API: короткий збій, повтор…",
+                notModified = true,
+                fromNetwork = false,
+                roundTripMs = rawRtt
+            )
         }
 
         // 3. Fallback: unified oblast-level feed

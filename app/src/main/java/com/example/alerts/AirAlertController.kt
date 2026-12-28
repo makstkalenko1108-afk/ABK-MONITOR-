@@ -110,6 +110,34 @@ class AirAlertController(
         }
 
         /**
+         * Computes a truthful latency metric for an alert entry without ever mistaking the age
+         * of an already-active siren (e.g., 518s old on cold start or after source switching)
+         * for polling delay.
+         */
+        internal fun computeRegionLatencyMs(
+            wasActive: Boolean,
+            wasOblastAlreadyActive: Boolean,
+            hasAlertBaseline: Boolean,
+            sourceSwitched: Boolean,
+            startedAtMillis: Long,
+            nowMillis: Long,
+            existingLatencyMs: Long,
+            lastRoundTripMs: Long
+        ): Long {
+            val ageMs = nowMillis - startedAtMillis
+            val isGenuineFreshTransition = hasAlertBaseline &&
+                !sourceSwitched &&
+                !wasActive &&
+                !wasOblastAlreadyActive &&
+                ageMs in 0L..120_000L
+            return when {
+                isGenuineFreshTransition -> ageMs
+                existingLatencyMs in 1L..120_000L -> existingLatencyMs
+                else -> lastRoundTripMs.coerceAtLeast(0L)
+            }
+        }
+
+        /**
          * Safely merges Firestore /alerts documents into local state without ever allowing an empty
          * or lagging cloud snapshot to wipe live official API-driven air-raid alerts.
          */
@@ -459,6 +487,7 @@ class AirAlertController(
 
         if (apiSnap.fromNetwork && apiSnap.roundTripMs > 0L) {
             lastRoundTripMs = apiSnap.roundTripMs
+            lastMeasuredLatencyMs = apiSnap.roundTripMs
         }
 
         val (sourceChannel, sourceLabel) = when (apiSnap.source) {
@@ -538,7 +567,10 @@ class AirAlertController(
         val changedRecords = mutableListOf<ActiveRegionAlertRecord>()
         val newHistoryEntries = mutableListOf<AlertHistoryEntry>()
         val updatedHistory = _history.value.toMutableList()
-        var freshestLatencyMs = lastMeasuredLatencyMs
+        val isAuthoritativeSource = sourceChannel == "alerts_in_ua"
+        val sourceSwitched = lastReconciledSource != null && lastReconciledSource != sourceChannel
+        val prevActiveOblastIds = prevMap.values.filter { it.active }.map { it.oblastId }.toSet()
+        var freshestTransitionLatencyMs = 0L
 
         apiAlerts.forEach { la ->
             val obId = la.oblastId ?: la.raionId?.let { rid ->
@@ -549,17 +581,29 @@ class AirAlertController(
             val existing = nextMap[key]
             if (existing?.manualOverride == true) return@forEach
             val wasActive = existing?.active == true
-            val lat = if (!wasActive && la.startedAtMillis in (now - 600_000L)..now) {
-                (now - la.startedAtMillis).coerceAtLeast(0L)
-            } else {
-                existing?.latencyMs ?: 0L
+            val wasOblastAlreadyActive = obId in prevActiveOblastIds
+            val lat = computeRegionLatencyMs(
+                wasActive = wasActive,
+                wasOblastAlreadyActive = wasOblastAlreadyActive,
+                hasAlertBaseline = hasAlertBaseline,
+                sourceSwitched = sourceSwitched,
+                startedAtMillis = la.startedAtMillis,
+                nowMillis = now,
+                existingLatencyMs = existing?.latencyMs ?: 0L,
+                lastRoundTripMs = lastRoundTripMs
+            )
+            if (hasAlertBaseline && !sourceSwitched && !wasActive && !wasOblastAlreadyActive &&
+                (now - la.startedAtMillis) in 0L..120_000L
+            ) {
+                freshestTransitionLatencyMs = if (freshestTransitionLatencyMs == 0L) lat
+                else minOf(freshestTransitionLatencyMs, lat)
             }
-            if (!wasActive && lat > 0L) freshestLatencyMs = lat
             val unchanged = existing != null &&
                 wasActive &&
                 existing.alertLevel == la.alertLevel &&
                 existing.sourceChannel == sourceChannel &&
-                existing.regionName == la.regionName
+                existing.regionName == la.regionName &&
+                existing.latencyMs in 0L..120_000L
             val rec = if (unchanged) {
                 existing!!
             } else {
@@ -594,8 +638,6 @@ class AirAlertController(
             if (!wasActive || existing?.alertLevel != la.alertLevel) changedRecords.add(rec)
         }
 
-        val isAuthoritativeSource = sourceChannel == "alerts_in_ua"
-        val sourceSwitched = lastReconciledSource != null && lastReconciledSource != sourceChannel
         if (sourceSwitched) {
             lastSourceSwitchMillis = now
         }
@@ -667,7 +709,9 @@ class AirAlertController(
         if (fromNetwork || lastSuccessfulSyncMillis <= 0L) {
             lastSuccessfulSyncMillis = now
         }
-        lastMeasuredLatencyMs = if (freshestLatencyMs > 0L) freshestLatencyMs else lastRoundTripMs
+        // Always report actual API round-trip latency (or a genuine fresh transition lag <= 120s),
+        // never locking onto an old active alert's age like 518s.
+        lastMeasuredLatencyMs = if (lastRoundTripMs > 0L) lastRoundTripMs else freshestTransitionLatencyMs
 
         val flagged = AlertMessageParser.applyHealthFlags(
             nextMap,

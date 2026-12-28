@@ -11,7 +11,7 @@ class AlertLatencyFixTest {
 
     @Test
     fun fallbackIntervalIsFastWhilePrimaryRespectsSoftLimit() {
-        assertEquals(2_500L, LiveAlertsFetcher.MIN_FALLBACK_INTERVAL_MS)
+        assertEquals(3_500L, LiveAlertsFetcher.MIN_FALLBACK_INTERVAL_MS)
         assertTrue(
             "Fallback interval should be significantly faster than primary",
             LiveAlertsFetcher.MIN_FALLBACK_INTERVAL_MS < LiveAlertsFetcher.MIN_ALERTS_IN_UA_INTERVAL_MS
@@ -126,6 +126,69 @@ class AlertLatencyFixTest {
                 missingLocalAlerts = false,
                 hasExpiredEarly = true,
                 hasPendingClears = false
+            )
+        )
+    }
+
+    @Test
+    fun computeRegionLatencyNeverReportsOldActiveAlertAgeLike518Seconds() {
+        val now = 1_700_000_000_000L
+        val started518sAgo = now - 518_000L
+
+        // Cold start seeing an alert that started 518s ago must report actual RTT, NOT 518s.
+        assertEquals(
+            320L,
+            AirAlertController.computeRegionLatencyMs(
+                wasActive = false,
+                wasOblastAlreadyActive = false,
+                hasAlertBaseline = false,
+                sourceSwitched = false,
+                startedAtMillis = started518sAgo,
+                nowMillis = now,
+                existingLatencyMs = 0L,
+                lastRoundTripMs = 320L
+            )
+        )
+        // Source switch (e.g. UBILLING_RAW -> UBILLING_STATES) seeing a 518s-old oblast alert must report RTT.
+        assertEquals(
+            410L,
+            AirAlertController.computeRegionLatencyMs(
+                wasActive = false,
+                wasOblastAlreadyActive = true,
+                hasAlertBaseline = true,
+                sourceSwitched = true,
+                startedAtMillis = started518sAgo,
+                nowMillis = now,
+                existingLatencyMs = 0L,
+                lastRoundTripMs = 410L
+            )
+        )
+        // Genuine fresh alert transition (4.2s old, baseline present, no source switch) reports 4200ms.
+        assertEquals(
+            4_200L,
+            AirAlertController.computeRegionLatencyMs(
+                wasActive = false,
+                wasOblastAlreadyActive = false,
+                hasAlertBaseline = true,
+                sourceSwitched = false,
+                startedAtMillis = now - 4_200L,
+                nowMillis = now,
+                existingLatencyMs = 0L,
+                lastRoundTripMs = 300L
+            )
+        )
+        // Poisoned legacy cached latency (518s) gets discarded in favor of real RTT.
+        assertEquals(
+            280L,
+            AirAlertController.computeRegionLatencyMs(
+                wasActive = true,
+                wasOblastAlreadyActive = true,
+                hasAlertBaseline = true,
+                sourceSwitched = false,
+                startedAtMillis = started518sAgo,
+                nowMillis = now,
+                existingLatencyMs = 518_000L,
+                lastRoundTripMs = 280L
             )
         )
     }
