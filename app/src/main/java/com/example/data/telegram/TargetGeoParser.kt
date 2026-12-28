@@ -643,6 +643,15 @@ object TargetGeoParser {
     private val shorthandArtemivskRegex = Regex("""(?<![а-яіїєґa-z0-9])артемівськ[а-яіїєґ]*""")
     private val shorthandKrasnoarmiiskRegex = Regex("""(?<![а-яіїєґa-z0-9])красноармійськ[а-яіїєґ]*""")
     private val shorthandNovohradRegex = Regex("""(?<![а-яіїєґa-z0-9])новоград-?волинськ[а-яіїєґ]*""")
+    private val shorthandYuzhnoukrainskRegex = Regex("""(?<![а-яіїєґa-z0-9])южноукраїнськ[а-яіїєґ]*""")
+    private val shorthandPervomaiskyiRegex = Regex("""(?<![а-яіїєґa-z0-9])первомайськ(?:ий|ого|ому|ім)""")
+    private val shorthandNovomoskovskRegex = Regex("""(?<![а-яіїєґa-z0-9])новомосковськ[а-яіїєґ]*""")
+    private val shorthandChervonohradRegex = Regex("""(?<![а-яіїєґa-z0-9])червоноград[а-яіїєґ]*""")
+    private val shorthandYuzhneRegex = Regex("""(?<![а-яіїєґa-z0-9])южн(?:е|ого|ому)""")
+    private val shorthandKryvyiRihRegex = Regex("""(?<![а-яіїєґa-z0-9])кр\.?\s*ріг(?![а-яіїєґa-z0-9])""")
+    private val shorthandZaporizhzhiaRegex = Regex("""(?<![а-яіїєґa-z0-9])зп(?![а-яіїєґa-z0-9])""")
+    private val shorthandKharkivRegex = Regex("""(?<![а-яіїєґa-z0-9])(?:хр|хрк)(?![а-яіїєґa-z0-9])""")
+    private val shorthandOdAfterPrepRegex = Regex("""((?:^|[\s,.;:()])(?:на|над|до|біля|возле|около|курс|курсом|в|у|під|под)\s+)од(?![а-яіїєґa-z0-9])""")
 
     private val decimalCoordRegex = Regex(
         """(?<!\d)(4[4-9]|5[0-2])[.,](\d{3,6})\s*°?\s*[nNсСпП]?\s*[,;/\s]\s*(2[1-9]|3\d|40)[.,](\d{3,6})\s*°?\s*[eEвВсС]?"""
@@ -718,6 +727,15 @@ object TargetGeoParser {
         if (out.contains("артемівськ")) out = shorthandArtemivskRegex.replace(out, "бахмут")
         if (out.contains("красноармійськ")) out = shorthandKrasnoarmiiskRegex.replace(out, "покровськ")
         if (out.contains("новоград")) out = shorthandNovohradRegex.replace(out, "звягель")
+        if (out.contains("южноукраїнськ")) out = shorthandYuzhnoukrainskRegex.replace(out, "південноукраїнськ")
+        if (out.contains("первомайськ")) out = shorthandPervomaiskyiRegex.replace(out, "златопіль")
+        if (out.contains("новомосковськ")) out = shorthandNovomoskovskRegex.replace(out, "самар")
+        if (out.contains("червоноград")) out = shorthandChervonohradRegex.replace(out, "шептицький")
+        if (out.contains("южн")) out = shorthandYuzhneRegex.replace(out, "південне")
+        if (out.contains("кр")) out = shorthandKryvyiRihRegex.replace(out, "кривий ріг")
+        if (out.contains("зп")) out = shorthandZaporizhzhiaRegex.replace(out, "запоріжжя")
+        if (out.contains("хр")) out = shorthandKharkivRegex.replace(out, "харків")
+        if (out.contains("од")) out = shorthandOdAfterPrepRegex.replace(out) { "${it.groupValues[1]}одеса" }
         return out
     }
 
@@ -762,7 +780,11 @@ object TargetGeoParser {
             )
         val quantity = extractQuantity(lower)
         val parsedAltitudeMeters = extractAltitudeMeters(lower)
-        val isFallingNotice = !isTakedownNotice && containsAny(
+        val isNegatedFalling = containsAny(
+            lower,
+            "не падає", "не падает", "не падають", "не падают"
+        )
+        val isFallingNotice = !isTakedownNotice && !isNegatedFalling && containsAny(
             lower,
             "падає", "падает", "падають", "падают", "знижується", "снижается"
         )
@@ -770,7 +792,13 @@ object TargetGeoParser {
             lower,
             "працює ппо", "работает пво", "робота ппо", "відпрацювала ппо", "відпрацювало ппо"
         )
-        val isExplosionOrImpact = containsAny(
+        val isNegatedExplosion = containsAny(
+            lower,
+            "без вибухів", "без взрывов", "без прильотів", "без прилетов",
+            "без влучань", "без попаданий", "вибухів не зафіксовано",
+            "вибухів немає", "вибухів не чути", "взрывов нет", "прильотів немає", "прилетов нет"
+        )
+        val isExplosionOrImpact = !isNegatedExplosion && containsAny(
             lower,
             "вибух", "вибухи", "взрыв", "взрывы", "приліт", "прильот", "прильоти", "прилет",
             "влучання", "попадание"
@@ -1179,7 +1207,8 @@ object TargetGeoParser {
             isDirectionOnlyArrow = dirArrowPair != null,
             isSplitNotice = isSplitNotice,
             isMergeNotice = isMergeNotice,
-            isAdditiveQuantity = additiveQty != null
+            isAdditiveQuantity = additiveQty != null,
+            reportedSpeedKmh = extractReportedSpeedKmh(lower)
         )
     }
 
@@ -1444,12 +1473,27 @@ object TargetGeoParser {
         }
     }
 
+    private val wordPairRegex = Regex("""(?<![а-яіїєґa-z])пар[аиу](?![а-яіїєґa-z])""")
+    private val wordTrioRegex = Regex("""(?<![а-яіїєґa-z])(?:трійк[аиу]|тройк[аиу])(?![а-яіїєґa-z])""")
+    private val wordTwoRegex = Regex("""(?<![а-яіїєґa-z])(?:два|дві|две|двоє|двое)(?![а-яіїєґa-z])""")
+    private val wordThreeRegex = Regex("""(?<![а-яіїєґa-z])(?:три|троє|трое)(?![а-яіїєґa-z])""")
+    private val wordFourRegex = Regex("""(?<![а-яіїєґa-z])(?:чотири|четыре)(?![а-яіїєґa-z])""")
+    private val wordFiveRegex = Regex("""(?<![а-яіїєґa-z])(?:п'ять|пять)(?![а-яіїєґa-z])""")
+    private val wordTenRegex = Regex("""(?<![а-яіїєґa-z])десяток(?![а-яіїєґa-z])""")
+
     private fun extractQuantity(lower: String): Int {
         quantityRegex.find(lower)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let {
             return it.coerceIn(1, 50)
         }
         prefixQtyRegex.find(lower)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let {
             return it.coerceIn(1, 50)
+        }
+        when {
+            wordTenRegex.containsMatchIn(lower) -> return 10
+            wordFiveRegex.containsMatchIn(lower) -> return 5
+            wordFourRegex.containsMatchIn(lower) -> return 4
+            wordTrioRegex.containsMatchIn(lower) || wordThreeRegex.containsMatchIn(lower) -> return 3
+            wordPairRegex.containsMatchIn(lower) || wordTwoRegex.containsMatchIn(lower) -> return 2
         }
         if (containsAny(lower, "група", "группа", "несколько", "кілька", "рой", "десятки")) return 3
         return 1
@@ -1479,14 +1523,14 @@ object TargetGeoParser {
             return deg to "→ ${toCity.nameUk}"
         }
         return when {
-            containsAny(lower, "північно-схід", "северо-восток", "пн-сх", "с-в") -> 45f to "Пн-Сх (45°)"
-            containsAny(lower, "північно-захід", "северо-запад", "пн-зх", "с-з") -> 315f to "Пн-Зх (315°)"
-            containsAny(lower, "південно-схід", "юго-восток", "пд-сх", "ю-в") -> 135f to "Пд-Сх (135°)"
-            containsAny(lower, "південно-захід", "юго-запад", "пд-зх", "ю-з") -> 225f to "Пд-Зх (225°)"
-            containsAny(lower, "на північ", "на север", "північний курс") -> 0f to "Північ (0°)"
-            containsAny(lower, "на схід", "на восток", "східний курс") -> 90f to "Схід (90°)"
-            containsAny(lower, "на південь", "на юг", "південний курс") -> 180f to "Південь (180°)"
-            containsAny(lower, "на захід", "на запад", "західний курс") -> 270f to "Захід (270°)"
+            containsAny(lower, "північно-схід", "северо-восток", "пн-сх", "пн сх", "с-в") -> 45f to "Пн-Сх (45°)"
+            containsAny(lower, "північно-захід", "северо-запад", "пн-зх", "пн зх", "с-з") -> 315f to "Пн-Зх (315°)"
+            containsAny(lower, "південно-схід", "юго-восток", "пд-сх", "пд сх", "ю-в") -> 135f to "Пд-Сх (135°)"
+            containsAny(lower, "південно-захід", "юго-запад", "пд-зх", "пд зх", "ю-з") -> 225f to "Пд-Зх (225°)"
+            containsAny(lower, "на північ", "на север", "північний курс", "курс пн", "севернее") -> 0f to "Північ (0°)"
+            containsAny(lower, "на схід", "на восток", "східний курс", "курс сх", "восточнее") -> 90f to "Схід (90°)"
+            containsAny(lower, "на південь", "на юг", "південний курс", "курс пд", "южнее") -> 180f to "Південь (180°)"
+            containsAny(lower, "на захід", "на запад", "західний курс", "курс зх", "западнее") -> 270f to "Захід (270°)"
             else -> null to null
         }
     }
@@ -1761,12 +1805,18 @@ object TargetGeoParser {
                         TargetRulesEngine.isGeneralBallisticWarningOnly(it.rawText)
                 }
                 val pool = nonWarning.ifEmpty { valid }
-                val nonBallisticCount = pool.count { it.threatType != ThreatType.BALLISTIC }
-                val ballisticCount = pool.count { it.threatType == ThreatType.BALLISTIC }
-                if (nonBallisticCount > 0 && ballisticCount < nonBallisticCount) {
-                    return pool.last { it.threatType != ThreatType.BALLISTIC }.threatType
+                if (pool.size == 1) return pool.first().threatType
+                // Weighted multi-channel consensus prevents a single noisy repost from flipping target type
+                val weightedByType = mutableMapOf<ThreatType, Double>()
+                val newestTs = pool.maxOf { it.timestampMillis }
+                for (obs in pool) {
+                    val chWeight = (channelWeights[obs.channelUsername] ?: 1.0f).toDouble().coerceIn(0.5, 3.0)
+                    val ageMin = ((newestTs - obs.timestampMillis).coerceAtLeast(0L)) / 60_000.0
+                    val recency = (1.0 - ageMin / 25.0).coerceIn(0.45, 1.0)
+                    val specificity = 1.0 + obs.threatType.priority * 0.08
+                    weightedByType[obs.threatType] = (weightedByType[obs.threatType] ?: 0.0) + (chWeight * recency * specificity)
                 }
-                return pool.last().threatType
+                return weightedByType.maxByOrNull { it.value }?.key ?: pool.last().threatType
             }
 
             fun latestHeadingDegrees(): Float? {
@@ -2276,15 +2326,42 @@ object TargetGeoParser {
                     segmentSpeeds.add(rawSpeedKmh.coerceIn(minBound.toDouble(), maxBound.toDouble()))
                 }
             }
-            if (segmentSpeeds.isEmpty()) return defaultSpeed
-            // Median + recency blend resists single delayed Telegram repost spikes
-            val sorted = segmentSpeeds.sorted()
+            if (segmentSpeeds.isEmpty()) {
+                val reported = observations.lastOrNull { obs ->
+                    obs.reportedSpeedKmh != null &&
+                        (nowMillis - obs.timestampMillis) <= 6 * 60_000L
+                }?.reportedSpeedKmh
+                return reported?.coerceIn(minBound, maxBound) ?: defaultSpeed
+            }
+            // Trim single-segment timing outliers when >= 3 segments exist
+            val initialSorted = segmentSpeeds.sorted()
+            val rawMedian = if (initialSorted.size % 2 == 1) {
+                initialSorted[initialSorted.size / 2]
+            } else {
+                (initialSorted[initialSorted.size / 2 - 1] + initialSorted[initialSorted.size / 2]) / 2.0
+            }
+            val cleanedSpeeds = if (segmentSpeeds.size >= 3) {
+                segmentSpeeds.filter { s ->
+                    kotlin.math.abs(s - rawMedian) / rawMedian.coerceAtLeast(1.0) <= 0.60
+                }.ifEmpty { segmentSpeeds }
+            } else {
+                segmentSpeeds
+            }
+            val sorted = cleanedSpeeds.sorted()
             val median = if (sorted.size % 2 == 1) {
                 sorted[sorted.size / 2]
             } else {
                 (sorted[sorted.size / 2 - 1] + sorted[sorted.size / 2]) / 2.0
             }
-            val blended = 0.65 * median + 0.35 * segmentSpeeds.first()
+            val latestReported = observations.lastOrNull { obs ->
+                obs.reportedSpeedKmh != null &&
+                    (observations.last().timestampMillis - obs.timestampMillis) <= 6 * 60_000L
+            }?.reportedSpeedKmh?.coerceIn(minBound, maxBound)?.toDouble()
+            val blended = if (latestReported != null) {
+                0.45 * median + 0.25 * cleanedSpeeds.first() + 0.30 * latestReported
+            } else {
+                0.65 * median + 0.35 * cleanedSpeeds.first()
+            }
             return blended.roundToInt().coerceIn(minBound, maxBound)
         }
 
@@ -2303,6 +2380,15 @@ object TargetGeoParser {
                 val delta = distCurr - distPrev
                 if (delta <= -4.0) return TargetTurnTrend.TURNING_TOWARD
                 if (delta >= 4.0) return TargetTurnTrend.MOVING_AWAY
+            }
+            // Curvature check: if the newest leg turned significantly closer to home bearing, flag early
+            if (waypoints.size >= 3) {
+                val brngOld = GeoMath.bearingDegrees(waypoints[waypoints.size - 3], waypoints[waypoints.size - 2])
+                val brngNew = GeoMath.bearingDegrees(waypoints[waypoints.size - 2], currentCoord)
+                val errOld = GeoMath.angularDifferenceDegrees(brngOld, GeoMath.bearingDegrees(waypoints[waypoints.size - 2], homeCoord))
+                val errNew = GeoMath.angularDifferenceDegrees(brngNew, GeoMath.bearingDegrees(currentCoord, homeCoord))
+                if (errOld - errNew >= 18f && errNew <= 60f) return TargetTurnTrend.TURNING_TOWARD
+                if (errNew - errOld >= 22f && errNew >= 95f) return TargetTurnTrend.MOVING_AWAY
             }
             if (headingDeg != null) {
                 val brng = GeoMath.bearingDegrees(currentCoord, homeCoord)
@@ -2340,19 +2426,28 @@ object TargetGeoParser {
             val effectiveLastMillis = track.downedAtMillis ?: newest.timestampMillis
             val ageMinutes = ((nowMillis - effectiveLastMillis) / 60_000f).coerceAtLeast(0f)
             val recencyFactor = (1f - ageMinutes / (retentionMinutes * 1.4f)).coerceIn(0.45f, 1.0f)
-            val confidence = ((0.52f + (totalWeight - 1f) * 0.18f).coerceIn(0.55f, 0.99f) * recencyFactor)
-                .coerceIn(0.40f, 0.99f)
+            val multiChannelBonus = if (channels.size >= 2) 0.08f else 0f
+            val rawConfidence = (0.50f + (totalWeight - 1f) * 0.16f + multiChannelBonus).coerceIn(0.55f, 0.99f) * recencyFactor
+            val confidenceCap = if (channels.size >= 2) 0.99f else 0.86f
+            val confidence = rawConfidence.coerceIn(0.40f, confidenceCap)
 
-            // Precision-downgrade guard: never let a coarse oblast-only repost within 4 min overwrite a precise city fix
+            // Precision-downgrade guard: protect recent GPS pins (3 min) and city fixes (6 min) from coarse overwrites
             val newestIsCoarse = newest.coordinate == null || newest.cityId == null ||
                 newest.isDirectionOnlyArrow || newest.precisionRadiusKm >= 20.0
-            val recentPreciseFix = if (newestIsCoarse) {
+            val recentGpsPin = if (newest.precisionRadiusKm > 3.5) {
+                chronological.lastOrNull { obs ->
+                    obs.coordinate != null &&
+                        obs.precisionRadiusKm <= 3.0 &&
+                        (newest.timestampMillis - obs.timestampMillis) in 0L..180_000L
+                }
+            } else null
+            val recentPreciseFix = recentGpsPin ?: if (newestIsCoarse) {
                 chronological.lastOrNull { obs ->
                     obs.coordinate != null &&
                         obs.cityId != null &&
                         !obs.isDirectionOnlyArrow &&
                         obs.precisionRadiusKm <= 12.0 &&
-                        (newest.timestampMillis - obs.timestampMillis) in 0L..240_000L
+                        (newest.timestampMillis - obs.timestampMillis) in 0L..360_000L
                 }
             } else null
             val anchorObs = recentPreciseFix ?: newest
@@ -2427,12 +2522,16 @@ object TargetGeoParser {
                     }
                 }
             }
-            val explicitHeadingDeg = newest.headingDegrees
-                ?: chronological.lastOrNull { it.headingDegrees != null }?.headingDegrees
+            val latestExplicitHeadingObs = chronological.lastOrNull { it.headingDegrees != null }
+            val explicitHeadingDeg = newest.headingDegrees ?: latestExplicitHeadingObs?.headingDegrees
+            val explicitHeadingStale = latestExplicitHeadingObs != null &&
+                (newest.timestampMillis - latestExplicitHeadingObs.timestampMillis) > 5 * 60_000L
             val computedHeadingDeg = when {
-                explicitHeadingDeg != null && observedBearingDeg != null && observedSpanKm >= 5.0 &&
-                    GeoMath.angularDifferenceDegrees(explicitHeadingDeg, observedBearingDeg) > 85f ->
-                    observedBearingDeg
+                explicitHeadingDeg != null && observedBearingDeg != null && (
+                    (observedSpanKm >= 8.0 && GeoMath.angularDifferenceDegrees(explicitHeadingDeg, observedBearingDeg) > 55f) ||
+                        (explicitHeadingStale && observedSpanKm >= 5.0) ||
+                        (observedSpanKm >= 5.0 && GeoMath.angularDifferenceDegrees(explicitHeadingDeg, observedBearingDeg) > 85f)
+                    ) -> observedBearingDeg
                 explicitHeadingDeg != null -> explicitHeadingDeg
                 observedBearingDeg != null -> observedBearingDeg
                 waypoints.size >= 2 -> com.example.data.geo.TargetFlightPhysics.initialBearingDegrees(waypoints[waypoints.size - 2], waypoints.last())
@@ -2446,7 +2545,13 @@ object TargetGeoParser {
                 ?: if (waypointLabels.size >= 2) "→ ${waypointLabels.last()}" else {
                     chronological.lastOrNull { it.headingLabel != null }?.headingLabel
                 }
-            val maxQty = chronological.maxOf { it.quantity }
+            val baseMaxQty = chronological.filterNot { it.isAdditiveQuantity }.maxOfOrNull { it.quantity } ?: 1
+            val additiveTotal = chronological
+                .filter { it.isAdditiveQuantity }
+                .distinctBy { "${it.channelUsername}:${it.timestampMillis / 60_000L}:${it.quantity}" }
+                .sumOf { it.quantity }
+            val maxQty = (if (additiveTotal > 0) baseMaxQty + additiveTotal else chronological.maxOf { it.quantity })
+                .coerceIn(1, 50)
             val keywords = chronological.flatMap { it.matchedKeywords }.distinct().take(5)
             val reactiveFlag = chronological.any { it.isReactiveUav }
             val highSpeedFlag = chronological.any { it.isHighSpeed }
@@ -2536,8 +2641,14 @@ object TargetGeoParser {
             }
 
         val lostTtlMs = (TargetRulesEngine.getConfig().lostTargetTtlMinutes.coerceAtLeast(10)) * 60_000L
+        val downedTtlMs = 12 * 60_000L
+        val fallingTtlMs = 15 * 60_000L
         val filteredAutoTargets = fusedAutoTargets.filter { tr ->
-            tr.isDowned || tr.isFalling || (nowMillis - tr.lastSeenMillis) <= lostTtlMs
+            when {
+                tr.isDowned -> (nowMillis - (tr.downedAtMillis ?: tr.lastSeenMillis)) <= downedTtlMs
+                tr.isFalling -> (nowMillis - (tr.fallingAtMillis ?: tr.lastSeenMillis)) <= fallingTtlMs
+                else -> (nowMillis - tr.lastSeenMillis) <= lostTtlMs
+            }
         }
 
         // Handle "розділились" split cues by spawning diverging sibling tracks while preserving exact total unit count

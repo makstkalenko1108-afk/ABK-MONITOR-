@@ -172,8 +172,14 @@ object AutonomousTelegramFilterEngine {
         return !hasStrictLiveFlight && !hasExplicitActiveAlert
     }
 
+    private val negatedTakedownRegex = Regex(
+        """(?:не\s+збил|не\s+сбил|поки\s+не\s+збил|пока\s+не\s+сбил|не\s+вдалос[яь]\s+збит|не\s+удалос[ь]\s+сбит|не\s+знищен|не\s+уничтожен|спроба\s+збит|попытка\s+сбит)""",
+        RegexOption.IGNORE_CASE
+    )
+
     fun isLiveTakedownText(lower: String): Boolean {
         if (isBatchRetrospectiveSummary(lower) || isNewsOrAftermathReport(lower)) return false
+        if (negatedTakedownRegex.containsMatchIn(lower)) return false
         return liveTakedownTokens.any { lower.contains(it) }
     }
 

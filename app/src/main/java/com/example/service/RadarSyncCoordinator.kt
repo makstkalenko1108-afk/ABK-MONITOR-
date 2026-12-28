@@ -152,9 +152,26 @@ class RadarSyncCoordinator private constructor(private val appContext: Context) 
             val now = System.currentTimeMillis()
             val filterResult = repository.filterCachedPosts(cachedPosts, channels)
             val combinedMessages = filterResult.parsedMessages
-            val earlyDistrictAlerts = com.example.alerts.AirAlertController.extractEarlyDistrictAlertEvents(
-                messages = combinedMessages,
-                nowMillis = now
+            val enabledChannelUsernames = channels.filter { it.isEnabled }.map { it.username.lowercase() }.toSet()
+            val earlyPosts = cachedPosts
+                .asSequence()
+                .filter { post ->
+                    val ageMs = now - post.timestampMillis
+                    ageMs in -15_000L..com.example.alerts.AirAlertController.EARLY_ALERT_MAX_POST_AGE_MS &&
+                        post.channelUsername.lowercase() in enabledChannelUsernames
+                }
+                .map { post ->
+                    com.example.alerts.AirAlertController.FastAlertPost(
+                        channelUsername = post.channelUsername,
+                        rawText = post.rawText,
+                        timestampMillis = post.timestampMillis
+                    )
+                }
+                .toList()
+            val earlyDistrictAlerts = com.example.alerts.AirAlertController.extractEarlyAlertEventsFromPosts(
+                posts = earlyPosts,
+                nowMillis = now,
+                allowOblastFromAlertChannels = true
             )
             if (earlyDistrictAlerts.isNotEmpty()) {
                 airAlertController.applyEarlyTelegramAlertHints(earlyDistrictAlerts)

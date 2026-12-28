@@ -21,6 +21,8 @@ import com.example.data.model.LiveRegionAlert
 import com.example.data.repository.RadarRepository
 import com.example.data.telegram.AlertsFeedSource
 import com.example.data.telegram.LiveAlertsFetcher
+import com.example.data.telegram.TelegramChannelScraper
+import java.util.concurrent.ConcurrentHashMap
 import com.example.ui.auth.isFirebaseConfigured
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -50,6 +52,12 @@ class AirAlertController(
     private val appContext: Context,
     private val repository: RadarRepository
 ) {
+    data class FastAlertPost(
+        val channelUsername: String,
+        val rawText: String,
+        val timestampMillis: Long
+    )
+
     companion object {
         private const val TAG = "AirAlertController"
         val STANDING_ALERT_OBLAST_IDS: Set<String> = setOf("luhansk", "crimea")
@@ -87,7 +95,53 @@ class AirAlertController(
 
         const val EARLY_SOURCE_CHANNEL = "tg_early"
         const val EARLY_ALERT_MAX_POST_AGE_MS = 90_000L
-        const val EARLY_ALERT_TTL_MS = 45_000L
+        const val EARLY_ALERT_TTL_MS = 60_000L
+        const val EARLY_ALERT_POLL_INTERVAL_MS = 2_500L
+        private const val EARLY_DEDUP_RETENTION_MS = 10 * 60_000L
+        const val API_CLEAR_SUPPRESS_EARLY_GRACE_MS = 10_000L
+
+        /**
+         * Guarantees official API always outranks early Telegram pre-alerts:
+         * - Rejects TG posts that are not strictly newer than a recent official API all-clear.
+         * - Rejects TG hints when the exact region or its parent oblast is already active from API.
+         */
+        internal fun shouldIgnoreEarlyHintForOfficialPriority(
+            ev: ParsedAlertEvent,
+            currentAlerts: Map<String, ActiveRegionAlertRecord>,
+            lastApiClearedAtMillis: Long?
+        ): Boolean {
+            if (lastApiClearedAtMillis != null &&
+                ev.publishedAtMillis <= lastApiClearedAtMillis + API_CLEAR_SUPPRESS_EARLY_GRACE_MS
+            ) {
+                return true
+            }
+            val existing = currentAlerts[ev.regionKey]
+            if (existing?.manualOverride == true) return true
+            if (existing?.active == true) return true
+            if (ev.raionId == null) {
+                // Do not add a broad oblast TG hint if any raion inside that oblast is already active.
+                if (currentAlerts.values.any { it.active && it.oblastId == ev.oblastId }) return true
+            } else {
+                // Do not layer a raion TG hint when the parent oblast is already active from official API.
+                val parentOblast = currentAlerts[ev.oblastId]
+                if (parentOblast?.active == true && parentOblast.sourceChannel != EARLY_SOURCE_CHANNEL) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        /**
+         * Dedicated Ukrainian air-raid alert mirror channels that publish to t.me/s/
+         * ~15–35 seconds before official REST API polling catches up.
+         */
+        val EARLY_ALERT_CHANNELS: Set<String> = setOf(
+            "ukrainealarmsignal",
+            "etryvoga",
+            "air_alert_ua",
+            "povitryana_tryvoga_ua",
+            "povitryanatrivogaaa"
+        )
 
         /**
          * Decides whether a 304 / not-modified snapshot can safely bypass full reconciliation.
@@ -168,23 +222,38 @@ class AirAlertController(
             messages: List<com.example.data.model.ParsedTelegramMessage>,
             nowMillis: Long = System.currentTimeMillis()
         ): List<ParsedAlertEvent> {
+            return extractEarlyAlertEventsFromPosts(
+                posts = messages.map { FastAlertPost(it.channelUsername, it.rawText, it.timestampMillis) },
+                nowMillis = nowMillis,
+                allowOblastFromAlertChannels = false
+            )
+        }
+
+        internal fun extractEarlyAlertEventsFromPosts(
+            posts: List<FastAlertPost>,
+            nowMillis: Long = System.currentTimeMillis(),
+            allowOblastFromAlertChannels: Boolean = true
+        ): List<ParsedAlertEvent> {
             val freshEvents = mutableListOf<ParsedAlertEvent>()
             val seenKeys = HashSet<String>()
-            for (msg in messages) {
-                val ageMs = nowMillis - msg.timestampMillis
+            for (post in posts) {
+                val ageMs = nowMillis - post.timestampMillis
                 if (ageMs < -15_000L || ageMs > EARLY_ALERT_MAX_POST_AGE_MS) continue
+                val cleanChannel = post.channelUsername.lowercase().removePrefix("@").trim()
+                val isDedicatedAlertChannel = cleanChannel in EARLY_ALERT_CHANNELS
                 val outcome = AlertMessageParser.parseAlertMessage(
-                    rawText = msg.rawText,
-                    channelUsername = msg.channelUsername,
-                    publishedAtMillis = msg.timestampMillis,
+                    rawText = post.rawText,
+                    channelUsername = cleanChannel,
+                    publishedAtMillis = post.timestampMillis,
                     receivedAtMillis = nowMillis,
-                    channelPriority = 90
+                    channelPriority = if (isDedicatedAlertChannel) 95 else 85
                 )
                 if (outcome !is AlertParseOutcome.Events) continue
                 for (ev in outcome.events) {
-                    // Only trigger early pre-alerts for explicit district / Kyiv-city alert starts
                     if (!ev.isStart) continue
-                    if (ev.raionId == null && ev.oblastId != "kyiv_city") continue
+                    val isRaionOrKyivCity = ev.raionId != null || ev.oblastId == "kyiv_city"
+                    val isAllowedOblast = allowOblastFromAlertChannels && isDedicatedAlertChannel
+                    if (!isRaionOrKyivCity && !isAllowedOblast) continue
                     if (isStandingAlertRegion(ev.regionKey, ev.oblastId)) continue
                     if (seenKeys.add(ev.regionKey)) {
                         freshEvents.add(ev)
@@ -234,12 +303,17 @@ class AirAlertController(
     @Volatile private var hasAlertBaseline: Boolean = false
     @Volatile private var lastSoundContext: Triple<HomeLocation, Set<String>, AlertSettings>? = null
     private val apiFetchInFlight = AtomicBoolean(false)
+    private val fastAlertFetchInFlight = AtomicBoolean(false)
+    private val earlyScraper = TelegramChannelScraper()
+    private val appliedEarlySignatures = ConcurrentHashMap<String, Long>()
+    private val lastApiClearedAtByKey = ConcurrentHashMap<String, Long>()
     private val missingSinceByKey = HashMap<String, Long>()
     private val missingPollsByKey = HashMap<String, Int>()
     private var lastReconciledSource: String? = null
     private var lastSourceSwitchMillis: Long = 0L
     private var cloudStarted = false
     private var realtimeLoopStarted = false
+    private var earlyLoopStarted = false
 
     init {
         scope.launch {
@@ -266,6 +340,7 @@ class AirAlertController(
             refreshHealthState(isConnected = true, sourceLabel = "Локальний кеш", error = null)
             startCloudObservers()
             startRealtimePollingLoop()
+            startEarlyTelegramSignalLoop()
         }
     }
 
@@ -277,6 +352,11 @@ class AirAlertController(
         scope.launch {
             runCatching {
                 syncFromApi(isSuperadmin = false, uid = null, authorName = authorName)
+            }
+        }
+        scope.launch {
+            runCatching {
+                pollEarlyTelegramAlertChannels()
             }
         }
     }
@@ -306,23 +386,71 @@ class AirAlertController(
     }
 
     /**
-     * Applies fresh district-level air-raid alerts parsed from real Telegram monitoring posts
+     * Independent fast-lane loop checking page 1 of dedicated air-raid alert channels
+     * every 2.5s so sirens and map highlights arrive seconds ahead of REST API polling.
+     */
+    private fun startEarlyTelegramSignalLoop() {
+        if (earlyLoopStarted) return
+        earlyLoopStarted = true
+        scope.launch {
+            while (isActive) {
+                runCatching { pollEarlyTelegramAlertChannels() }
+                delay(EARLY_ALERT_POLL_INTERVAL_MS)
+            }
+        }
+    }
+
+    private suspend fun pollEarlyTelegramAlertChannels() = withContext(Dispatchers.IO) {
+        if (!fastAlertFetchInFlight.compareAndSet(false, true)) return@withContext
+        try {
+            val posts = earlyScraper.fetchFastAlertChannels(
+                usernames = EARLY_ALERT_CHANNELS.toList(),
+                maxPostsPerChannel = 12
+            )
+            if (posts.isEmpty()) return@withContext
+            val now = System.currentTimeMillis()
+            val events = extractEarlyAlertEventsFromPosts(
+                posts = posts.map { FastAlertPost(it.channelUsername, it.text, it.timestampMillis) },
+                nowMillis = now,
+                allowOblastFromAlertChannels = true
+            )
+            if (events.isNotEmpty()) {
+                applyEarlyTelegramAlertHints(events)
+            }
+        } finally {
+            fastAlertFetchInFlight.set(false)
+        }
+    }
+
+    /**
+     * Applies fresh air-raid alerts parsed from real Telegram monitoring posts
      * seconds before the official REST API updates. Promotes seamlessly to authoritative once
-     * the API confirms without double-firing the siren, and expires after 45s if unconfirmed.
+     * the API confirms without double-firing the siren, and expires after 75s if unconfirmed.
      */
     suspend fun applyEarlyTelegramAlertHints(events: List<ParsedAlertEvent>) {
         if (events.isEmpty()) return
         mutex.withLock {
             val now = System.currentTimeMillis()
+            appliedEarlySignatures.entries.removeIf { now - it.value > EARLY_DEDUP_RETENTION_MS }
+            lastApiClearedAtByKey.entries.removeIf { now - it.value > EARLY_DEDUP_RETENTION_MS }
             val prevMap = _alerts.value
             val nextMap = LinkedHashMap(prevMap)
             var changed = false
             for (ev in events) {
                 if (!ev.isStart) continue
                 if (isStandingAlertRegion(ev.regionKey, ev.oblastId)) continue
-                val existing = nextMap[ev.regionKey]
-                if (existing?.manualOverride == true) continue
-                if (existing?.active == true) continue
+                val sigKey = "${ev.regionKey}_${ev.publishedAtMillis / 15_000L}"
+                if (appliedEarlySignatures.containsKey(sigKey)) continue
+                if (shouldIgnoreEarlyHintForOfficialPriority(
+                        ev = ev,
+                        currentAlerts = nextMap,
+                        lastApiClearedAtMillis = lastApiClearedAtByKey[ev.regionKey]
+                    )
+                ) {
+                    appliedEarlySignatures[sigKey] = now
+                    continue
+                }
+                appliedEarlySignatures[sigKey] = now
                 nextMap[ev.regionKey] = ActiveRegionAlertRecord(
                     regionKey = ev.regionKey,
                     regionKind = ev.regionKind,
@@ -335,9 +463,9 @@ class AirAlertController(
                     endedAtMillis = null,
                     sourceChannel = EARLY_SOURCE_CHANNEL,
                     messageText = if (ev.alertLevel == AirAlertLevel.YELLOW) {
-                        "Ранній сигнал TG (жовтий рівень): ${ev.regionName}"
+                        "Ранній сигнал TG (очікує API, жовтий): ${ev.regionName}"
                     } else {
-                        "Ранній сигнал TG (тривога): ${ev.regionName}"
+                        "Ранній сигнал TG (очікує API): ${ev.regionName}"
                     },
                     publishedAtMillis = ev.publishedAtMillis,
                     receivedAtMillis = now,
@@ -352,9 +480,12 @@ class AirAlertController(
                 if (hasAlertBaseline) {
                     dispatchAudioForTransitions(prevMap, nextMap)
                 }
+                val baseLabel = _syncHealth.value.sourceLabel
+                    .removeSuffix(" (ранній сигнал TG)")
+                    .ifBlank { "alerts.in.ua API" }
                 refreshHealthState(
                     isConnected = true,
-                    sourceLabel = "Ранній сигнал TG + alerts.in.ua",
+                    sourceLabel = "$baseLabel (ранній сигнал TG)",
                     error = null
                 )
             }
@@ -620,7 +751,7 @@ class AirAlertController(
                     raionId = la.raionId,
                     active = true,
                     alertLevel = la.alertLevel,
-                    startedAtMillis = existing?.takeIf { it.active }?.startedAtMillis ?: la.startedAtMillis,
+                    startedAtMillis = existing?.takeIf { it.active && it.sourceChannel != EARLY_SOURCE_CHANNEL }?.startedAtMillis ?: la.startedAtMillis,
                     endedAtMillis = null,
                     sourceChannel = sourceChannel,
                     messageText = if (la.alertLevel == AirAlertLevel.YELLOW) {
@@ -636,7 +767,8 @@ class AirAlertController(
                 )
             }
             nextMap[key] = rec
-            if (!wasActive || existing?.alertLevel != la.alertLevel) changedRecords.add(rec)
+            val promotedFromEarly = existing?.sourceChannel == EARLY_SOURCE_CHANNEL
+            if (!wasActive || promotedFromEarly || existing.alertLevel != la.alertLevel) changedRecords.add(rec)
         }
 
         if (sourceSwitched) {
@@ -654,9 +786,22 @@ class AirAlertController(
         // Anti-flap reconciliation: never instantly clear standing alerts (Luhansk/Crimea) or transient API blips
         prevMap.forEach { (k, prev) ->
             if (prev.active && !prev.manualOverride && k !in activeKeys) {
-                // Early TG pre-alerts expire automatically after 45s if official API does not confirm them
-                if (prev.sourceChannel == EARLY_SOURCE_CHANNEL) {
-                    if ((now - prev.receivedAtMillis) < EARLY_ALERT_TTL_MS) return@forEach
+                // Early TG pre-alerts expire cleanly after TTL if unconfirmed, or immediately
+                // once the official API confirms any raion inside that oblast.
+                val wasEarlyHint = prev.sourceChannel == EARLY_SOURCE_CHANNEL
+                if (wasEarlyHint) {
+                    val oblastConfirmedByRaions = prev.raionId == null &&
+                        nextMap.values.any {
+                            it.active &&
+                                it.sourceChannel != EARLY_SOURCE_CHANNEL &&
+                                it.oblastId == prev.oblastId &&
+                                it.regionKey in activeKeys
+                        }
+                    if (!oblastConfirmedByRaions && (now - prev.receivedAtMillis) < EARLY_ALERT_TTL_MS) return@forEach
+                    missingSinceByKey.remove(k)
+                    missingPollsByKey.remove(k)
+                    nextMap.remove(k)
+                    return@forEach
                 } else {
                     if (!fromNetwork) return@forEach
                     val firstMissing = missingSinceByKey.getOrPut(k) { now }
@@ -676,6 +821,7 @@ class AirAlertController(
 
                 missingSinceByKey.remove(k)
                 missingPollsByKey.remove(k)
+                lastApiClearedAtByKey[k] = now
                 val dur = (now - prev.startedAtMillis).coerceAtLeast(0L)
                 val cleared = prev.copy(
                     active = false,
@@ -1002,7 +1148,7 @@ class AirAlertController(
                 scope.launch {
                     telegramSyncManager.sendAlertNotification(tgEventKey, tgText)
                 }
-            } else if (wasActive && !curr.active && matchesScope(curr) && settings.notifyOnAllClear) {
+            } else if (wasActive && prev?.sourceChannel != EARLY_SOURCE_CHANNEL && !curr.active && matchesScope(curr) && settings.notifyOnAllClear) {
                 val clearKey = "clear_${key}_${curr.endedAtMillis ?: curr.receivedAtMillis}"
                 soundPlayer.enqueueAlertClear(
                     eventKey = clearKey,

@@ -310,7 +310,8 @@ data class ParsedTelegramMessage(
     val isDirectionOnlyArrow: Boolean = false,
     val isSplitNotice: Boolean = false,
     val isMergeNotice: Boolean = false,
-    val isAdditiveQuantity: Boolean = false
+    val isAdditiveQuantity: Boolean = false,
+    val reportedSpeedKmh: Int? = null
 )
 
 data class LiveRegionAlert(

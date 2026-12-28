@@ -41,6 +41,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -58,6 +59,7 @@ import com.example.data.model.HomeLocation
 import com.example.data.model.RadarTarget
 import com.example.data.model.RegionAlertState
 import com.example.data.model.RegionStatus
+import com.example.data.model.TargetTurnTrend
 import com.example.data.model.ThreatType
 import com.example.data.telegram.TargetGeoParser
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -86,6 +88,14 @@ private data class AlertedOblastEntry(
     val severityRank: Int
 )
 
+private enum class ThreatSortMode(val labelUk: String) {
+    PRIORITY("Пріоритет"),
+    CLOSEST("Найближчі"),
+    NEWEST("Нові"),
+    FASTEST("Швидкі"),
+    CONFIRMED("Підтв.")
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ActiveThreatsDrawerSheet(
@@ -97,6 +107,8 @@ fun ActiveThreatsDrawerSheet(
     onDismiss: () -> Unit
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
+    var selectedTypeFilter by remember { mutableStateOf<ThreatType?>(null) }
+    var sortMode by remember { mutableStateOf(ThreatSortMode.PRIORITY) }
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -109,14 +121,33 @@ fun ActiveThreatsDrawerSheet(
         TargetGeoParser.resolveHomeCoordinate(homeLocation)
     }
 
-    val sortedTargets = remember(targets, homeCoord) {
-        targets.sortedWith(
-            compareByDescending<RadarTarget> { it.threatType.priority }
-                .thenBy { target ->
+    val sortedTargets = remember(targets, homeCoord, selectedTypeFilter, sortMode) {
+        val filtered = if (selectedTypeFilter == null) targets else targets.filter { it.threatType == selectedTypeFilter }
+        when (sortMode) {
+            ThreatSortMode.PRIORITY -> filtered.sortedWith(
+                compareByDescending<RadarTarget> { it.threatType.priority }
+                    .thenBy { target ->
+                        homeCoord?.let { GeoMath.distanceKm(it, target.coordinate) } ?: 9999.0
+                    }
+                    .thenByDescending { it.lastSeenMillis }
+            )
+            ThreatSortMode.CLOSEST -> filtered.sortedWith(
+                compareBy<RadarTarget> { target ->
                     homeCoord?.let { GeoMath.distanceKm(it, target.coordinate) } ?: 9999.0
-                }
-                .thenByDescending { it.lastSeenMillis }
-        )
+                }.thenByDescending { it.threatType.priority }
+            )
+            ThreatSortMode.NEWEST -> filtered.sortedByDescending { it.lastSeenMillis }
+            ThreatSortMode.FASTEST -> filtered.sortedByDescending { it.calculatedSpeedKmh }
+            ThreatSortMode.CONFIRMED -> filtered.sortedWith(
+                compareByDescending<RadarTarget> { it.corroboratingChannels.size }
+                    .thenByDescending { it.confidence }
+                    .thenByDescending { it.lastSeenMillis }
+            )
+        }
+    }
+
+    val towardHomeCount = remember(targets) {
+        targets.count { !it.isDowned && it.turnTrend == TargetTurnTrend.TURNING_TOWARD }
     }
 
     val totalUnits = remember(targets) { targets.sumOf { it.quantity } }
@@ -187,12 +218,13 @@ fun ActiveThreatsDrawerSheet(
                             style = MaterialTheme.typography.titleLarge,
                             color = TextPrimary
                         )
+                        val towardPart = if (towardHomeCount > 0) " • На вас: $towardHomeCount" else ""
                         Text(
-                            text = "Час: ${formatTimeHms(nowMillis)} • Од.: $totalUnits • Областей: ${alertedOblasts.size}",
+                            text = "Час: ${formatTimeHms(nowMillis)} • Од.: $totalUnits • Обл.: ${alertedOblasts.size}$towardPart",
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontFamily = JetBrainsMonoFontFamily
                             ),
-                            color = RadarCyan
+                            color = if (towardHomeCount > 0) ThreatUavAmber else RadarCyan
                         )
                     }
                 }
@@ -208,18 +240,45 @@ fun ActiveThreatsDrawerSheet(
                 }
             }
 
-            if (categoryBreakdown.isNotEmpty()) {
+            if (categoryBreakdown.isNotEmpty() && selectedTab == 0) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    val allSelected = selectedTypeFilter == null
+                    Surface(
+                        color = if (allSelected) RadarCyan.copy(alpha = 0.22f) else RadarSurfaceElevated,
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, if (allSelected) RadarCyan else RadarBorderSubtle),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { selectedTypeFilter = null }
+                            .testTag("drawer_filter_all")
+                    ) {
+                        Text(
+                            text = "Усі: $totalUnits",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily
+                            ),
+                            fontWeight = FontWeight.Bold,
+                            color = if (allSelected) TextPrimary else TextSecondary,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
                     categoryBreakdown.forEach { (type, count) ->
+                        val isSelected = selectedTypeFilter == type
                         Surface(
-                            color = type.color.copy(alpha = 0.14f),
+                            color = if (isSelected) type.color.copy(alpha = 0.28f) else type.color.copy(alpha = 0.12f),
                             shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, type.color.copy(alpha = 0.48f))
+                            border = BorderStroke(if (isSelected) 1.5.dp else 1.dp, type.color.copy(alpha = if (isSelected) 0.9f else 0.44f)),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { selectedTypeFilter = if (isSelected) null else type }
+                                .testTag("drawer_filter_${type.name.lowercase()}")
                         ) {
                             Text(
                                 text = "${type.shortCode}: $count",
@@ -259,10 +318,54 @@ fun ActiveThreatsDrawerSheet(
             }
 
             if (selectedTab == 0) {
+                if (targets.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Сорт:",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextMuted
+                        )
+                        ThreatSortMode.entries.forEach { mode ->
+                            val selected = sortMode == mode
+                            Surface(
+                                color = if (selected) RadarAmber.copy(alpha = 0.22f) else RadarSurfaceElevated,
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(1.dp, if (selected) RadarAmber else RadarBorderSubtle),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable { sortMode = mode }
+                                    .testTag("drawer_sort_${mode.name.lowercase()}")
+                            ) {
+                                Text(
+                                    text = mode.labelUk,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) TextPrimary else TextSecondary,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
                 if (sortedTargets.isEmpty()) {
                     EmptyDrawerCard(
-                        title = "Повітряних цілей наразі не зафіксовано",
-                        subtitle = "Щойно в каналах з'являться траєкторії БпЛА або ракет, вони з'являться тут."
+                        title = if (selectedTypeFilter != null) {
+                            "Цілей типу ${selectedTypeFilter?.shortCode} зараз немає"
+                        } else {
+                            "Повітряних цілей наразі не зафіксовано"
+                        },
+                        subtitle = if (selectedTypeFilter != null) {
+                            "Натисніть «Усі» вище, щоб показати решту цілей."
+                        } else {
+                            "Щойно в каналах з'являться траєкторії БпЛА або ракет, вони з'являться тут."
+                        }
                     )
                 } else {
                     LazyColumn(
@@ -276,6 +379,13 @@ fun ActiveThreatsDrawerSheet(
                             val distanceKm = remember(target.coordinate, homeCoord) {
                                 homeCoord?.let { GeoMath.distanceKm(it, target.coordinate).roundToInt() }
                             }
+                            val etaMinutes = remember(distanceKm, target.calculatedSpeedKmh, target.turnTrend) {
+                                if (distanceKm != null && target.calculatedSpeedKmh > 0 && target.turnTrend == TargetTurnTrend.TURNING_TOWARD) {
+                                    ((distanceKm / target.calculatedSpeedKmh.toDouble()) * 60.0).roundToInt().coerceAtLeast(1)
+                                } else null
+                            }
+                            val confidencePct = (target.confidence * 100f).roundToInt().coerceIn(1, 99)
+                            val corroborated = target.corroboratingChannels.size >= 2
                             val raionName = remember(target.raionId) {
                                 target.raionId?.let { RaionBoundariesData.findRaionById(it)?.nameUk }
                             }
@@ -333,15 +443,33 @@ fun ActiveThreatsDrawerSheet(
                                                     Icon(
                                                         imageVector = Icons.Default.Straighten,
                                                         contentDescription = null,
-                                                        tint = RadarCyan,
+                                                        tint = if (etaMinutes != null) ThreatUavAmber else RadarCyan,
                                                         modifier = Modifier.size(12.dp)
                                                     )
                                                     Text(
-                                                        text = "$distanceKm км",
+                                                        text = if (etaMinutes != null) "$distanceKm км · ~${etaMinutes}хв" else "$distanceKm км",
                                                         style = MaterialTheme.typography.labelSmall.copy(
                                                             fontFamily = JetBrainsMonoFontFamily
                                                         ),
-                                                        color = RadarCyan
+                                                        fontWeight = if (etaMinutes != null) FontWeight.Bold else FontWeight.Normal,
+                                                        color = if (etaMinutes != null) ThreatUavAmber else RadarCyan
+                                                    )
+                                                }
+                                            }
+                                            if (target.turnTrend == TargetTurnTrend.TURNING_TOWARD && !target.isDowned) {
+                                                Surface(
+                                                    color = ThreatBallisticRed.copy(alpha = 0.16f),
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    border = BorderStroke(1.dp, ThreatBallisticRed.copy(alpha = 0.55f))
+                                                ) {
+                                                    Text(
+                                                        text = "▲ НА ВАС",
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            fontFamily = JetBrainsMonoFontFamily
+                                                        ),
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = ThreatBallisticRed,
+                                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                                                     )
                                                 }
                                             }
@@ -436,6 +564,17 @@ fun ActiveThreatsDrawerSheet(
                                                 )
                                             }
                                             Text(
+                                                text = if (corroborated) {
+                                                    "• ✓ $confidencePct% (${target.corroboratingChannels.size} кан.)"
+                                                } else {
+                                                    "• $confidencePct%"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontFamily = JetBrainsMonoFontFamily
+                                                ),
+                                                color = if (corroborated) RadarGreen else TextMuted
+                                            )
+                                            Text(
                                                 text = "• $ageClock",
                                                 style = MaterialTheme.typography.labelSmall.copy(
                                                     fontFamily = JetBrainsMonoFontFamily
@@ -460,7 +599,7 @@ fun ActiveThreatsDrawerSheet(
                 if (alertedOblasts.isEmpty()) {
                     EmptyDrawerCard(
                         title = "В областях України наразі чисто",
-                        subtitle = "Джерело сповіщень про тривоги: @UkraineAlarmSignal"
+                        subtitle = "Пріоритет: офіційний API (alerts.in.ua / UkraineAlarm) + ранній сигнал TG"
                     )
                 } else {
                     LazyColumn(

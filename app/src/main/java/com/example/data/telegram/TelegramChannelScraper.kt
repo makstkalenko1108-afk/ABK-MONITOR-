@@ -162,6 +162,37 @@ class TelegramChannelScraper {
             }.map { it.await() }
         }
 
+    /**
+     * Lightweight single-page parallel fetch for dedicated air-raid alert channels.
+     * Always reads only page 1 (newest posts, zero pagination) so early pre-alerts
+     * land in < 500ms without waiting on slower regional target channels.
+     */
+    suspend fun fetchFastAlertChannels(
+        usernames: List<String>,
+        maxPostsPerChannel: Int = 15
+    ): List<ScrapedPost> = coroutineScope {
+        val now = System.currentTimeMillis()
+        usernames.distinct().map { raw ->
+            async(Dispatchers.IO) {
+                val cleanUser = raw.lowercase().removePrefix("@").trim()
+                val backoffUntil = backoffUntilByUser[cleanUser] ?: 0L
+                if (now < backoffUntil) return@async emptyList()
+                val page = withTimeoutOrNull(2_800L) {
+                    runCatching {
+                        fetchAndParsePage("https://t.me/s/$cleanUser", cleanUser, "@$cleanUser")
+                    }.getOrNull()
+                }
+                if (page == null || page.status == ChannelSyncStatus.ERROR) {
+                    recordChannelHealth(cleanUser, ChannelSyncStatus.ERROR)
+                    emptyList()
+                } else {
+                    recordChannelHealth(cleanUser, page.status)
+                    page.posts.sortedBy { it.timestampMillis }.takeLast(maxPostsPerChannel)
+                }
+            }
+        }.flatMap { it.await() }
+    }
+
     private fun recordChannelHealth(cleanUser: String, status: ChannelSyncStatus) {
         if (status == ChannelSyncStatus.ERROR) {
             val fails = (failureCountByUser[cleanUser] ?: 0) + 1
