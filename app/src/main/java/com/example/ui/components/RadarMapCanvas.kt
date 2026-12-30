@@ -70,7 +70,11 @@ import com.example.data.geo.OsmBoundaryCache
 import com.example.data.geo.OsmShelterPoint
 import com.example.data.geo.OsmTileEngine
 import com.example.data.geo.MapTilerStatus
+import com.example.data.geo.GameFlightSteering
 import com.example.data.geo.TargetFlightPhysics
+import com.example.data.geo.TrackFlightState
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.withFrameNanos
 import com.example.data.geo.RaionBoundariesData
 import com.example.data.geo.RaionBoundary
 import com.example.data.geo.TileStyle
@@ -380,6 +384,8 @@ fun RadarMapCanvas(
 
     // Smooth coordinate + heading glide state across target updates + zero-allocation clustering buffers
     val glideAnim = remember { Animatable(1f) }
+    val flightStatesByTrack = remember { mutableMapOf<String, TrackFlightState>() }
+    val flightTick = remember { mutableLongStateOf(0L) }
     val prevCoordByTrack = remember { mutableStateMapOf<String, LatLon>() }
     val currentCoordSnapshot = remember { mutableMapOf<String, LatLon>() }
     val prevLastSeenByTrack = remember { mutableMapOf<String, Long>() }
@@ -991,7 +997,30 @@ fun RadarMapCanvas(
                 confirmPulseStartByTrack[key] = uiNow
             }
             lastConfirmSigByTrack[key] = confirmSig
+
+            val t = pt.target
+            val isStationary = t.isDowned ||
+                t.isFalling ||
+                t.isCircling ||
+                t.isDirectionOnlyArrow ||
+                t.status == com.example.data.model.TrackStatus.STALE ||
+                t.threatType == com.example.data.model.ThreatType.ALL_CLEAR ||
+                t.threatType == com.example.data.model.ThreatType.AIR_ALERT ||
+                t.threatType == com.example.data.model.ThreatType.INFO
+            flightStatesByTrack[key] = GameFlightSteering.applyTargetReport(
+                existing = flightStatesByTrack[key],
+                trackCoord = t.coordinate,
+                headingDeg = t.headingDegrees ?: currentHeadingSnapshot[key],
+                speedKmh = t.calculatedSpeedKmh,
+                threatType = t.threatType,
+                isReactive = t.isReactiveUav,
+                isStationary = isStationary,
+                lastReportMillis = t.lastSeenMillis,
+                nowMillis = uiNow,
+                speedOverrides = targetSpeedsByType
+            )
         }
+        flightStatesByTrack.keys.retainAll(nextSnapshot.keys)
         prevCoordByTrack.keys.retainAll(nextSnapshot.keys)
         prevHeadingByTrack.keys.retainAll(nextSnapshot.keys)
         firstSeenUiMillisByTrack.keys.retainAll(nextSnapshot.keys)
@@ -1004,15 +1033,43 @@ fun RadarMapCanvas(
         currentHeadingSnapshot.clear()
         currentHeadingSnapshot.putAll(nextHeadings)
 
+        // Independent per-track flight physics handles motion smoothly; keep glideAnim settled
+        // so one target receiving a report never snaps other turning targets backward.
         if (anyMoved && animationQuality != AnimationQuality.OFF && animateTargetMotion) {
-            glideAnim.snapTo(0f)
-            val animMs = if (animationQuality == AnimationQuality.LITE) 900 else 1850
-            glideAnim.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = animMs, easing = FastOutSlowInEasing)
-            )
-        } else {
-            glideAnim.snapTo(1f)
+            flightTick.longValue = flightTick.longValue + 1L
+        }
+        glideAnim.snapTo(1f)
+    }
+
+    // Continuous 60fps arcade/tactical flight steering loop (zero Compose recompositions!)
+    LaunchedEffect(animateTargetMotion, animationQuality, economyModeEnabled, preparedTargets.isNotEmpty(), targetSpeedsByType) {
+        if (!animateTargetMotion || animationQuality == AnimationQuality.OFF || economyModeEnabled || preparedTargets.isEmpty()) {
+            return@LaunchedEffect
+        }
+        var lastNanos = 0L
+        var frameCounter = 0
+        val stride = if (animationQuality == AnimationQuality.LITE) 2 else 1
+        while (true) {
+            withFrameNanos { nowNanos ->
+                if (lastNanos == 0L) {
+                    lastNanos = nowNanos
+                    return@withFrameNanos
+                }
+                val dtSec = ((nowNanos - lastNanos) / 1_000_000_000.0).toFloat().coerceIn(0.001f, 0.08f)
+                lastNanos = nowNanos
+                frameCounter++
+                if (frameCounter % stride != 0) return@withFrameNanos
+                val nowMs = System.currentTimeMillis()
+                var anyActive = false
+                for (st in flightStatesByTrack.values) {
+                    if (GameFlightSteering.step(st, dtSec * stride, nowMs, targetSpeedsByType)) {
+                        anyActive = true
+                    }
+                }
+                if (anyActive) {
+                    flightTick.longValue = nowNanos
+                }
+            }
         }
     }
 
@@ -2414,46 +2471,25 @@ fun RadarMapCanvas(
                     val shouldAnimateCurves = animateTargetMotion && animationQuality != AnimationQuality.OFF
                     renderedTargetPositions.clear()
 
+                    // Subscribe Layer 2 draw scope to smooth 60fps per-track flight physics
+                    @Suppress("UNUSED_VARIABLE")
+                    val liveFlightTick = flightTick.longValue
+
                     for (i in 0 until maxProc) {
                         val pt = preparedTargets[i]
                         val target = pt.target
                         val isSelected = target.id == selectedTargetId
                         val motionState = computeTargetMotionState(target, activeMotion, shouldAnimateCurves, nowDrawMillis)
                         motionStates[i] = motionState
-
-                        // Smooth curved Bezier flight & banking turn interpolation from previous fix to current target position
-                        val prevCoord = if (shouldAnimateCurves && glideT < 0.999f) {
-                            prevCoordByTrack[pt.stableTrackKey]
+                        val simState = if (shouldAnimateCurves && !economyModeEnabled) {
+                            flightStatesByTrack[pt.stableTrackKey]
                         } else null
-                        val smoothCoord = if (prevCoord != null && GeoMath.distanceKm(prevCoord, motionState.coord) > 0.25) {
-                            val tuning = TargetFlightPhysics.defaultTuning(
-                                threatType = target.threatType,
-                                isReactiveFlag = target.isReactiveUav,
-                                speedOverrides = targetSpeedsByType
-                            )
-                            val prevHdg = prevHeadingByTrack[pt.stableTrackKey]
-                                ?: target.previousHeadingDegrees
-                                ?: target.headingDegrees
-                            val ctrl = TargetFlightPhysics.computeTurnControlPoint(
-                                from = prevCoord,
-                                to = motionState.coord,
-                                prevHeadingDeg = prevHdg,
-                                turnRadiusKm = tuning.turnRadiusKm
-                            )
-                            animFromCoordByIdx[i] = prevCoord
-                            animCtrlCoordByIdx[i] = ctrl
-                            curveTangentByIdx[i] = TargetFlightPhysics.quadraticBezierTangentBearingDeg(
-                                p0 = prevCoord,
-                                p1 = ctrl,
-                                p2 = motionState.coord,
-                                t = glideT.toDouble()
-                            )
-                            TargetFlightPhysics.quadraticBezierPoint(
-                                p0 = prevCoord,
-                                p1 = ctrl,
-                                p2 = motionState.coord,
-                                t = glideT.toDouble()
-                            )
+
+                        // Game-like smooth continuous steering: flies straight along heading, smoothly
+                        // banks & arcs toward any newly reported city off to the side without snapping.
+                        val smoothCoord = if (simState != null && !simState.isStationary) {
+                            curveTangentByIdx[i] = simState.currentHeadingDeg
+                            simState.currentCoord
                         } else {
                             motionState.coord
                         }
@@ -2713,27 +2749,46 @@ fun RadarMapCanvas(
                             )
                         }
 
-                        // Live curved flight arc rendered smoothly behind the flying icon during turns
-                        val animFrom = animFromCoordByIdx[idx]
-                        val animCtrl = animCtrlCoordByIdx[idx]
-                        if (animFrom != null && animCtrl != null && glideT in 0.02f..0.999f) {
-                            val steps = 10
-                            val targetEnd = motionState?.coord ?: target.coordinate
-                            var prevArcPt = screenOfDouble(animFrom)
-                            for (s in 1..steps) {
-                                val u = (s.toFloat() / steps.toFloat()) * glideT
-                                val curArcPt = screenOfDouble(
-                                    TargetFlightPhysics.quadraticBezierPoint(animFrom, animCtrl, targetEnd, u.toDouble())
-                                )
-                                val arcAlpha = (0.20f + 0.72f * (s.toFloat() / steps.toFloat())) * (if (isSelected) 1.0f else 0.82f)
-                                drawLine(
-                                    color = trailBaseColor.copy(alpha = arcAlpha),
-                                    start = prevArcPt,
-                                    end = curArcPt,
-                                    strokeWidth = targetTuning.trailWidthPx * (if (isSelected) 1.75f else 1.25f),
-                                    cap = StrokeCap.Round
-                                )
-                                prevArcPt = curArcPt
+                        // Live curved flight wake trail carved by the game-like steering autopilot
+                        val simWake = if (shouldAnimateCurves && !economyModeEnabled) {
+                            flightStatesByTrack[pt.stableTrackKey]
+                        } else null
+                        if (simWake != null && simWake.wakeTrail.size >= 2) {
+                            val wakeSize = simWake.wakeTrail.size
+                            var prevWakePt: Offset? = null
+                            simWake.wakeTrail.forEachIndexed { wIdx, wCoord ->
+                                val curWakePt = screenOfDouble(wCoord)
+                                if (prevWakePt != null) {
+                                    val frac = wIdx.toFloat() / (wakeSize - 1).coerceAtLeast(1)
+                                    val wakeAlpha = (0.10f + 0.72f * frac) * (if (isSelected) 1.0f else 0.76f)
+                                    drawLine(
+                                        color = trailBaseColor.copy(alpha = wakeAlpha),
+                                        start = prevWakePt!!,
+                                        end = curWakePt,
+                                        strokeWidth = targetTuning.trailWidthPx * (0.55f + 0.70f * frac) * (if (isSelected) 1.35f else 1.0f),
+                                        cap = StrokeCap.Round
+                                    )
+                                }
+                                prevWakePt = curWakePt
+                            }
+                            // Subtle dashed lead line when actively turning toward a newly reported city
+                            if (simWake.isTurning && !simWake.hasAlignedWithGoal) {
+                                val goalScreen = screenOfDouble(simWake.goalCoord)
+                                if (hypot(goalScreen.x - pos.x, goalScreen.y - pos.y) > 10f) {
+                                    drawLine(
+                                        color = threatColor.copy(alpha = if (isSelected) 0.75f else 0.36f),
+                                        start = pos,
+                                        end = goalScreen,
+                                        strokeWidth = 1.4f,
+                                        pathEffect = dashUnconfirmed,
+                                        cap = StrokeCap.Round
+                                    )
+                                    drawCircle(
+                                        color = threatColor.copy(alpha = if (isSelected) 0.90f else 0.50f),
+                                        radius = 3.2f,
+                                        center = goalScreen
+                                    )
+                                }
                             }
                         } else if (motionState?.isExtrapolated == true) {
                             // Subtle live cruise connector from real reported city center to current visual position
@@ -2837,6 +2892,10 @@ fun RadarMapCanvas(
                             val spriteRes = resolveTargetSpriteRes(effectiveThreatType, spriteHint)
                             val spriteBmp = spriteRes?.let { targetSprites[it] }
 
+                            val liveBankDeg = if (shouldAnimateCurves && !economyModeEnabled && !isFalling && !target.isDowned) {
+                                flightStatesByTrack[pt.stableTrackKey]?.currentBankDeg ?: 0f
+                            } else 0f
+
                             // Wingmen V-formation spread for multi-unit groups sharing one track & speed
                             if (target.quantity > 1 && z >= 1.45f && !isFalling && !target.isDowned) {
                                 val wingOffsets = computeFormationWingmenOffsets(
@@ -2858,7 +2917,8 @@ fun RadarMapCanvas(
                                         colorblindMode = colorblindMode,
                                         dashedStrokeEffect = dashUnconfirmed,
                                         iconSetVariant = iconSetVariant,
-                                        spriteBitmap = spriteBmp
+                                        spriteBitmap = spriteBmp,
+                                        bankAngleDeg = liveBankDeg
                                     )
                                 }
                             }
@@ -2876,7 +2936,8 @@ fun RadarMapCanvas(
                                 colorblindMode = colorblindMode,
                                 dashedStrokeEffect = dashUnconfirmed,
                                 iconSetVariant = iconSetVariant,
-                                spriteBitmap = spriteBmp
+                                spriteBitmap = spriteBmp,
+                                bankAngleDeg = liveBankDeg
                             )
                         }
 

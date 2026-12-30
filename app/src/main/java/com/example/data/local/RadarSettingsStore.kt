@@ -57,6 +57,7 @@ class RadarSettingsStore(private val context: Context) {
         val VIBRATE_WATCHLIST = booleanPreferencesKey("vibrate_watchlist")
         val TARGET_SCALE = floatPreferencesKey("target_scale")
         val ANIMATE_TARGET_MOTION = booleanPreferencesKey("animate_target_motion")
+        val NEW_YEAR_THEME_ENABLED = booleanPreferencesKey("new_year_theme_enabled")
         val HUD_COLLAPSED = booleanPreferencesKey("hud_collapsed")
 
         val HOME_CITY_ID = stringPreferencesKey("home_city_id")
@@ -239,6 +240,7 @@ class RadarSettingsStore(private val context: Context) {
             isHudCollapsed = if (bordersOnlyV7) (prefs[Keys.HUD_COLLAPSED] ?: false) else false,
             isLightAppTheme = isLightAppTheme,
             colorblindMode = prefs[Keys.COLORBLIND_MODE] ?: false,
+            newYearThemeEnabled = prefs[Keys.NEW_YEAR_THEME_ENABLED] ?: true,
             hasCompletedOnboarding = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
             lastSafeCheckInMillis = prefs[Keys.LAST_SAFE_CHECKIN_MILLIS]?.takeIf { it > 0L },
             lastSeenChangelogVersion = prefs[Keys.LAST_SEEN_CHANGELOG_VERSION] ?: 0,
@@ -476,6 +478,10 @@ class RadarSettingsStore(private val context: Context) {
 
     suspend fun updateAnimateTargetMotion(enabled: Boolean) {
         context.radarDataStore.edit { it[Keys.ANIMATE_TARGET_MOTION] = enabled }
+    }
+
+    suspend fun updateNewYearThemeEnabled(enabled: Boolean) {
+        context.radarDataStore.edit { it[Keys.NEW_YEAR_THEME_ENABLED] = enabled }
     }
 
     suspend fun updateCustomAlertRadiusKm(radiusKm: Int) {

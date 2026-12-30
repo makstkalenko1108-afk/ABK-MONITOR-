@@ -94,11 +94,41 @@ class AirAlertController(
         }
 
         const val EARLY_SOURCE_CHANNEL = "tg_early"
+        const val UBILLING_LEAD_SOURCE_CHANNEL = "ubilling_lead"
+        const val UBILLING_LEAD_TTL_MS = 90_000L
         const val EARLY_ALERT_MAX_POST_AGE_MS = 90_000L
         const val EARLY_ALERT_TTL_MS = 60_000L
         const val EARLY_ALERT_POLL_INTERVAL_MS = 2_500L
         private const val EARLY_DEDUP_RETENTION_MS = 10 * 60_000L
         const val API_CLEAR_SUPPRESS_EARLY_GRACE_MS = 10_000L
+
+        internal fun isPreConfirmSource(sourceChannel: String): Boolean {
+            return sourceChannel == EARLY_SOURCE_CHANNEL || sourceChannel == UBILLING_LEAD_SOURCE_CHANNEL
+        }
+
+        internal fun shouldApplyUbillingLeadAlert(
+            regionKey: String,
+            oblastId: String,
+            raionId: String?,
+            startedAtMillis: Long,
+            currentAlerts: Map<String, ActiveRegionAlertRecord>,
+            lastApiClearedAtMillis: Long?
+        ): Boolean {
+            if (isStandingAlertRegion(regionKey, oblastId)) return false
+            if (lastApiClearedAtMillis != null &&
+                startedAtMillis <= lastApiClearedAtMillis + API_CLEAR_SUPPRESS_EARLY_GRACE_MS
+            ) {
+                return false
+            }
+            val existing = currentAlerts[regionKey]
+            if (existing?.manualOverride == true) return false
+            if (existing?.active == true && existing.sourceChannel != EARLY_SOURCE_CHANNEL) return false
+            if (raionId != null) {
+                val parent = currentAlerts[oblastId]
+                if (parent?.active == true && !isPreConfirmSource(parent.sourceChannel)) return false
+            }
+            return true
+        }
 
         /**
          * Guarantees official API always outranks early Telegram pre-alerts:
@@ -205,7 +235,7 @@ class AirAlertController(
             remote.forEach { (key, remoteRec) ->
                 val localRec = merged[key]
                 val isLocalFreshApi = localRec != null &&
-                    localRec.sourceChannel in setOf("alerts_in_ua", "ubilling_raw_api", "ubilling_api") &&
+                    localRec.sourceChannel in setOf("alerts_in_ua", "ubilling_raw_api", "ubilling_api", UBILLING_LEAD_SOURCE_CHANNEL) &&
                     !localRec.manualOverride
                 when {
                     remoteRec.manualOverride -> merged[key] = remoteRec
@@ -591,18 +621,113 @@ class AirAlertController(
         syncFromApiAndReport(isSuperadmin = isSuperadmin, uid = uid, authorName = authorName)
     }
 
+    private suspend fun applyUbillingLeadAlerts(
+        ubillingAlerts: List<LiveRegionAlert>,
+        ubillingLabel: String
+    ) {
+        if (ubillingAlerts.isEmpty()) return
+        mutex.withLock {
+            val now = System.currentTimeMillis()
+            val prevMap = _alerts.value
+            val nextMap = LinkedHashMap(prevMap)
+            var changed = false
+            for (la in ubillingAlerts) {
+                val obId = la.oblastId ?: la.raionId?.let { rid ->
+                    com.example.data.geo.RaionBoundariesData.findRaionById(rid)?.oblastId
+                } ?: continue
+                val key = la.raionId ?: obId
+                if (!shouldApplyUbillingLeadAlert(
+                        regionKey = key,
+                        oblastId = obId,
+                        raionId = la.raionId,
+                        startedAtMillis = la.startedAtMillis,
+                        currentAlerts = nextMap,
+                        lastApiClearedAtMillis = lastApiClearedAtByKey[key]
+                    )
+                ) continue
+                nextMap[key] = ActiveRegionAlertRecord(
+                    regionKey = key,
+                    regionKind = when {
+                        la.raionId != null -> AlertRegionKind.RAION
+                        obId == "kyiv_city" -> AlertRegionKind.CITY
+                        else -> AlertRegionKind.OBLAST
+                    },
+                    regionName = la.regionName,
+                    oblastId = obId,
+                    raionId = la.raionId,
+                    active = true,
+                    alertLevel = la.alertLevel,
+                    startedAtMillis = la.startedAtMillis.coerceAtMost(now),
+                    endedAtMillis = null,
+                    sourceChannel = UBILLING_LEAD_SOURCE_CHANNEL,
+                    messageText = if (la.alertLevel == AirAlertLevel.YELLOW) {
+                        "Ubilling (очікує підтвердження API, жовта): ${la.regionName}"
+                    } else {
+                        "Ubilling (очікує підтвердження API): ${la.regionName}"
+                    },
+                    publishedAtMillis = la.startedAtMillis,
+                    receivedAtMillis = now,
+                    latencyMs = (now - la.startedAtMillis).coerceIn(0L, 120_000L),
+                    manualOverride = false,
+                    updatedByName = ubillingLabel
+                )
+                changed = true
+            }
+            if (changed) {
+                _alerts.value = nextMap
+                if (hasAlertBaseline) {
+                    dispatchAudioForTransitions(prevMap, nextMap)
+                    dispatchChannelBroadcasts(prevMap, nextMap)
+                }
+                refreshHealthState(
+                    isConnected = true,
+                    sourceLabel = "$ubillingLabel → підтвердження alerts.in.ua",
+                    error = null
+                )
+            }
+        }
+    }
+
     private suspend fun syncFromApiAndReport(
         isSuperadmin: Boolean,
         uid: String?,
         authorName: String
     ): Boolean = withContext(Dispatchers.IO) {
         if (!apiFetchInFlight.compareAndSet(false, true)) return@withContext false
-        val apiSnap = try {
-            runCatching { liveAlertsFetcher.fetchAlertsSnapshot() }.getOrNull()
+        val primaryEligible = liveAlertsFetcher.isPrimaryEligible(System.currentTimeMillis())
+        val ubillingSnap: com.example.data.telegram.AlertsFeedSnapshot?
+        val officialSnap: com.example.data.telegram.AlertsFeedSnapshot?
+        try {
+            // Stage 1: ALWAYS poll Ubilling first so alerts arrive earlier than the 7.5s official window.
+            ubillingSnap = runCatching { liveAlertsFetcher.fetchUbillingFastSnapshot() }.getOrNull()
+            if (ubillingSnap != null && ubillingSnap.fromNetwork && ubillingSnap.roundTripMs > 0L) {
+                lastRoundTripMs = ubillingSnap.roundTripMs
+                lastMeasuredLatencyMs = ubillingSnap.roundTripMs
+            }
+            if (primaryEligible && ubillingSnap != null && ubillingSnap.alerts.isNotEmpty() && hasAlertBaseline) {
+                val leadLabel = if (ubillingSnap.source == AlertsFeedSource.UBILLING_RAW) {
+                    "Ubilling RAW"
+                } else {
+                    "Ubilling API"
+                }
+                applyUbillingLeadAlerts(ubillingSnap.alerts, leadLabel)
+            }
+            // Stage 2: Confirm authoritatively via official alerts.in.ua API when its soft-limit window permits.
+            officialSnap = if (liveAlertsFetcher.shouldPollOfficialNow()) {
+                runCatching { liveAlertsFetcher.fetchOfficialConfirmationSnapshot() }.getOrNull()
+            } else {
+                null
+            }
         } finally {
             apiFetchInFlight.set(false)
         }
+
+        val apiSnap = officialSnap ?: if (!primaryEligible || !hasAlertBaseline) ubillingSnap else null
         if (apiSnap == null) {
+            if (primaryEligible && ubillingSnap != null) {
+                // We already applied any fresh Ubilling lead alerts; wait quietly for official confirmation window.
+                return@withContext true
+            }
             mutex.withLock {
                 refreshHealthState(
                     isConnected = false,
@@ -611,7 +736,7 @@ class AirAlertController(
                     } else {
                         "API тривог (без ключа)"
                     },
-                    error = "Не вдалося отримати дані від alerts.in.ua та резервного API"
+                    error = "Не вдалося отримати дані від Ubilling та alerts.in.ua"
                 )
             }
             return@withContext true
@@ -623,7 +748,7 @@ class AirAlertController(
         }
 
         val (sourceChannel, sourceLabel) = when (apiSnap.source) {
-            AlertsFeedSource.ALERTS_IN_UA_API -> "alerts_in_ua" to "alerts.in.ua API"
+            AlertsFeedSource.ALERTS_IN_UA_API -> "alerts_in_ua" to "Ubilling → alerts.in.ua API"
             AlertsFeedSource.UBILLING_RAW -> "ubilling_raw_api" to "UkraineAlarm API (Ubilling)"
             AlertsFeedSource.UBILLING_STATES -> "ubilling_api" to "Ubilling API"
         }
@@ -634,8 +759,8 @@ class AirAlertController(
         val now = System.currentTimeMillis()
         val hasExpiredEarly = _alerts.value.values.any {
             it.active && !it.manualOverride &&
-                it.sourceChannel == EARLY_SOURCE_CHANNEL &&
-                (now - it.receivedAtMillis) >= EARLY_ALERT_TTL_MS
+                ((it.sourceChannel == EARLY_SOURCE_CHANNEL && (now - it.receivedAtMillis) >= EARLY_ALERT_TTL_MS) ||
+                    (it.sourceChannel == UBILLING_LEAD_SOURCE_CHANNEL && (now - it.receivedAtMillis) >= UBILLING_LEAD_TTL_MS))
         }
         val hasPendingClears = mutex.withLock { missingPollsByKey.isNotEmpty() }
         if (shouldSkipNotModifiedReconcile(
@@ -751,7 +876,7 @@ class AirAlertController(
                     raionId = la.raionId,
                     active = true,
                     alertLevel = la.alertLevel,
-                    startedAtMillis = existing?.takeIf { it.active && it.sourceChannel != EARLY_SOURCE_CHANNEL }?.startedAtMillis ?: la.startedAtMillis,
+                    startedAtMillis = existing?.takeIf { it.active && !isPreConfirmSource(it.sourceChannel) }?.startedAtMillis ?: la.startedAtMillis,
                     endedAtMillis = null,
                     sourceChannel = sourceChannel,
                     messageText = if (la.alertLevel == AirAlertLevel.YELLOW) {
@@ -767,7 +892,7 @@ class AirAlertController(
                 )
             }
             nextMap[key] = rec
-            val promotedFromEarly = existing?.sourceChannel == EARLY_SOURCE_CHANNEL
+            val promotedFromEarly = existing != null && isPreConfirmSource(existing.sourceChannel)
             if (!wasActive || promotedFromEarly || existing.alertLevel != la.alertLevel) changedRecords.add(rec)
         }
 
@@ -786,18 +911,23 @@ class AirAlertController(
         // Anti-flap reconciliation: never instantly clear standing alerts (Luhansk/Crimea) or transient API blips
         prevMap.forEach { (k, prev) ->
             if (prev.active && !prev.manualOverride && k !in activeKeys) {
-                // Early TG pre-alerts expire cleanly after TTL if unconfirmed, or immediately
-                // once the official API confirms any raion inside that oblast.
-                val wasEarlyHint = prev.sourceChannel == EARLY_SOURCE_CHANNEL
+                // Early TG and Ubilling-lead pre-alerts expire cleanly after TTL if unconfirmed,
+                // or immediately once the official API confirms any raion inside that oblast.
+                val wasEarlyHint = isPreConfirmSource(prev.sourceChannel)
+                val leadTtlMs = if (prev.sourceChannel == UBILLING_LEAD_SOURCE_CHANNEL) {
+                    UBILLING_LEAD_TTL_MS
+                } else {
+                    EARLY_ALERT_TTL_MS
+                }
                 if (wasEarlyHint) {
                     val oblastConfirmedByRaions = prev.raionId == null &&
                         nextMap.values.any {
                             it.active &&
-                                it.sourceChannel != EARLY_SOURCE_CHANNEL &&
+                                !isPreConfirmSource(it.sourceChannel) &&
                                 it.oblastId == prev.oblastId &&
                                 it.regionKey in activeKeys
                         }
-                    if (!oblastConfirmedByRaions && (now - prev.receivedAtMillis) < EARLY_ALERT_TTL_MS) return@forEach
+                    if (!oblastConfirmedByRaions && (now - prev.receivedAtMillis) < leadTtlMs) return@forEach
                     missingSinceByKey.remove(k)
                     missingPollsByKey.remove(k)
                     nextMap.remove(k)

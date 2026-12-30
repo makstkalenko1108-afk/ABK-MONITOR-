@@ -276,7 +276,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         channelBroadcastBot.state
 
     companion object {
-        const val CURRENT_CHANGELOG_VERSION = 3
+        const val CURRENT_CHANGELOG_VERSION = 4
     }
 
     private data class ViewportBounds(
@@ -2098,6 +2098,10 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateAnimateTargetMotion(enabled: Boolean) {
         viewModelScope.launch { repository.updateAnimateTargetMotion(enabled) }
+    }
+
+    fun updateNewYearThemeEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.updateNewYearThemeEnabled(enabled) }
     }
 
     fun updateLayers(transform: (MapLayersConfig) -> MapLayersConfig) {

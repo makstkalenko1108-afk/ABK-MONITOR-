@@ -900,6 +900,7 @@ class RadarRepository(context: Context) {
     suspend fun updateHudCollapsed(collapsed: Boolean) = settingsStore.updateHudCollapsed(collapsed)
     suspend fun updateTargetScale(scale: Float) = settingsStore.updateTargetScale(scale)
     suspend fun updateAnimateTargetMotion(enabled: Boolean) = settingsStore.updateAnimateTargetMotion(enabled)
+    suspend fun updateNewYearThemeEnabled(enabled: Boolean) = settingsStore.updateNewYearThemeEnabled(enabled)
     suspend fun updateCustomAlertRadiusKm(radiusKm: Int) = settingsStore.updateCustomAlertRadiusKm(radiusKm)
     suspend fun addOrUpdateSavedPlace(place: SavedPlace) = settingsStore.addOrUpdateSavedPlace(place)
     suspend fun removeSavedPlace(placeId: String) = settingsStore.removeSavedPlace(placeId)

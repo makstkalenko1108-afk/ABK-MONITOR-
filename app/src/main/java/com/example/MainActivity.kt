@@ -490,6 +490,7 @@ fun SkyRadarApp(
                                 onToggleWatchlist = { k, id, name -> viewModel.toggleWatchlist(k, id, name) },
                                 onUpdateLayers = { viewModel.updateLayers(it) },
                                 onUpdateAnimateMotion = { viewModel.updateAnimateTargetMotion(it) },
+                                onToggleNewYearTheme = { viewModel.updateNewYearThemeEnabled(it) },
                                 onToggleHudCollapsed = { viewModel.updateHudCollapsed(it) },
                                 onToggleQuickMute = { viewModel.toggleQuickAudioMute() },
                                 onJumpToTarget = { target ->

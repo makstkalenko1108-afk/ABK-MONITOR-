@@ -647,6 +647,7 @@ data class RadarSettings(
     val isHudCollapsed: Boolean = false,
     val isLightAppTheme: Boolean = false,
     val colorblindMode: Boolean = false,
+    val newYearThemeEnabled: Boolean = true,
     val hasCompletedOnboarding: Boolean = false,
     val lastSafeCheckInMillis: Long? = null,
     val lastSeenChangelogVersion: Int = 0,

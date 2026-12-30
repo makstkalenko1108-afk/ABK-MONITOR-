@@ -238,8 +238,12 @@ fun DrawScope.drawCleanTargetIcon(
     colorblindMode: Boolean,
     dashedStrokeEffect: PathEffect,
     iconSetVariant: IconSetVariant = IconSetVariant.REALISTIC_WHITE,
-    spriteBitmap: ImageBitmap? = null
+    spriteBitmap: ImageBitmap? = null,
+    bankAngleDeg: Float = 0f
 ) {
+    val bankScaleX = com.example.data.geo.GameFlightSteering.bankForeshortenScaleX(bankAngleDeg)
+    val bankShadowShiftX = (bankAngleDeg / 28f).coerceIn(-1f, 1f) * 2.6f * scale
+
     // Estimated/predicted position indicator: crisp thin ring around the bright icon (no dimming, no text)
     if (isUnconfirmed) {
         drawEstimatedPositionRing(
@@ -250,13 +254,16 @@ fun DrawScope.drawCleanTargetIcon(
         )
     }
 
-    // Exact photo sprite rendering (zero labels, zero dimming, smooth heading rotation!)
+    // Exact photo sprite rendering (zero labels, zero dimming, smooth heading rotation + banking roll!)
     if (spriteBitmap != null && iconSetVariant == IconSetVariant.REALISTIC_WHITE) {
         val targetPx = (40f * scale).roundToInt().coerceIn(26, 168)
         val half = targetPx / 2
         withTransform({
             translate(left = center.x, top = center.y)
             rotate(degrees = headingDeg, pivot = Offset.Zero)
+            if (bankScaleX < 0.999f) {
+                scale(scaleX = bankScaleX, scaleY = 1f, pivot = Offset.Zero)
+            }
         }) {
             drawImage(
                 image = spriteBitmap,
@@ -295,12 +302,12 @@ fun DrawScope.drawCleanTargetIcon(
     withTransform({
         translate(left = center.x, top = center.y)
         rotate(degrees = headingDeg, pivot = Offset.Zero)
-        scale(scaleX = scale, scaleY = scale, pivot = Offset.Zero)
+        scale(scaleX = scale * bankScaleX, scaleY = scale, pivot = Offset.Zero)
     }) {
         val bodyPath = buildThreatSilhouettePath(threatType)
 
-        // 1. Soft drop shadow offset downward for crisp depth on dark, light, and satellite layers
-        withTransform({ translate(left = 0f, top = 1.9f) }) {
+        // 1. Soft drop shadow offset downward (shifts laterally during banking turns for 3D depth)
+        withTransform({ translate(left = -bankShadowShiftX / scale.coerceAtLeast(0.5f), top = 1.9f) }) {
             drawPath(
                 path = bodyPath,
                 color = shadowColor.copy(alpha = 0.42f * solidAlpha),

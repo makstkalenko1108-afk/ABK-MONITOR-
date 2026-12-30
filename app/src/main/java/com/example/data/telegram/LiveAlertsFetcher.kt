@@ -605,16 +605,26 @@ class LiveAlertsFetcher(
      * is active, or polls the open fallback cleanly at 2.5s intervals otherwise.
      */
     fun recommendedPollDelayMs(now: Long = System.currentTimeMillis()): Long {
-        if (isPrimaryEligible(now)) {
-            val lastPrimary = lastAlertsInUaFetchMillis
-            if (lastPrimary == 0L) return 1_500L
-            val remaining = (lastPrimary + MIN_ALERTS_IN_UA_INTERVAL_MS) - now
-            return remaining.coerceIn(1_000L, MIN_ALERTS_IN_UA_INTERVAL_MS)
-        }
         val lastFb = lastFallbackFetchMillis
+        if (isPrimaryEligible(now)) {
+            if (lastFb == 0L && lastAlertsInUaFetchMillis == 0L) return 1_500L
+            val nextFbAt = if (lastFb == 0L) now else lastFb + MIN_FALLBACK_INTERVAL_MS
+            val nextPrimaryAt = if (lastAlertsInUaFetchMillis == 0L) now else lastAlertsInUaFetchMillis + MIN_ALERTS_IN_UA_INTERVAL_MS
+            val earliest = minOf(nextFbAt, nextPrimaryAt)
+            return (earliest - now).coerceIn(1_000L, MIN_FALLBACK_INTERVAL_MS)
+        }
         if (lastFb == 0L) return 1_000L
         val remainingFb = (lastFb + MIN_FALLBACK_INTERVAL_MS) - now
         return remainingFb.coerceIn(1_000L, MIN_FALLBACK_INTERVAL_MS)
+    }
+
+    /**
+     * True when the official alerts.in.ua confirmation call is eligible (valid token, no backoff)
+     * AND respects the 7.5s soft limit (8 req/min).
+     */
+    fun shouldPollOfficialNow(now: Long = System.currentTimeMillis()): Boolean {
+        if (!isPrimaryEligible(now)) return false
+        return lastAlertsInUaFetchMillis == 0L || (now - lastAlertsInUaFetchMillis) >= MIN_ALERTS_IN_UA_INTERVAL_MS
     }
 
     /**
@@ -641,92 +651,19 @@ class LiveAlertsFetcher(
 
     suspend fun fetchLiveAlerts(): List<LiveRegionAlert>? = fetchAlertsSnapshot()?.alerts
 
-    suspend fun fetchAlertsSnapshot(): AlertsFeedSnapshot? = withContext(Dispatchers.IO) {
-        val token = resolveCleanToken()
-        var apiWarning: String? = null
-        var fellBackFromPrimaryFailure = false
+    /**
+     * Stage 1 (Fast Lead): polls Ubilling raw district feed first (with oblast-level fallback),
+     * so new sirens can surface seconds ahead of the official 7.5s polling window.
+     */
+    suspend fun fetchUbillingFastSnapshot(
+        forceBypassThrottle: Boolean = false,
+        warningPrefix: String? = null
+    ): AlertsFeedSnapshot? = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
-
-        // 1. Primary: official alerts.in.ua v1 API (If-Modified-Since / ETag conditional polling, 8 req/min)
-        if (token != null) {
-            val cached = lastAlertsInUaSnapshot
-            if (now >= alertsInUaBackoffUntilMillis && now >= alertsInUaTransientBackoffUntilMillis) {
-                val elapsed = now - lastAlertsInUaFetchMillis
-                if (lastAlertsInUaFetchMillis > 0L && elapsed < MIN_ALERTS_IN_UA_INTERVAL_MS) {
-                    if (cached != null) {
-                        return@withContext cached.copy(
-                            notModified = true,
-                            fromNetwork = false,
-                            roundTripMs = 0L
-                        )
-                    }
-                    apiWarning = "alerts.in.ua: очікування вікна опитування"
-                } else {
-                    val callStart = System.currentTimeMillis()
-                    val (parsed, err, notModified) = fetchAlertsInUa(token, now)
-                    val rtt = (System.currentTimeMillis() - callStart).coerceAtLeast(0L)
-                    when {
-                        notModified && cached != null -> {
-                            val refreshed = cached.copy(
-                                fetchedAtMillis = System.currentTimeMillis(),
-                                warning = null,
-                                notModified = true,
-                                fromNetwork = true,
-                                roundTripMs = rtt
-                            )
-                            lastAlertsInUaFetchMillis = refreshed.fetchedAtMillis
-                            lastAlertsInUaSnapshot = refreshed
-                            alertsInUaRateLimitStreak = 0
-                            alertsInUaAuthRejected = false
-                            alertsInUaTransientBackoffUntilMillis = 0L
-                            return@withContext refreshed
-                        }
-                        parsed != null -> {
-                            val finishedAt = System.currentTimeMillis()
-                            val snap = AlertsFeedSnapshot(
-                                alerts = parsed,
-                                source = AlertsFeedSource.ALERTS_IN_UA_API,
-                                isAuthoritative = true,
-                                fetchedAtMillis = finishedAt,
-                                notModified = false,
-                                fromNetwork = true,
-                                roundTripMs = rtt
-                            )
-                            lastAlertsInUaFetchMillis = finishedAt
-                            lastAlertsInUaSnapshot = snap
-                            alertsInUaRateLimitStreak = 0
-                            alertsInUaAuthRejected = false
-                            alertsInUaTransientBackoffUntilMillis = 0L
-                            return@withContext snap
-                        }
-                        else -> {
-                            lastAlertsInUaFetchMillis = now
-                            apiWarning = err
-                            fellBackFromPrimaryFailure = true
-                            // If this was a transient 5xx/timeout (not 429/401/403), briefly pivot to fast fallback
-                            if (now >= alertsInUaBackoffUntilMillis) {
-                                alertsInUaTransientBackoffUntilMillis = now + TRANSIENT_PRIMARY_BACKOFF_MS
-                            }
-                        }
-                    }
-                }
-            } else {
-                val backoffTarget = maxOf(alertsInUaBackoffUntilMillis, alertsInUaTransientBackoffUntilMillis)
-                val remainSec = ((backoffTarget - now) / 1_000L).coerceAtLeast(1L)
-                apiWarning = when {
-                    alertsInUaAuthRejected -> "alerts.in.ua: помилка доступу, повтор через ${remainSec}с"
-                    now < alertsInUaBackoffUntilMillis -> "alerts.in.ua: ліміт (429), пауза ${remainSec}с"
-                    else -> "alerts.in.ua: тимчасовий збій, резерв (${remainSec}с)"
-                }
-            }
-        }
-
-        // 2. Real-time fallback: granular district-level UkraineAlarm raw feed via Ubilling
-        // Bypass local throttle immediately when primary just failed in this same call.
         val cachedFb = lastFallbackSnapshot
-        if (!fellBackFromPrimaryFailure && cachedFb != null && (now - lastFallbackFetchMillis) < MIN_FALLBACK_INTERVAL_MS) {
+        if (!forceBypassThrottle && cachedFb != null && (now - lastFallbackFetchMillis) < MIN_FALLBACK_INTERVAL_MS) {
             return@withContext cachedFb.copy(
-                warning = apiWarning,
+                warning = warningPrefix,
                 notModified = true,
                 fromNetwork = false,
                 roundTripMs = 0L
@@ -742,7 +679,7 @@ class LiveAlertsFetcher(
             val finishedAt = System.currentTimeMillis()
             val refreshed = cachedFb.copy(
                 fetchedAtMillis = finishedAt,
-                warning = apiWarning,
+                warning = warningPrefix,
                 notModified = true,
                 fromNetwork = true,
                 roundTripMs = rawRtt
@@ -758,7 +695,7 @@ class LiveAlertsFetcher(
                 source = AlertsFeedSource.UBILLING_RAW,
                 isAuthoritative = false,
                 fetchedAtMillis = finishedAt,
-                warning = apiWarning,
+                warning = warningPrefix,
                 notModified = false,
                 fromNetwork = true,
                 roundTripMs = rawRtt
@@ -777,14 +714,14 @@ class LiveAlertsFetcher(
         ) {
             lastFallbackFetchMillis = System.currentTimeMillis()
             return@withContext cachedFb.copy(
-                warning = apiWarning ?: "UkraineAlarm API: короткий збій, повтор…",
+                warning = warningPrefix ?: "UkraineAlarm API: короткий збій, повтор…",
                 notModified = true,
                 fromNetwork = false,
                 roundTripMs = rawRtt
             )
         }
 
-        // 3. Fallback: unified oblast-level feed
+        // Fallback: unified oblast-level feed
         val statesStart = System.currentTimeMillis()
         val (statesResult, statesNotModified) = runCatching {
             fetchUbillingStates(UBILLING_STATES_URL, allowConditional)
@@ -794,7 +731,7 @@ class LiveAlertsFetcher(
             val finishedAt = System.currentTimeMillis()
             val refreshed = cachedFb.copy(
                 fetchedAtMillis = finishedAt,
-                warning = apiWarning,
+                warning = warningPrefix,
                 notModified = true,
                 fromNetwork = true,
                 roundTripMs = statesRtt
@@ -810,7 +747,7 @@ class LiveAlertsFetcher(
                 source = AlertsFeedSource.UBILLING_STATES,
                 isAuthoritative = false,
                 fetchedAtMillis = finishedAt,
-                warning = apiWarning,
+                warning = warningPrefix,
                 notModified = false,
                 fromNetwork = true,
                 roundTripMs = statesRtt
@@ -823,6 +760,85 @@ class LiveAlertsFetcher(
 
         lastFallbackFetchMillis = System.currentTimeMillis()
         null
+    }
+
+    /**
+     * Stage 2 (Official Confirmation): polls official alerts.in.ua v1 API strictly within
+     * soft limits (8 req/min, ETag / If-Modified-Since, 429 backoff).
+     */
+    suspend fun fetchOfficialConfirmationSnapshot(): AlertsFeedSnapshot? = withContext(Dispatchers.IO) {
+        val token = resolveCleanToken() ?: return@withContext null
+        val now = System.currentTimeMillis()
+        val cached = lastAlertsInUaSnapshot
+        if (now < alertsInUaBackoffUntilMillis || now < alertsInUaTransientBackoffUntilMillis) {
+            return@withContext null
+        }
+        val elapsed = now - lastAlertsInUaFetchMillis
+        if (lastAlertsInUaFetchMillis > 0L && elapsed < MIN_ALERTS_IN_UA_INTERVAL_MS) {
+            return@withContext cached?.copy(
+                notModified = true,
+                fromNetwork = false,
+                roundTripMs = 0L
+            )
+        }
+        val callStart = System.currentTimeMillis()
+        val (parsed, err, notModified) = fetchAlertsInUa(token, now)
+        val rtt = (System.currentTimeMillis() - callStart).coerceAtLeast(0L)
+        when {
+            notModified && cached != null -> {
+                val refreshed = cached.copy(
+                    fetchedAtMillis = System.currentTimeMillis(),
+                    warning = null,
+                    notModified = true,
+                    fromNetwork = true,
+                    roundTripMs = rtt
+                )
+                lastAlertsInUaFetchMillis = refreshed.fetchedAtMillis
+                lastAlertsInUaSnapshot = refreshed
+                alertsInUaRateLimitStreak = 0
+                alertsInUaAuthRejected = false
+                alertsInUaTransientBackoffUntilMillis = 0L
+                refreshed
+            }
+            parsed != null -> {
+                val finishedAt = System.currentTimeMillis()
+                val snap = AlertsFeedSnapshot(
+                    alerts = parsed,
+                    source = AlertsFeedSource.ALERTS_IN_UA_API,
+                    isAuthoritative = true,
+                    fetchedAtMillis = finishedAt,
+                    notModified = false,
+                    fromNetwork = true,
+                    roundTripMs = rtt
+                )
+                lastAlertsInUaFetchMillis = finishedAt
+                lastAlertsInUaSnapshot = snap
+                alertsInUaRateLimitStreak = 0
+                alertsInUaAuthRejected = false
+                alertsInUaTransientBackoffUntilMillis = 0L
+                snap
+            }
+            else -> {
+                lastAlertsInUaFetchMillis = now
+                if (now >= alertsInUaBackoffUntilMillis) {
+                    alertsInUaTransientBackoffUntilMillis = now + TRANSIENT_PRIMARY_BACKOFF_MS
+                }
+                lastFallbackSnapshot?.copy(warning = err)
+            }
+        }
+    }
+
+    /**
+     * Combined fetch: always polls Ubilling FIRST for speed, then requests official
+     * alerts.in.ua confirmation when token is configured and interval window permits.
+     */
+    suspend fun fetchAlertsSnapshot(): AlertsFeedSnapshot? = withContext(Dispatchers.IO) {
+        val ubillingSnap = fetchUbillingFastSnapshot()
+        if (shouldPollOfficialNow()) {
+            val officialSnap = fetchOfficialConfirmationSnapshot()
+            if (officialSnap != null) return@withContext officialSnap
+        }
+        ubillingSnap
     }
 
     private fun fetchAlertsInUa(token: String, now: Long): Triple<List<LiveRegionAlert>?, String?, Boolean> {
