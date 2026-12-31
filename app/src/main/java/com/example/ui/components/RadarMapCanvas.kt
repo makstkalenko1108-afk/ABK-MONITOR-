@@ -1042,14 +1042,15 @@ fun RadarMapCanvas(
         glideAnim.snapTo(1f)
     }
 
-    // Continuous 60fps arcade/tactical flight steering loop (zero Compose recompositions!)
+    // Smooth ~30fps arcade/tactical flight steering loop (halves GPU/CPU pressure, zero recompositions!)
+    val reusableBridgePath = remember { Path() }
     LaunchedEffect(animateTargetMotion, animationQuality, economyModeEnabled, preparedTargets.isNotEmpty(), targetSpeedsByType) {
         if (!animateTargetMotion || animationQuality == AnimationQuality.OFF || economyModeEnabled || preparedTargets.isEmpty()) {
             return@LaunchedEffect
         }
         var lastNanos = 0L
         var frameCounter = 0
-        val stride = if (animationQuality == AnimationQuality.LITE) 2 else 1
+        val stride = if (animationQuality == AnimationQuality.LITE) 3 else 2
         while (true) {
             withFrameNanos { nowNanos ->
                 if (lastNanos == 0L) {
@@ -1063,7 +1064,7 @@ fun RadarMapCanvas(
                 val nowMs = System.currentTimeMillis()
                 var anyActive = false
                 for (st in flightStatesByTrack.values) {
-                    if (GameFlightSteering.step(st, dtSec * stride, nowMs, targetSpeedsByType)) {
+                    if (GameFlightSteering.step(st, (dtSec * stride).coerceAtMost(0.10f), nowMs, targetSpeedsByType)) {
                         anyActive = true
                     }
                 }
@@ -2377,9 +2378,10 @@ fun RadarMapCanvas(
                             drawKyivBridgeGarlands(
                                 screenOf = ::screenOfDouble,
                                 zoom = z,
-                                animPhase = pulsePhaseState.value,
+                                animPhase = pulse,
                                 isLightTheme = isLightTheme,
-                                economyModeEnabled = economyModeEnabled
+                                economyModeEnabled = economyModeEnabled,
+                                reusablePath = reusableBridgePath
                             )
                         }
 
@@ -2764,16 +2766,17 @@ fun RadarMapCanvas(
                             flightStatesByTrack[pt.stableTrackKey]
                         } else null
                         if (simWake != null && simWake.wakeTrail.size >= 2) {
-                            val wakeSize = simWake.wakeTrail.size
+                            val trail = simWake.wakeTrail
+                            val wakeSize = trail.size
                             var prevWakePt: Offset? = null
-                            simWake.wakeTrail.forEachIndexed { wIdx, wCoord ->
-                                val curWakePt = screenOfDouble(wCoord)
+                            for (wIdx in 0 until wakeSize) {
+                                val curWakePt = screenOfDouble(trail[wIdx])
                                 if (prevWakePt != null) {
                                     val frac = wIdx.toFloat() / (wakeSize - 1).coerceAtLeast(1)
                                     val wakeAlpha = (0.10f + 0.72f * frac) * (if (isSelected) 1.0f else 0.76f)
                                     drawLine(
                                         color = trailBaseColor.copy(alpha = wakeAlpha),
-                                        start = prevWakePt!!,
+                                        start = prevWakePt,
                                         end = curWakePt,
                                         strokeWidth = targetTuning.trailWidthPx * (0.55f + 0.70f * frac) * (if (isSelected) 1.35f else 1.0f),
                                         cap = StrokeCap.Round

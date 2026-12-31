@@ -90,8 +90,9 @@ private data class SnowFlake(
 )
 
 /**
- * Draws a realistic 6-branched crystalline dendrite snowflake with hexagonal symmetry,
- * secondary angled side-barbs, and a soft frosty core glow.
+ * Draws a realistic 6-branched crystalline dendrite snowflake with ZERO shader/object allocations.
+ * Uses layered translucent circles instead of per-frame RadialGradient shaders so HWUI/Skia stays
+ * rock-solid and fast on every phone and emulator.
  */
 private fun DrawScope.drawDendriteSnowflake(
     center: Offset,
@@ -100,95 +101,100 @@ private fun DrawScope.drawDendriteSnowflake(
     color: Color,
     detailed: Boolean
 ) {
-    // Soft frosty halo behind the crystal
+    val safeR = radius.coerceAtLeast(1.0f)
+    // Soft frosty halo (two lightweight circles instead of a native RadialGradient shader)
     drawCircle(
-        brush = Brush.radialGradient(
-            colors = listOf(color.copy(alpha = color.alpha * 0.42f), Color.Transparent),
-            center = center,
-            radius = radius * 1.65f
-        ),
-        radius = radius * 1.65f,
+        color = color.copy(alpha = (color.alpha * 0.14f).coerceIn(0f, 1f)),
+        radius = safeR * 1.62f,
+        center = center
+    )
+    drawCircle(
+        color = color.copy(alpha = (color.alpha * 0.24f).coerceIn(0f, 1f)),
+        radius = safeR * 0.92f,
         center = center
     )
 
-    val mainStroke = (radius * if (detailed) 0.14f else 0.18f).coerceIn(0.85f, 2.4f)
-    val barbStroke = (mainStroke * 0.72f).coerceIn(0.65f, 1.7f)
-    val baseRad = Math.toRadians(rotationDeg.toDouble())
+    val mainStroke = (safeR * if (detailed) 0.14f else 0.18f).coerceIn(0.9f, 2.4f)
+    val barbStroke = (mainStroke * 0.72f).coerceIn(0.7f, 1.7f)
+    val baseRad = rotationDeg * (PI / 180.0)
+    val stepAngle = PI / 3.0
+    val outerBarbOffset = PI / 3.15
 
     for (i in 0 until 6) {
-        val angle = baseRad + i * (PI / 3.0)
+        val angle = baseRad + i * stepAngle
         val dx = cos(angle).toFloat()
         val dy = sin(angle).toFloat()
-        val tip = Offset(center.x + dx * radius, center.y + dy * radius)
+        val tipX = center.x + dx * safeR
+        val tipY = center.y + dy * safeR
         drawLine(
             color = color,
             start = center,
-            end = tip,
+            end = Offset(tipX, tipY),
             strokeWidth = mainStroke,
             cap = StrokeCap.Round
         )
 
-        if (radius >= 4.2f) {
-            // Primary V-shaped dendrite side barbs at 62% along each spoke
-            val bDist = radius * 0.60f
-            val bLen = radius * (if (detailed) 0.40f else 0.34f)
-            val bx = center.x + dx * bDist
-            val by = center.y + dy * bDist
-            for (side in -1..1 step 2) {
-                val barbAngle = angle + side * (PI / 3.15)
-                drawLine(
-                    color = color.copy(alpha = color.alpha * 0.90f),
-                    start = Offset(bx, by),
-                    end = Offset(
-                        bx + cos(barbAngle).toFloat() * bLen,
-                        by + sin(barbAngle).toFloat() * bLen
-                    ),
-                    strokeWidth = barbStroke,
-                    cap = StrokeCap.Round
-                )
-            }
+        if (safeR >= 4.2f) {
+            // Primary V-shaped dendrite side barbs at 60% along each spoke
+            val bx = center.x + dx * (safeR * 0.60f)
+            val by = center.y + dy * (safeR * 0.60f)
+            val bLen = safeR * (if (detailed) 0.39f else 0.33f)
+            val barbColor = color.copy(alpha = (color.alpha * 0.88f).coerceIn(0f, 1f))
+
+            val a1 = angle + outerBarbOffset
+            drawLine(
+                color = barbColor,
+                start = Offset(bx, by),
+                end = Offset(bx + cos(a1).toFloat() * bLen, by + sin(a1).toFloat() * bLen),
+                strokeWidth = barbStroke,
+                cap = StrokeCap.Round
+            )
+            val a2 = angle - outerBarbOffset
+            drawLine(
+                color = barbColor,
+                start = Offset(bx, by),
+                end = Offset(bx + cos(a2).toFloat() * bLen, by + sin(a2).toFloat() * bLen),
+                strokeWidth = barbStroke,
+                cap = StrokeCap.Round
+            )
         }
 
-        if (detailed && radius >= 7.5f) {
+        if (detailed && safeR >= 8.0f) {
             // Inner hexagonal fern barbs at 32% along each spoke
-            val innerDist = radius * 0.32f
-            val innerLen = radius * 0.24f
-            val ix = center.x + dx * innerDist
-            val iy = center.y + dy * innerDist
-            for (side in -1..1 step 2) {
-                val innerAngle = angle + side * (PI / 3.0)
-                drawLine(
-                    color = color.copy(alpha = color.alpha * 0.78f),
-                    start = Offset(ix, iy),
-                    end = Offset(
-                        ix + cos(innerAngle).toFloat() * innerLen,
-                        iy + sin(innerAngle).toFloat() * innerLen
-                    ),
-                    strokeWidth = barbStroke * 0.85f,
-                    cap = StrokeCap.Round
-                )
-            }
-            // Delicate diamond crystal tip
-            val tipTiny = radius * 0.14f
-            drawCircle(
-                color = color.copy(alpha = (color.alpha * 1.15f).coerceAtMost(0.95f)),
-                radius = tipTiny,
-                center = tip
+            val ix = center.x + dx * (safeR * 0.32f)
+            val iy = center.y + dy * (safeR * 0.32f)
+            val innerLen = safeR * 0.24f
+            val innerColor = color.copy(alpha = (color.alpha * 0.74f).coerceIn(0f, 1f))
+
+            val ia1 = angle + stepAngle
+            drawLine(
+                color = innerColor,
+                start = Offset(ix, iy),
+                end = Offset(ix + cos(ia1).toFloat() * innerLen, iy + sin(ia1).toFloat() * innerLen),
+                strokeWidth = (barbStroke * 0.85f).coerceAtLeast(0.6f),
+                cap = StrokeCap.Round
+            )
+            val ia2 = angle - stepAngle
+            drawLine(
+                color = innerColor,
+                start = Offset(ix, iy),
+                end = Offset(ix + cos(ia2).toFloat() * innerLen, iy + sin(ia2).toFloat() * innerLen),
+                strokeWidth = (barbStroke * 0.85f).coerceAtLeast(0.6f),
+                cap = StrokeCap.Round
             )
         }
     }
 
-    // Crisp luminous center node
     drawCircle(
-        color = color.copy(alpha = (color.alpha * 1.1f).coerceAtMost(0.95f)),
-        radius = (radius * 0.16f).coerceIn(1.0f, 3.0f),
+        color = color.copy(alpha = (color.alpha * 1.1f).coerceIn(0f, 0.95f)),
+        radius = (safeR * 0.16f).coerceIn(1.0f, 2.8f),
         center = center
     )
 }
 
 /**
  * Pure non-interactive realistic falling snow overlay with 3-depth parallax,
- * wind gusts, and 6-pointed crystalline dendrite snowflakes.
+ * wind gusts, and zero-allocation 6-pointed crystalline dendrite snowflakes.
  */
 @Composable
 fun NewYearSnowfallOverlay(
@@ -201,40 +207,40 @@ fun NewYearSnowfallOverlay(
 
     val flakes = remember {
         val rng = Random(2027)
-        List(52) { idx ->
+        List(32) { idx ->
             val layer = when {
-                idx < 20 -> 0 // distant soft bokeh specks
-                idx < 38 -> 1 // mid-range crisp 6-point stars
+                idx < 12 -> 0 // distant soft bokeh specks
+                idx < 23 -> 1 // mid-range crisp 6-point stars
                 else -> 2     // foreground detailed rotating dendrites
             }
             SnowFlake(
                 startX = rng.nextFloat(),
                 startY = rng.nextFloat(),
                 speedY = when (layer) {
-                    0 -> 0.028f + rng.nextFloat() * 0.028f
-                    1 -> 0.052f + rng.nextFloat() * 0.042f
-                    else -> 0.078f + rng.nextFloat() * 0.055f
+                    0 -> 0.028f + rng.nextFloat() * 0.026f
+                    1 -> 0.050f + rng.nextFloat() * 0.038f
+                    else -> 0.072f + rng.nextFloat() * 0.048f
                 },
                 driftAmp = when (layer) {
                     0 -> 0.006f + rng.nextFloat() * 0.008f
-                    1 -> 0.012f + rng.nextFloat() * 0.016f
-                    else -> 0.020f + rng.nextFloat() * 0.026f
+                    1 -> 0.012f + rng.nextFloat() * 0.014f
+                    else -> 0.018f + rng.nextFloat() * 0.022f
                 },
-                driftFreq = 0.55f + rng.nextFloat() * 1.15f,
+                driftFreq = 0.55f + rng.nextFloat() * 1.10f,
                 phase = rng.nextFloat() * (2f * PI.toFloat()),
                 radiusDp = when (layer) {
-                    0 -> 1.8f + rng.nextFloat() * 1.6f
-                    1 -> 4.0f + rng.nextFloat() * 2.2f
-                    else -> 6.8f + rng.nextFloat() * 3.4f
+                    0 -> 2.0f + rng.nextFloat() * 1.6f
+                    1 -> 4.2f + rng.nextFloat() * 2.2f
+                    else -> 7.2f + rng.nextFloat() * 3.0f
                 },
                 alpha = when (layer) {
-                    0 -> 0.22f + rng.nextFloat() * 0.16f
-                    1 -> 0.42f + rng.nextFloat() * 0.24f
-                    else -> 0.62f + rng.nextFloat() * 0.24f
+                    0 -> 0.24f + rng.nextFloat() * 0.16f
+                    1 -> 0.44f + rng.nextFloat() * 0.22f
+                    else -> 0.62f + rng.nextFloat() * 0.22f
                 },
                 depthLayer = layer,
-                spinSpeedDeg = (rng.nextFloat() - 0.5f) * (if (layer == 2) 48f else 28f),
-                warmTint = idx % 11 == 0
+                spinSpeedDeg = (rng.nextFloat() - 0.5f) * (if (layer == 2) 44f else 26f),
+                warmTint = idx % 10 == 0
             )
         }
     }
@@ -257,46 +263,39 @@ fun NewYearSnowfallOverlay(
         val w = size.width
         val h = size.height
         if (w <= 1f || h <= 1f) return@Canvas
-        // Subtle periodic wind gust sweeping across screen
-        val globalWind = sin(timeSec * 0.26f) * 0.018f
-        for (f in flakes) {
+        val globalWind = sin(timeSec * 0.26f) * 0.016f
+        for (i in flakes.indices) {
+            val f = flakes[i]
             val yFrac = (f.startY + timeSec * f.speedY) % 1f
             val localSway = sin(timeSec * f.driftFreq + f.phase) * f.driftAmp
             val windShift = globalWind * (0.5f + f.depthLayer * 0.5f) * (yFrac * 1.4f)
             val xFrac = ((f.startX + localSway + windShift) % 1f + 1f) % 1f
             val cx = xFrac * w
             val cy = yFrac * h
-            val r = f.radiusDp.dp.toPx()
+            val r = f.radiusDp.dp.toPx().coerceAtLeast(1.0f)
             val twinkle = 0.78f + 0.22f * sin(timeSec * 1.9f + f.phase)
             val baseColor = if (f.warmTint) warmGold else flakeTint
-            val color = baseColor.copy(alpha = f.alpha * twinkle)
+            val color = baseColor.copy(alpha = (f.alpha * twinkle).coerceIn(0f, 1f))
 
-            when (f.depthLayer) {
-                0 -> {
-                    // Distant blurred snow bokeh
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(color, color.copy(alpha = color.alpha * 0.35f), Color.Transparent),
-                            center = Offset(cx, cy),
-                            radius = r * 1.8f
-                        ),
-                        radius = r * 1.8f,
-                        center = Offset(cx, cy)
-                    )
-                }
-                1 -> drawDendriteSnowflake(
-                    center = Offset(cx, cy),
-                    radius = r,
-                    rotationDeg = timeSec * f.spinSpeedDeg + f.phase * 57f,
-                    color = color,
-                    detailed = false
+            if (f.depthLayer == 0) {
+                // Lightweight two-layer soft snow bokeh (no native RadialGradient shader)
+                drawCircle(
+                    color = color.copy(alpha = color.alpha * 0.30f),
+                    radius = r * 1.75f,
+                    center = Offset(cx, cy)
                 )
-                else -> drawDendriteSnowflake(
+                drawCircle(
+                    color = color,
+                    radius = r * 0.85f,
+                    center = Offset(cx, cy)
+                )
+            } else {
+                drawDendriteSnowflake(
                     center = Offset(cx, cy),
                     radius = r,
                     rotationDeg = timeSec * f.spinSpeedDeg + f.phase * 57f,
                     color = color,
-                    detailed = true
+                    detailed = f.depthLayer == 2
                 )
             }
         }
@@ -332,23 +331,25 @@ private val GARLAND_BULB_PALETTE = listOf(
 
 /**
  * Draws twinkling hanging New Year garlands draped in catenary arcs along Kyiv's Dnipro bridges.
- * Coordinates project live into the radar Canvas so garlands pan/zoom/rotate identically with the map.
+ * Accepts a caller-owned [reusablePath] to guarantee zero per-frame Path allocations.
  */
 fun DrawScope.drawKyivBridgeGarlands(
     screenOf: (LatLon) -> Offset,
     zoom: Float,
     animPhase: Float,
     isLightTheme: Boolean,
-    economyModeEnabled: Boolean
+    economyModeEnabled: Boolean,
+    reusablePath: Path
 ) {
     val phaseRad = if (economyModeEnabled) 0.5f else animPhase * (2f * PI.toFloat())
     val wireColor = if (isLightTheme) Color(0x880F172A) else Color(0x88CBD5E1)
     val glowMult = if (isLightTheme) 0.72f else 1.0f
+    val wireWidth = (1.1f + (zoom * 0.14f)).coerceIn(1.0f, 2.2f)
 
-    for ((bridgeIdx, bridge) in KYIV_BRIDGES_FOR_GARLANDS.withIndex()) {
+    for (bridgeIdx in KYIV_BRIDGES_FOR_GARLANDS.indices) {
+        val bridge = KYIV_BRIDGES_FOR_GARLANDS[bridgeIdx]
         val p1 = screenOf(bridge.start)
         val p2 = screenOf(bridge.end)
-        // Skip bridges completely outside viewport
         if (maxOf(p1.x, p2.x) < -60f || minOf(p1.x, p2.x) > size.width + 60f ||
             maxOf(p1.y, p2.y) < -60f || minOf(p1.y, p2.y) > size.height + 60f
         ) continue
@@ -357,16 +358,14 @@ fun DrawScope.drawKyivBridgeGarlands(
         val dy = p2.y - p1.y
         val lenPx = hypot(dx, dy)
         if (lenPx < 4f) {
-            // Very zoomed out: render a warm twinkling star cluster on Kyiv's bridges
             val mid = Offset((p1.x + p2.x) * 0.5f, (p1.y + p2.y) * 0.5f)
             val tw = 0.65f + 0.35f * sin(phaseRad + bridgeIdx * 1.1f)
             val c = GARLAND_BULB_PALETTE[bridgeIdx % GARLAND_BULB_PALETTE.size]
-            drawCircle(c.copy(alpha = 0.30f * tw * glowMult), radius = 5.5f, center = mid)
-            drawCircle(c.copy(alpha = 0.92f * tw), radius = 2.0f, center = mid)
+            drawCircle(c.copy(alpha = (0.30f * tw * glowMult).coerceIn(0f, 1f)), radius = 5.5f, center = mid)
+            drawCircle(c.copy(alpha = (0.92f * tw).coerceIn(0f, 1f)), radius = 2.0f, center = mid)
             continue
         }
 
-        // Unit perpendicular pointing gently downward (visual hanging sag)
         val nx = -dy / lenPx
         val ny = dx / lenPx
         val sagSign = if (ny >= 0f) 1f else -1f
@@ -374,64 +373,51 @@ fun DrawScope.drawKyivBridgeGarlands(
         val swagSpan = lenPx / swags.toFloat()
         val sagDepth = (swagSpan * 0.34f).coerceIn(2.5f, 16f)
 
-        // Draw draped wire path
-        val wirePath = Path().apply {
-            moveTo(p1.x, p1.y)
-            for (s in 0 until swags) {
-                val t0 = s / swags.toFloat()
-                val t1 = (s + 1) / swags.toFloat()
-                val tm = (t0 + t1) * 0.5f
-                val mx = p1.x + dx * tm + nx * sagSign * sagDepth * 1.45f
-                val my = p1.y + dy * tm + ny * sagSign * sagDepth * 1.45f
-                val ex = p1.x + dx * t1
-                val ey = p1.y + dy * t1
-                quadraticTo(mx, my, ex, ey)
-            }
+        reusablePath.rewind()
+        reusablePath.moveTo(p1.x, p1.y)
+        for (s in 0 until swags) {
+            val t0 = s / swags.toFloat()
+            val t1 = (s + 1) / swags.toFloat()
+            val tm = (t0 + t1) * 0.5f
+            reusablePath.quadraticTo(
+                p1.x + dx * tm + nx * sagSign * sagDepth * 1.45f,
+                p1.y + dy * tm + ny * sagSign * sagDepth * 1.45f,
+                p1.x + dx * t1,
+                p1.y + dy * t1
+            )
         }
-        drawPath(
-            path = wirePath,
-            color = wireColor,
-            style = Stroke(width = (1.1f + (zoom * 0.14f)).coerceIn(1.0f, 2.2f))
-        )
+        drawPath(path = reusablePath, color = wireColor, style = Stroke(width = wireWidth))
 
-        // Hanging glowing bulbs distributed along every catenary arc
         val bulbsPerSwag = when {
-            lenPx > 140f -> 5
+            lenPx > 140f -> 4
             lenPx > 70f -> 3
             lenPx > 28f -> 2
             else -> 1
         }
         val bulbCoreR = (1.9f + (zoom - 1.5f).coerceAtLeast(0f) * 0.42f).coerceIn(1.6f, 4.0f)
-        val bulbGlowR = bulbCoreR * 3.1f
+        val bulbGlowR = bulbCoreR * 3.0f
         val totalBulbs = swags * bulbsPerSwag
 
         for (b in 0..totalBulbs) {
             val s = (b / bulbsPerSwag).coerceAtMost(swags - 1)
             val localU = if (b == totalBulbs) 1f else (b % bulbsPerSwag) / bulbsPerSwag.toFloat()
             val t = (s + localU) / swags.toFloat()
-            val sagFactor = 4f * localU * (1f - localU) // parabolic hanging droop inside each swag
+            val sagFactor = 4f * localU * (1f - localU)
             val bx = p1.x + dx * t + nx * sagSign * sagDepth * sagFactor
             val by = p1.y + dy * t + ny * sagSign * sagDepth * sagFactor
             val bulbColor = GARLAND_BULB_PALETTE[(b + bridgeIdx) % GARLAND_BULB_PALETTE.size]
             val wave = 0.58f + 0.42f * cos(phaseRad * 1.5f + b * 0.72f + bridgeIdx * 1.3f)
 
             drawCircle(
-                color = bulbColor.copy(alpha = 0.34f * wave * glowMult),
+                color = bulbColor.copy(alpha = (0.34f * wave * glowMult).coerceIn(0f, 1f)),
                 radius = bulbGlowR,
                 center = Offset(bx, by)
             )
             drawCircle(
-                color = bulbColor.copy(alpha = 0.80f + 0.20f * wave),
+                color = bulbColor.copy(alpha = (0.80f + 0.20f * wave).coerceIn(0f, 1f)),
                 radius = bulbCoreR,
                 center = Offset(bx, by)
             )
-            if (bulbCoreR >= 2.2f) {
-                drawCircle(
-                    color = Color.White.copy(alpha = 0.75f * wave),
-                    radius = bulbCoreR * 0.42f,
-                    center = Offset(bx - bulbCoreR * 0.18f, by - bulbCoreR * 0.18f)
-                )
-            }
         }
     }
 }
@@ -446,7 +432,6 @@ fun NewYearGarlandStrip(
     modifier: Modifier = Modifier
 ) {
     if (!enabled) return
-    val bulbs = remember { GARLAND_BULB_PALETTE }
     val pulseState = if (economyModeEnabled) 0.5f else rememberGarlandPulsePhase()
 
     Canvas(
@@ -464,19 +449,22 @@ fun NewYearGarlandStrip(
             end = Offset(size.width, wireY),
             strokeWidth = 1.0f
         )
+        val glowR = 4.6.dp.toPx()
+        val coreR = 1.8.dp.toPx()
+        val bulbY = size.height * 0.60f
         for (i in 0..count) {
             val x = (i * step + step * 0.5f).coerceIn(4f, size.width - 4f)
-            val bulbColor = bulbs[i % bulbs.size]
+            val bulbColor = GARLAND_BULB_PALETTE[i % GARLAND_BULB_PALETTE.size]
             val wave = 0.55f + 0.45f * cos(pulseState + i * 0.85f)
             drawCircle(
-                color = bulbColor.copy(alpha = 0.26f * wave),
-                radius = 4.6.dp.toPx(),
-                center = Offset(x, size.height * 0.60f)
+                color = bulbColor.copy(alpha = (0.26f * wave).coerceIn(0f, 1f)),
+                radius = glowR,
+                center = Offset(x, bulbY)
             )
             drawCircle(
-                color = bulbColor.copy(alpha = 0.70f + 0.30f * wave),
-                radius = 1.8.dp.toPx(),
-                center = Offset(x, size.height * 0.60f)
+                color = bulbColor.copy(alpha = (0.70f + 0.30f * wave).coerceIn(0f, 1f)),
+                radius = coreR,
+                center = Offset(x, bulbY)
             )
         }
     }
@@ -647,9 +635,8 @@ private data class ConfettiSpec(
 )
 
 /**
- * Full-screen festive New Year 2027 celebration overlay with 4 distinct auto-cycling animations
- * (Fireworks, Aurora & Shooting Stars, Golden Cascade, Crystal Snowstorm).
- * Automatically appears at 00:00 on Jan 1, 2027 and stays until the user taps Skip.
+ * Full-screen festive New Year 2027 celebration overlay with 4 distinct auto-cycling animations.
+ * Zero per-frame shader or Path allocations for rock-solid smooth performance on all devices.
  */
 @Composable
 fun NewYear2027CelebrationOverlay(
@@ -661,7 +648,6 @@ fun NewYear2027CelebrationOverlay(
 
     var sceneIndex by remember { mutableIntStateOf(0) }
     val scenes = remember { NewYear2027Scene.entries }
-    // Auto-cycle smoothly across the 4 animations every 11s without ever closing
     LaunchedEffect(sceneIndex) {
         delay(11_000L)
         sceneIndex = (sceneIndex + 1) % scenes.size
@@ -670,26 +656,25 @@ fun NewYear2027CelebrationOverlay(
 
     val stars = remember {
         val rng = Random(202701)
-        List(80) {
+        List(56) {
             StarSpec(
                 x = rng.nextFloat(),
                 y = rng.nextFloat() * 0.80f,
-                radiusDp = 0.8f + rng.nextFloat() * 1.9f,
+                radiusDp = 0.9f + rng.nextFloat() * 1.8f,
                 phase = rng.nextFloat() * (2f * PI.toFloat()),
-                twinkleSpeed = 1.1f + rng.nextFloat() * 2.4f
+                twinkleSpeed = 1.1f + rng.nextFloat() * 2.2f
             )
         }
     }
 
     val bursts = remember {
         listOf(
-            FireworkBurst(0.22f, 0.24f, 0.0f, 3.6f, 0.22f, Color(0xFFFCD34D), Color(0xFFFEF08A), 28, 1),
-            FireworkBurst(0.76f, 0.22f, 0.8f, 3.8f, 0.24f, Color(0xFF38BDF8), Color(0xFFE0F2FE), 30, 2),
-            FireworkBurst(0.50f, 0.19f, 1.5f, 4.1f, 0.26f, Color(0xFFFB7185), Color(0xFFFCD34D), 32, 3),
-            FireworkBurst(0.18f, 0.44f, 2.2f, 4.4f, 0.19f, Color(0xFF34D399), Color(0xFFA7F3D0), 24, 4),
-            FireworkBurst(0.84f, 0.42f, 2.9f, 3.9f, 0.20f, Color(0xFFC084FC), Color(0xFFFDE68A), 26, 5),
-            FireworkBurst(0.42f, 0.62f, 1.1f, 4.7f, 0.18f, Color(0xFFFBBF24), Color(0xFF7DD3FC), 22, 6),
-            FireworkBurst(0.66f, 0.68f, 2.5f, 4.5f, 0.19f, Color(0xFFF472B6), Color(0xFFFEF08A), 24, 7)
+            FireworkBurst(0.22f, 0.24f, 0.0f, 3.6f, 0.22f, Color(0xFFFCD34D), Color(0xFFFEF08A), 22, 1),
+            FireworkBurst(0.76f, 0.22f, 0.8f, 3.8f, 0.24f, Color(0xFF38BDF8), Color(0xFFE0F2FE), 24, 2),
+            FireworkBurst(0.50f, 0.19f, 1.5f, 4.1f, 0.26f, Color(0xFFFB7185), Color(0xFFFCD34D), 24, 3),
+            FireworkBurst(0.18f, 0.44f, 2.2f, 4.4f, 0.19f, Color(0xFF34D399), Color(0xFFA7F3D0), 18, 4),
+            FireworkBurst(0.84f, 0.42f, 2.9f, 3.9f, 0.20f, Color(0xFFC084FC), Color(0xFFFDE68A), 20, 5),
+            FireworkBurst(0.42f, 0.62f, 1.1f, 4.7f, 0.18f, Color(0xFFFBBF24), Color(0xFF7DD3FC), 18, 6)
         )
     }
 
@@ -703,17 +688,17 @@ fun NewYear2027CelebrationOverlay(
             Color(0xFFE0F2FE),
             Color(0xFFFDE68A)
         )
-        List(52) { i ->
+        List(36) { i ->
             ConfettiSpec(
                 startX = rng.nextFloat(),
                 startY = rng.nextFloat(),
-                speedY = 0.055f + rng.nextFloat() * 0.085f,
-                driftAmp = 0.012f + rng.nextFloat() * 0.025f,
-                driftFreq = 0.7f + rng.nextFloat() * 1.4f,
+                speedY = 0.055f + rng.nextFloat() * 0.080f,
+                driftAmp = 0.012f + rng.nextFloat() * 0.022f,
+                driftFreq = 0.7f + rng.nextFloat() * 1.3f,
                 phase = rng.nextFloat() * (2f * PI.toFloat()),
-                spinSpeed = (rng.nextFloat() - 0.5f) * 160f,
-                widthDp = 3.5f + rng.nextFloat() * 4.5f,
-                heightDp = 2.0f + rng.nextFloat() * 2.5f,
+                spinSpeed = (rng.nextFloat() - 0.5f) * 150f,
+                widthDp = 3.5f + rng.nextFloat() * 4.2f,
+                heightDp = 2.0f + rng.nextFloat() * 2.4f,
                 color = palette[i % palette.size]
             )
         }
@@ -721,22 +706,24 @@ fun NewYear2027CelebrationOverlay(
 
     val heroFlakes = remember {
         val rng = Random(202709)
-        List(34) { idx ->
+        List(24) { idx ->
             SnowFlake(
                 startX = rng.nextFloat(),
                 startY = rng.nextFloat(),
-                speedY = 0.040f + rng.nextFloat() * 0.075f,
-                driftAmp = 0.018f + rng.nextFloat() * 0.032f,
-                driftFreq = 0.6f + rng.nextFloat() * 1.4f,
+                speedY = 0.042f + rng.nextFloat() * 0.070f,
+                driftAmp = 0.018f + rng.nextFloat() * 0.028f,
+                driftFreq = 0.6f + rng.nextFloat() * 1.3f,
                 phase = rng.nextFloat() * (2f * PI.toFloat()),
-                radiusDp = if (idx % 3 == 0) 8.5f + rng.nextFloat() * 4.5f else 4.5f + rng.nextFloat() * 3.0f,
-                alpha = 0.55f + rng.nextFloat() * 0.35f,
+                radiusDp = if (idx % 3 == 0) 8.5f + rng.nextFloat() * 4.0f else 4.8f + rng.nextFloat() * 2.8f,
+                alpha = 0.55f + rng.nextFloat() * 0.32f,
                 depthLayer = if (idx % 3 == 0) 2 else 1,
-                spinSpeedDeg = (rng.nextFloat() - 0.5f) * 65f,
+                spinSpeedDeg = (rng.nextFloat() - 0.5f) * 60f,
                 warmTint = idx % 5 == 0
             )
         }
     }
+
+    val reusableAuroraPath = remember { Path() }
 
     val morphProgress = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
@@ -757,8 +744,8 @@ fun NewYear2027CelebrationOverlay(
         label = "ny2027_time"
     )
     val glowPulse by infinite.animateFloat(
-        initialValue = 0.93f,
-        targetValue = 1.07f,
+        initialValue = 0.94f,
+        targetValue = 1.06f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 2_200, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
@@ -783,7 +770,6 @@ fun NewYear2027CelebrationOverlay(
         }
     }
 
-    // Intercept all taps so the overlay stays until the user explicitly taps Skip
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -794,56 +780,50 @@ fun NewYear2027CelebrationOverlay(
             )
             .testTag("ny2027_celebration_overlay")
     ) {
-        // Crossfading animated background scenes
         Crossfade(
             targetState = activeScene,
-            animationSpec = tween(durationMillis = 900),
+            animationSpec = tween(durationMillis = 750),
             label = "ny2027_scene_fade"
         ) { scene ->
-            val bgColors = when (scene) {
-                NewYear2027Scene.FIREWORKS -> listOf(Color(0xF5111B36), Color(0xFA090E1E), Color(0xFC04060D))
-                NewYear2027Scene.AURORA -> listOf(Color(0xF507212B), Color(0xFA06111F), Color(0xFC040812))
-                NewYear2027Scene.GOLDEN_CASCADE -> listOf(Color(0xF5261A09), Color(0xFA140D06), Color(0xFC080503))
-                NewYear2027Scene.SNOWSTORM -> listOf(Color(0xF50D223A), Color(0xFA081526), Color(0xFC040912))
+            val bgBrush = remember(scene) {
+                val colors = when (scene) {
+                    NewYear2027Scene.FIREWORKS -> listOf(Color(0xF5111B36), Color(0xFA090E1E), Color(0xFC04060D))
+                    NewYear2027Scene.AURORA -> listOf(Color(0xF507212B), Color(0xFA06111F), Color(0xFC040812))
+                    NewYear2027Scene.GOLDEN_CASCADE -> listOf(Color(0xF5261A09), Color(0xFA140D06), Color(0xFC080503))
+                    NewYear2027Scene.SNOWSTORM -> listOf(Color(0xF50D223A), Color(0xFA081526), Color(0xFC040912))
+                }
+                Brush.radialGradient(colors = colors)
             }
             Canvas(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Brush.radialGradient(colors = bgColors))
+                    .background(bgBrush)
             ) {
                 val w = size.width
                 val h = size.height
                 if (w <= 1f || h <= 1f) return@Canvas
                 val minDim = minOf(w, h)
 
-                // Ambient hero halo tinted to active scene
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            scene.accent.copy(alpha = 0.24f),
-                            Color(0x1038BDF8),
-                            Color.Transparent
-                        ),
-                        center = Offset(w * 0.5f, h * 0.45f),
-                        radius = minDim * 0.62f * glowPulse
-                    ),
-                    radius = minDim * 0.62f * glowPulse,
-                    center = Offset(w * 0.5f, h * 0.45f)
-                )
+                // Soft layered ambient glow (zero per-frame shader allocations)
+                val center = Offset(w * 0.5f, h * 0.45f)
+                drawCircle(scene.accent.copy(alpha = 0.08f), radius = minDim * 0.54f * glowPulse, center = center)
+                drawCircle(scene.accent.copy(alpha = 0.11f), radius = minDim * 0.34f * glowPulse, center = center)
 
-                // Twinkling stars on every scene
-                for (s in stars) {
+                // Twinkling stars
+                for (i in stars.indices) {
+                    val s = stars[i]
                     val tw = 0.25f + 0.75f * (0.5f + 0.5f * sin(showTimeSec * s.twinkleSpeed + s.phase))
                     drawCircle(
-                        color = Color(0xFFE0F2FE).copy(alpha = tw * 0.85f),
-                        radius = s.radiusDp.dp.toPx() * (0.85f + 0.3f * tw),
+                        color = Color(0xFFE0F2FE).copy(alpha = (tw * 0.85f).coerceIn(0f, 1f)),
+                        radius = (s.radiusDp.dp.toPx() * (0.85f + 0.3f * tw)).coerceAtLeast(0.8f),
                         center = Offset(s.x * w, s.y * h)
                     )
                 }
 
                 when (scene) {
                     NewYear2027Scene.FIREWORKS -> {
-                        for (b in bursts) {
+                        for (bIdx in bursts.indices) {
+                            val b = bursts[bIdx]
                             val cycle = ((showTimeSec + b.startOffsetSec) % b.periodSec) / b.periodSec
                             val cx = b.centerX * w
                             val cy = b.centerY * h
@@ -852,22 +832,22 @@ fun NewYear2027CelebrationOverlay(
                                 val ry = h * 0.96f + (cy - h * 0.96f) * (1f - (1f - rise) * (1f - rise))
                                 drawLine(
                                     color = b.secondaryColor.copy(alpha = 0.85f),
-                                    start = Offset(cx, ry + 26.dp.toPx()),
+                                    start = Offset(cx, ry + 24.dp.toPx()),
                                     end = Offset(cx, ry),
                                     strokeWidth = 2.4f,
                                     cap = StrokeCap.Round
                                 )
-                                drawCircle(Color.White, radius = 3.2.dp.toPx(), center = Offset(cx, ry))
+                                drawCircle(Color.White, radius = 3.0.dp.toPx(), center = Offset(cx, ry))
                             } else {
                                 val t = ((cycle - 0.22f) / 0.78f).coerceIn(0f, 1f)
                                 val ease = 1f - (1f - t) * (1f - t)
-                                val fade = (1f - t).let { it * it }.coerceIn(0f, 1f)
+                                val fade = ((1f - t) * (1f - t)).coerceIn(0f, 1f)
                                 val maxR = minDim * b.maxRadiusFraction
                                 val gravity = t * t * minDim * 0.10f
                                 if (t < 0.18f) {
                                     drawCircle(
-                                        color = Color.White.copy(alpha = (1f - t / 0.18f) * 0.65f),
-                                        radius = maxR * 0.28f * (0.4f + t * 3f),
+                                        color = Color.White.copy(alpha = ((1f - t / 0.18f) * 0.62f).coerceIn(0f, 1f)),
+                                        radius = (maxR * 0.26f * (0.4f + t * 3f)).coerceAtLeast(1f),
                                         center = Offset(cx, cy)
                                     )
                                 }
@@ -882,21 +862,22 @@ fun NewYear2027CelebrationOverlay(
                                     val ty = cy + (sin(angle) * tailDist).toFloat() + gravity * 0.72f
                                     val sparkColor = if (i % 3 == 0) b.secondaryColor else b.color
                                     drawLine(
-                                        color = sparkColor.copy(alpha = fade * 0.85f),
+                                        color = sparkColor.copy(alpha = (fade * 0.85f).coerceIn(0f, 1f)),
                                         start = Offset(tx, ty),
                                         end = Offset(sx, sy),
-                                        strokeWidth = (2.8f - t * 1.4f).coerceAtLeast(1.0f),
+                                        strokeWidth = (2.6f - t * 1.3f).coerceAtLeast(1.0f),
                                         cap = StrokeCap.Round
                                     )
                                     drawCircle(
-                                        color = Color.White.copy(alpha = fade * 0.92f),
-                                        radius = (2.2.dp.toPx() * (1f - t * 0.45f)).coerceAtLeast(1f),
+                                        color = Color.White.copy(alpha = (fade * 0.90f).coerceIn(0f, 1f)),
+                                        radius = (2.1.dp.toPx() * (1f - t * 0.45f)).coerceAtLeast(1f),
                                         center = Offset(sx, sy)
                                     )
                                 }
                             }
                         }
-                        for (c in confetti) {
+                        for (i in confetti.indices) {
+                            val c = confetti[i]
                             val yFrac = (c.startY + showTimeSec * c.speedY) % 1f
                             val xFrac = (c.startX + sin(showTimeSec * c.driftFreq + c.phase) * c.driftAmp + 1f) % 1f
                             val px = xFrac * w
@@ -914,32 +895,24 @@ fun NewYear2027CelebrationOverlay(
                     }
 
                     NewYear2027Scene.AURORA -> {
-                        // Flowing multi-ribbon northern lights across upper sky
-                        val ribbonColors = listOf(Color(0x5534D399), Color(0x4838BDF8), Color(0x40C084FC))
-                        for ((idx, rc) in ribbonColors.withIndex()) {
-                            val path = Path()
+                        val ribbonColors = arrayOf(Color(0x4034D399), Color(0x3638BDF8), Color(0x30C084FC))
+                        for (idx in ribbonColors.indices) {
+                            val rc = ribbonColors[idx]
+                            reusableAuroraPath.rewind()
                             val baseY = h * (0.22f + idx * 0.11f)
-                            val steps = 20
-                            path.moveTo(0f, baseY)
+                            val steps = 16
+                            reusableAuroraPath.moveTo(0f, baseY)
                             for (st in 0..steps) {
                                 val u = st / steps.toFloat()
                                 val x = u * w
-                                val wave = sin(u * 5.2f + showTimeSec * (0.45f + idx * 0.12f) + idx * 1.4f) * h * 0.065f
-                                path.lineTo(x, baseY + wave)
+                                val wave = sin(u * 5.2f + showTimeSec * (0.45f + idx * 0.12f) + idx * 1.4f) * h * 0.06f
+                                reusableAuroraPath.lineTo(x, baseY + wave)
                             }
-                            path.lineTo(w, baseY + h * 0.24f)
-                            path.lineTo(0f, baseY + h * 0.24f)
-                            path.close()
-                            drawPath(
-                                path = path,
-                                brush = Brush.verticalGradient(
-                                    colors = listOf(rc, rc.copy(alpha = rc.alpha * 0.2f), Color.Transparent),
-                                    startY = baseY - h * 0.08f,
-                                    endY = baseY + h * 0.26f
-                                )
-                            )
+                            reusableAuroraPath.lineTo(w, baseY + h * 0.22f)
+                            reusableAuroraPath.lineTo(0f, baseY + h * 0.22f)
+                            reusableAuroraPath.close()
+                            drawPath(path = reusableAuroraPath, color = rc)
                         }
-                        // Diagonal shooting stars
                         for (m in 0 until 4) {
                             val period = 3.2f + m * 0.9f
                             val cyc = ((showTimeSec + m * 1.1f) % period) / period
@@ -950,16 +923,19 @@ fun NewYear2027CelebrationOverlay(
                                 val travel = minDim * 0.42f * t
                                 val hx = startX + travel
                                 val hy = startY + travel * 0.55f
-                                val fade = sin(t * PI.toFloat())
+                                val fade = sin(t * PI.toFloat()).coerceIn(0f, 1f)
                                 drawLine(
-                                    brush = Brush.linearGradient(
-                                        colors = listOf(Color.Transparent, Color(0xFF7DD3FC).copy(alpha = 0.7f * fade), Color.White.copy(alpha = fade)),
-                                        start = Offset(hx - 68.dp.toPx(), hy - 37.dp.toPx()),
-                                        end = Offset(hx, hy)
-                                    ),
-                                    start = Offset(hx - 68.dp.toPx(), hy - 37.dp.toPx()),
+                                    color = Color(0xFF7DD3FC).copy(alpha = 0.45f * fade),
+                                    start = Offset(hx - 64.dp.toPx(), hy - 35.dp.toPx()),
                                     end = Offset(hx, hy),
-                                    strokeWidth = 2.6f,
+                                    strokeWidth = 2.0f,
+                                    cap = StrokeCap.Round
+                                )
+                                drawLine(
+                                    color = Color.White.copy(alpha = fade),
+                                    start = Offset(hx - 24.dp.toPx(), hy - 13.dp.toPx()),
+                                    end = Offset(hx, hy),
+                                    strokeWidth = 2.8f,
                                     cap = StrokeCap.Round
                                 )
                                 drawCircle(Color.White.copy(alpha = fade), radius = 3.0.dp.toPx(), center = Offset(hx, hy))
@@ -968,28 +944,20 @@ fun NewYear2027CelebrationOverlay(
                     }
 
                     NewYear2027Scene.GOLDEN_CASCADE -> {
-                        // Rising warm sky lanterns
-                        for (l in 0 until 10) {
+                        for (l in 0 until 9) {
                             val spd = 0.032f + (l % 4) * 0.011f
                             val yFrac = 1.08f - ((showTimeSec * spd + l * 0.13f) % 1.16f)
-                            val xFrac = (0.08f + (l * 0.09f) % 0.84f) + sin(showTimeSec * 0.9f + l * 1.7f) * 0.025f
+                            val xFrac = (0.08f + (l * 0.095f) % 0.84f) + sin(showTimeSec * 0.9f + l * 1.7f) * 0.025f
                             val lx = xFrac * w
                             val ly = yFrac * h
-                            val lr = (7f + (l % 3) * 3.5f).dp.toPx()
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(Color(0x55FDE68A), Color(0x18F59E0B), Color.Transparent),
-                                    center = Offset(lx, ly),
-                                    radius = lr * 2.5f
-                                ),
-                                radius = lr * 2.5f,
-                                center = Offset(lx, ly)
-                            )
-                            drawCircle(Color(0xFFF59E0B).copy(alpha = 0.78f), radius = lr * 0.62f, center = Offset(lx, ly))
-                            drawCircle(Color(0xFFFFFBEB).copy(alpha = 0.90f), radius = lr * 0.28f, center = Offset(lx, ly + lr * 0.12f))
+                            val lr = (7f + (l % 3) * 3.0f).dp.toPx()
+                            drawCircle(Color(0x28FDE68A), radius = lr * 2.1f, center = Offset(lx, ly))
+                            drawCircle(Color(0x52F59E0B), radius = lr * 1.25f, center = Offset(lx, ly))
+                            drawCircle(Color(0xD8F59E0B), radius = lr * 0.62f, center = Offset(lx, ly))
+                            drawCircle(Color(0xEBFFFBEB), radius = lr * 0.28f, center = Offset(lx, ly + lr * 0.12f))
                         }
-                        // Shimmering golden rain cascade
-                        for (c in confetti) {
+                        for (i in confetti.indices) {
+                            val c = confetti[i]
                             val yFrac = (c.startY + showTimeSec * c.speedY * 1.25f) % 1f
                             val xFrac = (c.startX + sin(showTimeSec * c.driftFreq + c.phase) * c.driftAmp * 0.6f + 1f) % 1f
                             val px = xFrac * w
@@ -997,19 +965,18 @@ fun NewYear2027CelebrationOverlay(
                             val tw = 0.5f + 0.5f * sin(showTimeSec * 3.5f + c.phase)
                             val dropColor = if (c.phase > 3.1f) Color(0xFFFFF7C2) else Color(0xFFFBBF24)
                             drawLine(
-                                color = dropColor.copy(alpha = 0.72f * tw),
+                                color = dropColor.copy(alpha = (0.72f * tw).coerceIn(0f, 1f)),
                                 start = Offset(px, py - (10f + c.heightDp * 3f)),
                                 end = Offset(px, py),
                                 strokeWidth = 2.0f,
                                 cap = StrokeCap.Round
                             )
-                            drawCircle(Color.White.copy(alpha = 0.85f * tw), radius = 1.9.dp.toPx(), center = Offset(px, py))
+                            drawCircle(Color.White.copy(alpha = (0.85f * tw).coerceIn(0f, 1f)), radius = 1.9.dp.toPx(), center = Offset(px, py))
                         }
                     }
 
                     NewYear2027Scene.SNOWSTORM -> {
-                        // Frosty glowing crystal halo ring behind 2027
-                        val ringR = minDim * 0.36f * glowPulse
+                        val ringR = (minDim * 0.36f * glowPulse).coerceAtLeast(10f)
                         drawCircle(
                             color = Color(0x447DD3FC),
                             radius = ringR,
@@ -1022,8 +989,8 @@ fun NewYear2027CelebrationOverlay(
                             center = Offset(w * 0.5f, h * 0.44f),
                             style = Stroke(width = 1.2f)
                         )
-                        // Swirling detailed dendrite snowflakes
-                        for (f in heroFlakes) {
+                        for (i in heroFlakes.indices) {
+                            val f = heroFlakes[i]
                             val yFrac = (f.startY + showTimeSec * f.speedY) % 1f
                             val swirl = sin(showTimeSec * f.driftFreq + f.phase) * f.driftAmp + sin(showTimeSec * 0.35f) * 0.04f
                             val xFrac = ((f.startX + swirl) % 1f + 1f) % 1f

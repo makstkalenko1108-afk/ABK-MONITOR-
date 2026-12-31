@@ -471,9 +471,9 @@ fun RadarScreen(
             newYearThemeEnabled = uiState.settings.newYearThemeEnabled
         )
 
-        // New Year festive snowfall overlay (touch-passthrough, respects economy mode)
+        // New Year festive snowfall overlay (touch-passthrough, paused behind 2027 full-screen show)
         NewYearSnowfallOverlay(
-            enabled = uiState.settings.newYearThemeEnabled,
+            enabled = uiState.settings.newYearThemeEnabled && !showNewYear2027Overlay,
             isLightTheme = isLightTheme,
             economyModeEnabled = uiState.settings.economyModeEnabled
         )
