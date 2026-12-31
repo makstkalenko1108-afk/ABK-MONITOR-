@@ -1209,6 +1209,15 @@ fun RadarMapCanvas(
         ),
         label = "motion_phase"
     )
+    val santaPhaseState: State<Float> = infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 58_000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "santa_flight_phase"
+    )
 
     // Keep latest callbacks/data in State holders so pointerInput(Unit) NEVER restarts mid-gesture
     val currentTargets by rememberUpdatedState(preparedTargets)
@@ -3055,6 +3064,17 @@ fun RadarMapCanvas(
                             pointA = screenA,
                             pointB = screenB,
                             labelLayout = rulerLabelLayout
+                        )
+                    }
+
+                    // Festive Santa Claus sleigh & reindeer flying over Ukraine
+                    if (newYearThemeEnabled && !economyModeEnabled && animationQuality != AnimationQuality.OFF) {
+                        drawSantaSleighOnMap(
+                            screenOf = ::screenOfDouble,
+                            flightProgress = santaPhaseState.value,
+                            zoom = z,
+                            isLightTheme = isLightTheme,
+                            reusablePath = reusableBridgePath
                         )
                     }
                     } // end Layer 2 rotation transform
