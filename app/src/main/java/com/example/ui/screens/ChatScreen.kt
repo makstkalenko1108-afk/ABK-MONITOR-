@@ -283,7 +283,7 @@ private fun PublicChatContent(
                     Text(
                         text = "Чат ABK_MONITOR",
                         style = MaterialTheme.typography.titleLarge,
-                        color = TextPrimary,
+                        color = MaterialTheme.colorScheme.onBackground,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -560,19 +560,19 @@ private fun PublicChatContent(
                                 Icon(
                                     imageVector = Icons.Default.Forum,
                                     contentDescription = null,
-                                    tint = TextMuted,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(40.dp)
                                 )
                                 Text(
                                     text = "У кімнаті «${uiState.selectedRoom.titleUk}» ще немає повідомлень",
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = TextPrimary,
+                                    color = MaterialTheme.colorScheme.onBackground,
                                     textAlign = TextAlign.Center
                                 )
                                 Text(
                                     text = "Поділіться інформацією про напрямок цілей, відповідайте на повідомлення або прикріпіть мітку з карти.",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = TextSecondary,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     textAlign = TextAlign.Center
                                 )
                             }

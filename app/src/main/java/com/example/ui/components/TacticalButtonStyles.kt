@@ -63,29 +63,29 @@ fun TacticalGlassIconButton(
         label = "tactical_btn_scale"
     )
     val bgTop = when {
-        active && isLight -> accent.copy(alpha = 0.16f)
+        active && isLight -> Color(0xF81E293B)
         active -> accent.copy(alpha = 0.20f)
-        isLight -> Color(0xF5F8FAFC)
+        isLight -> Color(0xF5111827)
         else -> Color(0xF2181C24)
     }
     val bgBottom = when {
-        active && isLight -> accent.copy(alpha = 0.10f)
+        active && isLight -> Color(0xFA0B0F17)
         active -> Color(0xF212161E)
-        isLight -> Color(0xF5EDF1F7)
+        isLight -> Color(0xFA090D16)
         else -> Color(0xF70E1117)
     }
     val rimStart = when {
-        active || glow -> accent.copy(alpha = 0.88f)
-        isLight -> Color(0x440F172A)
+        active || glow -> accent.copy(alpha = 0.92f)
+        isLight -> Color(0x66FFFFFF)
         else -> Color(0x42CBD5E1)
     }
     val rimEnd = when {
-        active || glow -> accent.copy(alpha = 0.48f)
-        isLight -> Color(0x1F0F172A)
+        active || glow -> accent.copy(alpha = 0.52f)
+        isLight -> Color(0x330F172A)
         else -> Color(0x1F475569)
     }
-    val shadowElev = if (pressed) 1.dp else if (active || glow) 5.dp else 3.dp
-    val shadowColor = if (isLight) Color.Black.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.58f)
+    val shadowElev = if (pressed) 1.dp else if (active || glow) 6.dp else 4.dp
+    val shadowColor = if (isLight) Color.Black.copy(alpha = 0.34f) else Color.Black.copy(alpha = 0.58f)
 
     Box(
         contentAlignment = Alignment.Center,
@@ -146,28 +146,28 @@ fun TacticalGlassPillSurface(
     val effectiveRadius = if (cornerRadius > 16.dp) 12.dp else cornerRadius
     val shape = RoundedCornerShape(effectiveRadius)
     val bgTop = when {
-        active && isLight -> accent.copy(alpha = 0.16f)
+        active && isLight -> Color(0xF81E293B)
         active -> accent.copy(alpha = 0.20f)
-        isLight -> Color(0xF5F8FAFC)
+        isLight -> Color(0xF5111827)
         else -> Color(0xF2171B23)
     }
     val bgBottom = when {
-        active && isLight -> accent.copy(alpha = 0.10f)
+        active && isLight -> Color(0xFA0B0F17)
         active -> Color(0xF411151C)
-        isLight -> Color(0xF5ECEFF5)
+        isLight -> Color(0xFA090D16)
         else -> Color(0xF70D1016)
     }
     val rimStart = when {
-        active || glow -> accent.copy(alpha = 0.86f)
-        isLight -> Color(0x400F172A)
+        active || glow -> accent.copy(alpha = 0.90f)
+        isLight -> Color(0x66FFFFFF)
         else -> Color(0x3DCBD5E1)
     }
     val rimEnd = when {
-        active || glow -> accent.copy(alpha = 0.45f)
-        isLight -> Color(0x1C0F172A)
+        active || glow -> accent.copy(alpha = 0.48f)
+        isLight -> Color(0x330F172A)
         else -> Color(0x1E475569)
     }
-    val shadowColor = if (isLight) Color.Black.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.56f)
+    val shadowColor = if (isLight) Color.Black.copy(alpha = 0.34f) else Color.Black.copy(alpha = 0.56f)
 
     val clickMod = if (onClick != null) {
         Modifier.clickable(

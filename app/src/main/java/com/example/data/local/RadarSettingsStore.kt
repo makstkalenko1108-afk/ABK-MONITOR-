@@ -58,6 +58,7 @@ class RadarSettingsStore(private val context: Context) {
         val TARGET_SCALE = floatPreferencesKey("target_scale")
         val ANIMATE_TARGET_MOTION = booleanPreferencesKey("animate_target_motion")
         val NEW_YEAR_THEME_ENABLED = booleanPreferencesKey("new_year_theme_enabled")
+        val NEW_YEAR_2027_CELEBRATION_DISMISSED = booleanPreferencesKey("new_year_2027_celebration_dismissed")
         val HUD_COLLAPSED = booleanPreferencesKey("hud_collapsed")
 
         val HOME_CITY_ID = stringPreferencesKey("home_city_id")
@@ -241,6 +242,7 @@ class RadarSettingsStore(private val context: Context) {
             isLightAppTheme = isLightAppTheme,
             colorblindMode = prefs[Keys.COLORBLIND_MODE] ?: false,
             newYearThemeEnabled = prefs[Keys.NEW_YEAR_THEME_ENABLED] ?: true,
+            newYear2027CelebrationDismissed = prefs[Keys.NEW_YEAR_2027_CELEBRATION_DISMISSED] ?: false,
             hasCompletedOnboarding = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
             lastSafeCheckInMillis = prefs[Keys.LAST_SAFE_CHECKIN_MILLIS]?.takeIf { it > 0L },
             lastSeenChangelogVersion = prefs[Keys.LAST_SEEN_CHANGELOG_VERSION] ?: 0,
@@ -482,6 +484,10 @@ class RadarSettingsStore(private val context: Context) {
 
     suspend fun updateNewYearThemeEnabled(enabled: Boolean) {
         context.radarDataStore.edit { it[Keys.NEW_YEAR_THEME_ENABLED] = enabled }
+    }
+
+    suspend fun updateNewYear2027CelebrationDismissed(dismissed: Boolean) {
+        context.radarDataStore.edit { it[Keys.NEW_YEAR_2027_CELEBRATION_DISMISSED] = dismissed }
     }
 
     suspend fun updateCustomAlertRadiusKm(radiusKm: Int) {

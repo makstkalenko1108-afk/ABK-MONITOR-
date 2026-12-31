@@ -249,7 +249,7 @@ fun RegionsScreen(
         Text(
             text = "Регіони та мій сектор",
             style = MaterialTheme.typography.headlineSmall,
-            color = TextPrimary
+            color = MaterialTheme.colorScheme.onBackground
         )
         Spacer(modifier = Modifier.height(8.dp))
 
@@ -476,7 +476,7 @@ fun RegionsScreen(
                         RegionQuickFilter.ALL -> "Нічого не знайдено за запитом"
                     },
                     style = MaterialTheme.typography.titleSmall,
-                    color = TextPrimary
+                    color = MaterialTheme.colorScheme.onBackground
                 )
                 if (search.isNotEmpty() || quickFilter != RegionQuickFilter.ALL) {
                     Spacer(modifier = Modifier.height(8.dp))

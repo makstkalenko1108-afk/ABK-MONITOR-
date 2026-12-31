@@ -2104,6 +2104,10 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { repository.updateNewYearThemeEnabled(enabled) }
     }
 
+    fun dismissNewYear2027Celebration() {
+        viewModelScope.launch { repository.updateNewYear2027CelebrationDismissed(true) }
+    }
+
     fun updateLayers(transform: (MapLayersConfig) -> MapLayersConfig) {
         viewModelScope.launch { repository.updateLayers(transform) }
     }

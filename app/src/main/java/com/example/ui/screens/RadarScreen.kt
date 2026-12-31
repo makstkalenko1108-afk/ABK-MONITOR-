@@ -14,13 +14,16 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -54,6 +57,8 @@ import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BatterySaver
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Edit
@@ -108,6 +113,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -115,6 +121,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -230,6 +237,7 @@ fun RadarScreen(
     onUpdateLayers: ((MapLayersConfig) -> MapLayersConfig) -> Unit,
     onUpdateAnimateMotion: (Boolean) -> Unit,
     onToggleNewYearTheme: (Boolean) -> Unit = {},
+    onDismissNewYear2027Celebration: () -> Unit = {},
     onToggleHudCollapsed: (Boolean) -> Unit = {},
     onToggleQuickMute: () -> Unit,
     onJumpToTarget: (RadarTarget) -> Unit,
@@ -307,6 +315,26 @@ fun RadarScreen(
     var showMapErrorDialog by remember { mutableStateOf(false) }
     var dismissedUrgentKey by remember { mutableStateOf<String?>(null) }
     var isRulerActive by remember { mutableStateOf(false) }
+    var mapControlsHidden by rememberSaveable { mutableStateOf(false) }
+    var previewNewYear2027 by remember { mutableStateOf(false) }
+    var celebrationClockMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(uiState.settings.newYear2027CelebrationDismissed) {
+        if (!uiState.settings.newYear2027CelebrationDismissed) {
+            val midnight2027 = com.example.ui.components.newYear2027MidnightMillis()
+            while (celebrationClockMs < midnight2027) {
+                val now = System.currentTimeMillis()
+                celebrationClockMs = now
+                if (now >= midnight2027) break
+                val remaining = midnight2027 - now
+                delay(if (remaining > 60_000L) 15_000L else 1_000L)
+            }
+        }
+    }
+    val showNewYear2027Overlay = com.example.ui.components.shouldShowNewYear2027Celebration(
+        nowMillis = celebrationClockMs,
+        dismissed = uiState.settings.newYear2027CelebrationDismissed,
+        previewRequested = previewNewYear2027
+    )
     var rulerPointA by remember { mutableStateOf<LatLon?>(null) }
     var rulerPointB by remember { mutableStateOf<LatLon?>(null) }
     var mapTilerStatus by remember { mutableStateOf(MapTilerStatus.IDLE) }
@@ -439,7 +467,8 @@ fun RadarScreen(
             alertFillColorHex = airAlertConfig.fillColorHex,
             yellowAlertFillColorHex = airAlertConfig.yellowFillColorHex,
             alertFillOpacity = airAlertConfig.fillOpacity,
-            isAlertSourceStale = alertSyncHealth.isStale
+            isAlertSourceStale = alertSyncHealth.isStale,
+            newYearThemeEnabled = uiState.settings.newYearThemeEnabled
         )
 
         // New Year festive snowfall overlay (touch-passthrough, respects economy mode)
@@ -655,7 +684,7 @@ fun RadarScreen(
                                         fontFamily = JetBrainsMonoFontFamily,
                                         fontFeatureSettings = "tnum"
                                     ),
-                                    color = TextSecondary,
+                                    color = onPanelSecondary,
                                     maxLines = 1,
                                     softWrap = false,
                                     overflow = TextOverflow.Ellipsis
@@ -768,7 +797,7 @@ fun RadarScreen(
                                             "Моє місто / район: вся Україна"
                                         },
                                         style = MaterialTheme.typography.titleSmall,
-                                        color = TextPrimary,
+                                        color = onPanelPrimary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -923,7 +952,7 @@ fun RadarScreen(
                                             fontFeatureSettings = "tnum"
                                         ),
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (selected) onPanelPrimary else TextSecondary,
+                                        color = if (selected) onPanelPrimary else onPanelSecondary,
                                         maxLines = 1,
                                         softWrap = false
                                     )
@@ -1017,7 +1046,7 @@ fun RadarScreen(
                                 fontFeatureSettings = "tnum"
                             ),
                             fontWeight = FontWeight.Bold,
-                            color = if (closestThreatInfo.isUrgent) ctAccent else TextSecondary,
+                            color = if (closestThreatInfo.isUrgent) ctAccent else onPanelSecondary,
                             maxLines = 1
                         )
                     }
@@ -1054,7 +1083,7 @@ fun RadarScreen(
                             text = "Стеження: ${followedTarget.locationLabel} ✕",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = TextPrimary,
+                            color = if (isLightTheme) Color.Black else TextPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1093,7 +1122,7 @@ fun RadarScreen(
                             Text(
                                 text = "Увімкніть звук, щоб чути тривогу та відбій",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = TextPrimary,
+                                color = if (isLightTheme) Color.Black else TextPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -1479,272 +1508,378 @@ fun RadarScreen(
             verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             val layersNow = uiState.settings.layers
+            val hasBallisticForHandle = uiState.allTargets.any { it.threatType == ThreatType.BALLISTIC }
+            val threatsDrawerAccent = when {
+                hasBallisticForHandle -> ThreatBallisticRed
+                uiState.totalTargetUnits > 0 -> ThreatUavAmber
+                else -> RadarCyan
+            }
             // Compact corner controls + horizontal tools strip hidden automatically when a detail card is open
+            // User can also tuck all map buttons away to the left like a curtain ("шторка")
             AnimatedVisibility(
                 visible = !hasSelectionOuter,
                 enter = fadeIn(),
                 exit = fadeOut()
             ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(7.dp)
-                ) {
-                    // Compact Left (Zoom + optional Compass) and Right (Hero Threats Counter)
-                    // Keeps vertical height ~125dp max so controls NEVER collide with top HUD!
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Bottom
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = !mapControlsHidden,
+                        enter = slideInHorizontally(animationSpec = spring(dampingRatio = 0.85f)) { -it } + fadeIn(),
+                        exit = slideOutHorizontally(animationSpec = spring(dampingRatio = 0.9f)) { -it } + fadeOut()
                     ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.Bottom
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
-                            TacticalGlassPillSurface(
-                                accent = RadarAmber,
-                                cornerRadius = 18.dp
+                            // Compact Left (Zoom + optional Compass) and Right (Hero Threats Counter)
+                            // Swipe left across the empty space to tuck controls into the left curtain.
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .pointerInput(Unit) {
+                                        var dragSum = 0f
+                                        detectHorizontalDragGestures(
+                                            onDragStart = { dragSum = 0f },
+                                            onHorizontalDrag = { _, dragAmount ->
+                                                dragSum += dragAmount
+                                                if (dragSum < -72f) {
+                                                    mapControlsHidden = true
+                                                    dragSum = 0f
+                                                }
+                                            }
+                                        )
+                                    },
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.Bottom
                             ) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    IconButton(
-                                        onClick = { zoomTrigger = 1.38f },
-                                        modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .testTag("zoom_in_button")
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.Bottom
+                                ) {
+                                    TacticalGlassPillSurface(
+                                        accent = RadarAmber,
+                                        cornerRadius = 18.dp
                                     ) {
-                                        Icon(
-                                            Icons.Default.Add,
-                                            contentDescription = stringResource(R.string.action_zoom_in),
-                                            tint = TextPrimary,
-                                            modifier = Modifier.size(20.dp)
-                                        )
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            IconButton(
+                                                onClick = { zoomTrigger = 1.38f },
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .testTag("zoom_in_button")
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.Add,
+                                                    contentDescription = stringResource(R.string.action_zoom_in),
+                                                    tint = TextPrimary,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = String.format(Locale.US, "%.1fx", displayedZoom),
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontFamily = JetBrainsMonoFontFamily,
+                                                    fontWeight = FontWeight.Bold
+                                                ),
+                                                color = RadarAmber
+                                            )
+                                            IconButton(
+                                                onClick = { zoomTrigger = 0.72f },
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .testTag("zoom_out_button")
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.Remove,
+                                                    contentDescription = stringResource(R.string.action_zoom_out),
+                                                    tint = TextPrimary,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                        }
                                     }
-                                    Text(
-                                        text = String.format(Locale.US, "%.1fx", displayedZoom),
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontFamily = JetBrainsMonoFontFamily,
-                                            fontWeight = FontWeight.Bold
-                                        ),
-                                        color = RadarAmber
-                                    )
-                                    IconButton(
-                                        onClick = { zoomTrigger = 0.72f },
-                                        modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .testTag("zoom_out_button")
+
+                                    if (kotlin.math.abs(mapBearing) > 1.0f) {
+                                        TacticalGlassIconButton(
+                                            onClick = { resetBearingTrigger++ },
+                                            accent = cs.primary,
+                                            active = true,
+                                            testTag = "compass_north_up_button"
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Explore,
+                                                contentDescription = "Повернути на північ",
+                                                tint = cs.primary,
+                                                modifier = Modifier.graphicsLayer { rotationZ = mapBearing }
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Column(
+                                    horizontalAlignment = Alignment.End,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    TacticalGlassPillSurface(
+                                        accent = threatsDrawerAccent,
+                                        active = uiState.totalTargetUnits > 0,
+                                        glow = uiState.totalTargetUnits > 0,
+                                        cornerRadius = 18.dp,
+                                        onClick = { showThreatsSheet = true },
+                                        testTag = "active_targets_drawer_button"
                                     ) {
-                                        Icon(
-                                            Icons.Default.Remove,
-                                            contentDescription = stringResource(R.string.action_zoom_out),
-                                            tint = TextPrimary,
-                                            modifier = Modifier.size(20.dp)
-                                        )
+                                        Row(
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Radar,
+                                                contentDescription = "Список активних цілей та тривог",
+                                                tint = threatsDrawerAccent,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                            Text(
+                                                text = "${uiState.totalTargetUnits}",
+                                                style = MaterialTheme.typography.titleSmall.copy(
+                                                    fontFamily = JetBrainsMonoFontFamily
+                                                ),
+                                                fontWeight = FontWeight.Bold,
+                                                color = threatsDrawerAccent
+                                            )
+                                        }
                                     }
                                 }
                             }
 
-                            if (kotlin.math.abs(mapBearing) > 1.0f) {
+                            // Single clean horizontal map-tools strip with left curtain hide handle
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 TacticalGlassIconButton(
-                                    onClick = { resetBearingTrigger++ },
-                                    accent = cs.primary,
+                                    onClick = { mapControlsHidden = true },
+                                    accent = RadarCyan,
                                     active = true,
-                                    testTag = "compass_north_up_button"
+                                    testTag = "map_controls_drawer_toggle"
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.Explore,
-                                        contentDescription = "Повернути на північ",
+                                        imageVector = Icons.Default.ChevronLeft,
+                                        contentDescription = "Сховати кнопки вліво",
+                                        tint = RadarCyan,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+
+                                TacticalGlassIconButton(
+                                    onClick = { handleMyLocationTap() },
+                                    accent = cs.primary,
+                                    active = userGpsLocation != null,
+                                    testTag = "my_location_gps_button"
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.MyLocation,
+                                        contentDescription = "Моє місцезнаходження",
+                                        tint = if (userGpsLocation != null) cs.primary else TextPrimary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+
+                                TacticalGlassIconButton(
+                                    onClick = onCenterMap,
+                                    accent = RadarCyan,
+                                    testTag = "center_map_button"
+                                ) {
+                                    Icon(
+                                        Icons.Default.GpsFixed,
+                                        contentDescription = stringResource(R.string.action_center_map),
+                                        tint = TextPrimary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+
+                                if (home.isConfigured) {
+                                    TacticalGlassIconButton(
+                                        onClick = onFocusHome,
+                                        accent = RadarGreen,
+                                        glow = true,
+                                        testTag = "focus_home_button"
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Home,
+                                            contentDescription = "До мого міста",
+                                            tint = RadarGreen,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+
+                                TacticalGlassIconButton(
+                                    onClick = onFocusKyiv,
+                                    accent = RadarAmber,
+                                    glow = true,
+                                    testTag = "kyiv_focus_button"
+                                ) {
+                                    Text(
+                                        text = "Київ",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = RadarAmber
+                                    )
+                                }
+
+                                TacticalGlassIconButton(
+                                    onClick = {
+                                        if (isRulerActive) {
+                                            isRulerActive = false
+                                            rulerPointA = null
+                                            rulerPointB = null
+                                        } else {
+                                            isRulerActive = true
+                                        }
+                                    },
+                                    accent = RadarCyan,
+                                    active = isRulerActive,
+                                    testTag = "pvo_ruler_toggle_button"
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Straighten,
+                                        contentDescription = "Тактична лінійка ППО (відстань та азимут)",
+                                        tint = if (isRulerActive) RadarCyan else TextPrimary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+
+                                TacticalGlassIconButton(
+                                    onClick = { showMapSearch = true },
+                                    accent = RadarCyan,
+                                    testTag = "map_search_button"
+                                ) {
+                                    Icon(
+                                        Icons.Default.Search,
+                                        contentDescription = "Знайти село або місто",
+                                        tint = TextPrimary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+
+                                TacticalGlassIconButton(
+                                    onClick = { showSummaryDialog = true },
+                                    accent = cs.primary,
+                                    testTag = "summary_button"
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Summarize,
+                                        contentDescription = "Зведення цілей у повітрі",
                                         tint = cs.primary,
-                                        modifier = Modifier.graphicsLayer { rotationZ = mapBearing }
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+
+                            // Inline map attribution badge (compact, never pushes vertical button stacks)
+                            if (layersNow.showSatelliteBase || layersNow.showOsmBaseMap) {
+                                val attributionText = when {
+                                    layersNow.showSatelliteBase -> "Esri World Imagery"
+                                    layersNow.showOsmBaseMap && uiState.settings.mapTilerApiKey.isNotBlank() && mapTilerStatus == MapTilerStatus.ACTIVE -> OsmTileEngine.MAPTILER_ATTRIBUTION
+                                    layersNow.showOsmBaseMap -> "© OpenStreetMap"
+                                    else -> "© CARTO © OpenStreetMap"
+                                }
+                                Surface(
+                                    color = glassPanelBg.copy(alpha = 0.78f),
+                                    shape = RoundedCornerShape(6.dp),
+                                    border = BorderStroke(0.75.dp, glassBorder),
+                                    modifier = Modifier.testTag("map_attribution_badge")
+                                ) {
+                                    Text(
+                                        text = attributionText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = onPanelSecondary,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                     )
                                 }
                             }
                         }
+                    }
 
-                        Column(
-                            horizontalAlignment = Alignment.End,
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            NewYearCountdownPill(
-                                enabled = uiState.settings.newYearThemeEnabled,
-                                isLightTheme = isLightTheme,
-                                onClick = { onToggleNewYearTheme(false) }
-                            )
-
-                            val hasBallistic = uiState.allTargets.any { it.threatType == ThreatType.BALLISTIC }
-                            val drawerAccent = when {
-                                hasBallistic -> ThreatBallisticRed
-                                uiState.totalTargetUnits > 0 -> ThreatUavAmber
-                                else -> RadarCyan
+                    // Compact left-edge handle tab when buttons are tucked away ("шторка")
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = mapControlsHidden,
+                        enter = slideInHorizontally(animationSpec = spring(dampingRatio = 0.85f)) { -it } + fadeIn(),
+                        exit = slideOutHorizontally(animationSpec = spring(dampingRatio = 0.9f)) { -it } + fadeOut(),
+                        modifier = Modifier.align(Alignment.BottomStart)
+                    ) {
+                        TacticalGlassPillSurface(
+                            accent = threatsDrawerAccent,
+                            active = uiState.totalTargetUnits > 0,
+                            glow = uiState.totalTargetUnits > 0,
+                            cornerRadius = 18.dp,
+                            onClick = { mapControlsHidden = false },
+                            testTag = "map_controls_drawer_toggle",
+                            modifier = Modifier.pointerInput(Unit) {
+                                var dragSum = 0f
+                                detectHorizontalDragGestures(
+                                    onDragStart = { dragSum = 0f },
+                                    onHorizontalDrag = { _, dragAmount ->
+                                        dragSum += dragAmount
+                                        if (dragSum > 28f) {
+                                            mapControlsHidden = false
+                                            dragSum = 0f
+                                        }
+                                    }
+                                )
                             }
-                            TacticalGlassPillSurface(
-                                accent = drawerAccent,
-                                active = uiState.totalTargetUnits > 0,
-                                glow = uiState.totalTargetUnits > 0,
-                                cornerRadius = 18.dp,
-                                onClick = { showThreatsSheet = true },
-                                testTag = "active_targets_drawer_button"
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Radar,
-                                        contentDescription = "Список активних цілей та тривог",
-                                        tint = drawerAccent,
-                                        modifier = Modifier.size(20.dp)
-                                    )
+                                Icon(
+                                    imageVector = Icons.Default.ChevronRight,
+                                    contentDescription = "Показати кнопки карти",
+                                    tint = threatsDrawerAccent,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                if (uiState.totalTargetUnits > 0) {
                                     Text(
                                         text = "${uiState.totalTargetUnits}",
-                                        style = MaterialTheme.typography.titleSmall.copy(
+                                        style = MaterialTheme.typography.labelMedium.copy(
                                             fontFamily = JetBrainsMonoFontFamily
                                         ),
                                         fontWeight = FontWeight.Bold,
-                                        color = drawerAccent
+                                        color = threatsDrawerAccent
                                     )
                                 }
                             }
                         }
                     }
 
-                    // Single clean horizontal map-tools strip (replaces tall stacked side columns)
-                    Row(
+                    // Always-visible New Year countdown/greeting pill — never hidden when buttons collapse left!
+                    val hasAttribRow = layersNow.showSatelliteBase || layersNow.showOsmBaseMap
+                    val pillBottomOffset by androidx.compose.animation.core.animateDpAsState(
+                        targetValue = when {
+                            mapControlsHidden -> 0.dp
+                            hasAttribRow -> 136.dp
+                            else -> 112.dp
+                        },
+                        animationSpec = spring(dampingRatio = 0.85f),
+                        label = "ny_pill_offset"
+                    )
+                    NewYearCountdownPill(
+                        enabled = uiState.settings.newYearThemeEnabled,
+                        isLightTheme = isLightTheme,
+                        onClick = { previewNewYear2027 = true },
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        TacticalGlassIconButton(
-                            onClick = { handleMyLocationTap() },
-                            accent = cs.primary,
-                            active = userGpsLocation != null,
-                            testTag = "my_location_gps_button"
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.MyLocation,
-                                contentDescription = "Моє місцезнаходження",
-                                tint = if (userGpsLocation != null) cs.primary else TextPrimary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-
-                        TacticalGlassIconButton(
-                            onClick = onCenterMap,
-                            accent = RadarCyan,
-                            testTag = "center_map_button"
-                        ) {
-                            Icon(
-                                Icons.Default.GpsFixed,
-                                contentDescription = stringResource(R.string.action_center_map),
-                                tint = TextPrimary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-
-                        if (home.isConfigured) {
-                            TacticalGlassIconButton(
-                                onClick = onFocusHome,
-                                accent = RadarGreen,
-                                glow = true,
-                                testTag = "focus_home_button"
-                            ) {
-                                Icon(
-                                    Icons.Default.Home,
-                                    contentDescription = "До мого міста",
-                                    tint = RadarGreen,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-
-                        TacticalGlassIconButton(
-                            onClick = onFocusKyiv,
-                            accent = RadarAmber,
-                            glow = true,
-                            testTag = "kyiv_focus_button"
-                        ) {
-                            Text(
-                                text = "Київ",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = RadarAmber
-                            )
-                        }
-
-                        TacticalGlassIconButton(
-                            onClick = {
-                                if (isRulerActive) {
-                                    isRulerActive = false
-                                    rulerPointA = null
-                                    rulerPointB = null
-                                } else {
-                                    isRulerActive = true
-                                }
-                            },
-                            accent = RadarCyan,
-                            active = isRulerActive,
-                            testTag = "pvo_ruler_toggle_button"
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Straighten,
-                                contentDescription = "Тактична лінійка ППО (відстань та азимут)",
-                                tint = if (isRulerActive) RadarCyan else TextPrimary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-
-                        TacticalGlassIconButton(
-                            onClick = { showMapSearch = true },
-                            accent = RadarCyan,
-                            testTag = "map_search_button"
-                        ) {
-                            Icon(
-                                Icons.Default.Search,
-                                contentDescription = "Знайти село або місто",
-                                tint = TextPrimary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-
-                        TacticalGlassIconButton(
-                            onClick = { showSummaryDialog = true },
-                            accent = cs.primary,
-                            testTag = "summary_button"
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Summarize,
-                                contentDescription = "Зведення цілей у повітрі",
-                                tint = cs.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-
-                    // Inline map attribution badge (compact, never pushes vertical button stacks)
-                    if (layersNow.showSatelliteBase || layersNow.showOsmBaseMap) {
-                        val attributionText = when {
-                            layersNow.showSatelliteBase -> "Esri World Imagery"
-                            layersNow.showOsmBaseMap && uiState.settings.mapTilerApiKey.isNotBlank() && mapTilerStatus == MapTilerStatus.ACTIVE -> OsmTileEngine.MAPTILER_ATTRIBUTION
-                            layersNow.showOsmBaseMap -> "© OpenStreetMap"
-                            else -> "© CARTO © OpenStreetMap"
-                        }
-                        Surface(
-                            color = glassPanelBg.copy(alpha = 0.78f),
-                            shape = RoundedCornerShape(6.dp),
-                            border = BorderStroke(0.75.dp, glassBorder),
-                            modifier = Modifier.testTag("map_attribution_badge")
-                        ) {
-                            Text(
-                                text = attributionText,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = onPanelSecondary,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
+                            .align(Alignment.BottomEnd)
+                            .padding(bottom = pillBottomOffset)
+                    )
                 }
             }
 
@@ -2076,6 +2211,19 @@ fun RadarScreen(
                 }
             }
         }
+
+        // Persistent New Year 2027 midnight celebration overlay (only closes on Skip tap)
+        com.example.ui.components.NewYear2027CelebrationOverlay(
+            visible = showNewYear2027Overlay,
+            onSkip = {
+                if (previewNewYear2027 && celebrationClockMs < com.example.ui.components.newYear2027MidnightMillis()) {
+                    previewNewYear2027 = false
+                } else {
+                    previewNewYear2027 = false
+                    onDismissNewYear2027Celebration()
+                }
+            }
+        )
     }
 
     if (showHomePicker) {
@@ -2773,7 +2921,7 @@ private fun TelemetryBreakdownStrip(uiState: RadarUiState) {
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontFamily = JetBrainsMonoFontFamily
                 ),
-                color = TextSecondary
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         } else {
             breakdown.forEach { (type, units) ->
@@ -3086,7 +3234,7 @@ private fun LayerSwitchRow(label: String, checked: Boolean, onCheckedChange: (Bo
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(text = label, style = MaterialTheme.typography.bodyLarge, color = TextPrimary)
+        Text(text = label, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }

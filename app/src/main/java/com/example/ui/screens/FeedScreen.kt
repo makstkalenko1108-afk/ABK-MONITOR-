@@ -181,12 +181,12 @@ fun FeedScreen(
                 Text(
                     text = "Стрічка перехоплень",
                     style = MaterialTheme.typography.headlineSmall,
-                    color = TextPrimary
+                    color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
                     text = "Автономний моніторинг та фільтрація шуму",
                     style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             Surface(
@@ -660,7 +660,7 @@ private fun BoxEmptyFeed(
         Icon(
             imageVector = Icons.Outlined.Forum,
             contentDescription = null,
-            tint = TextMuted,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(48.dp)
         )
         Spacer(modifier = Modifier.height(12.dp))
@@ -671,7 +671,7 @@ private fun BoxEmptyFeed(
                 else -> "Стрічка поки порожня"
             },
             style = MaterialTheme.typography.titleMedium,
-            color = TextPrimary,
+            color = MaterialTheme.colorScheme.onBackground,
             textAlign = TextAlign.Center
         )
         Spacer(modifier = Modifier.height(6.dp))
@@ -682,7 +682,7 @@ private fun BoxEmptyFeed(
                 else -> "Натисніть «Оновити» для завантаження свіжих даних із підключених каналів."
             },
             style = MaterialTheme.typography.bodySmall,
-            color = TextSecondary,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
         )
         if (hasActiveFilters) {

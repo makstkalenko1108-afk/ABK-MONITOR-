@@ -350,6 +350,7 @@ fun RadarMapCanvas(
     yellowAlertFillColorHex: String = "#F59E0B",
     alertFillOpacity: Float = 0.24f,
     isAlertSourceStale: Boolean = false,
+    newYearThemeEnabled: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -2372,6 +2373,15 @@ fun RadarMapCanvas(
                             rotate(degrees = bearing, pivot = Offset(cx, cy))
                         }
                     }) {
+                        if (newYearThemeEnabled) {
+                            drawKyivBridgeGarlands(
+                                screenOf = ::screenOfDouble,
+                                zoom = z,
+                                animPhase = pulsePhaseState.value,
+                                isLightTheme = isLightTheme,
+                                economyModeEnabled = economyModeEnabled
+                            )
+                        }
 
                     // PVO Azimuthal Range Rings & Degree Grid (static, no spinning sweep)
                     val geoNow = staticGeo

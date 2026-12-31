@@ -491,6 +491,7 @@ fun SkyRadarApp(
                                 onUpdateLayers = { viewModel.updateLayers(it) },
                                 onUpdateAnimateMotion = { viewModel.updateAnimateTargetMotion(it) },
                                 onToggleNewYearTheme = { viewModel.updateNewYearThemeEnabled(it) },
+                                onDismissNewYear2027Celebration = { viewModel.dismissNewYear2027Celebration() },
                                 onToggleHudCollapsed = { viewModel.updateHudCollapsed(it) },
                                 onToggleQuickMute = { viewModel.toggleQuickAudioMute() },
                                 onJumpToTarget = { target ->

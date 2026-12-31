@@ -228,4 +228,68 @@ class GameFlightAndUbillingFirstTest {
         }.timeInMillis
         assertEquals("З Новим 2027!", formatNewYearBadgeLabel(jan1))
     }
+
+    @Test
+    fun newYear2027CelebrationTriggersAtMidnightAndPersistsUntilSkip() {
+        val midnight = com.example.ui.components.newYear2027MidnightMillis()
+
+        // Before 00:00 — hidden unless preview requested
+        assertFalse(
+            com.example.ui.components.shouldShowNewYear2027Celebration(
+                nowMillis = midnight - 1_000L,
+                dismissed = false,
+                previewRequested = false,
+                midnightMillis = midnight
+            )
+        )
+        assertTrue(
+            com.example.ui.components.shouldShowNewYear2027Celebration(
+                nowMillis = midnight - 1_000L,
+                dismissed = false,
+                previewRequested = true,
+                midnightMillis = midnight
+            )
+        )
+
+        // Exactly at 00:00 and long after — stays visible until Skip is tapped
+        assertTrue(
+            com.example.ui.components.shouldShowNewYear2027Celebration(
+                nowMillis = midnight,
+                dismissed = false,
+                previewRequested = false,
+                midnightMillis = midnight
+            )
+        )
+        assertTrue(
+            com.example.ui.components.shouldShowNewYear2027Celebration(
+                nowMillis = midnight + 86_400_000L * 10L,
+                dismissed = false,
+                previewRequested = false,
+                midnightMillis = midnight
+            )
+        )
+
+        // After Skip is tapped — dismissed persistently
+        assertFalse(
+            com.example.ui.components.shouldShowNewYear2027Celebration(
+                nowMillis = midnight + 60_000L,
+                dismissed = true,
+                previewRequested = false,
+                midnightMillis = midnight
+            )
+        )
+    }
+
+    @Test
+    fun kyivBridgeGarlandsAndNewYearScenesAreConfigured() {
+        assertEquals(4, com.example.ui.components.NewYear2027Scene.entries.size)
+        val bridges = com.example.ui.components.KYIV_BRIDGES_FOR_GARLANDS
+        assertTrue("Expected at least 7 Kyiv bridges with garlands", bridges.size >= 7)
+        bridges.forEach { bridge ->
+            assertTrue("Bridge ${bridge.name} start lat should be in Kyiv", bridge.start.lat in 50.35..50.55)
+            assertTrue("Bridge ${bridge.name} start lon should be in Kyiv", bridge.start.lon in 30.48..30.65)
+            assertTrue("Bridge ${bridge.name} end lat should be in Kyiv", bridge.end.lat in 50.35..50.55)
+            assertTrue("Bridge ${bridge.name} end lon should be in Kyiv", bridge.end.lon in 30.48..30.65)
+        }
+    }
 }

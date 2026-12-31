@@ -147,7 +147,7 @@ fun WarningsScreen(
                     text = tr("Попередження", "Предупреждения", "Warnings"),
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
-                    color = TextPrimary
+                    color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
                     text = tr(
@@ -156,7 +156,7 @@ fun WarningsScreen(
                         "Ballistic threats (yellow) and massive attacks (red)"
                     ),
                     style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             TacticalGlassIconButton(

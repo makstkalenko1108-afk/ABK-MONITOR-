@@ -235,7 +235,7 @@ fun SettingsScreen(
         Text(
             text = tr("Налаштування ABK_MONITOR", "Настройки ABK_MONITOR", "ABK_MONITOR Settings"),
             style = MaterialTheme.typography.headlineSmall,
-            color = TextPrimary
+            color = MaterialTheme.colorScheme.onBackground
         )
         Text(
             text = tr(
@@ -244,7 +244,7 @@ fun SettingsScreen(
                 "Location, filter zones, map theme, language, and audio profiles"
             ),
             style = MaterialTheme.typography.bodySmall,
-            color = TextSecondary
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
         TelegramBotSyncCard(

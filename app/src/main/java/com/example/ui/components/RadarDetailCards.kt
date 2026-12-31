@@ -881,7 +881,7 @@ fun TargetDetailCard(
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontFamily = JetBrainsMonoFontFamily
                         ),
-                        color = TextSecondary,
+                        color = if (isLight) cs.onSurfaceVariant else TextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
