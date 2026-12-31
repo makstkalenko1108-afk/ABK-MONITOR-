@@ -316,7 +316,7 @@ fun RadarScreen(
     var dismissedUrgentKey by remember { mutableStateOf<String?>(null) }
     var isRulerActive by remember { mutableStateOf(false) }
     var mapControlsHidden by rememberSaveable { mutableStateOf(false) }
-    var previewNewYear2027 by remember { mutableStateOf(false) }
+    var showNewYearMenu by remember { mutableStateOf(false) }
     var celebrationClockMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(uiState.settings.newYear2027CelebrationDismissed) {
         if (!uiState.settings.newYear2027CelebrationDismissed) {
@@ -332,8 +332,7 @@ fun RadarScreen(
     }
     val showNewYear2027Overlay = com.example.ui.components.shouldShowNewYear2027Celebration(
         nowMillis = celebrationClockMs,
-        dismissed = uiState.settings.newYear2027CelebrationDismissed,
-        previewRequested = previewNewYear2027
+        dismissed = uiState.settings.newYear2027CelebrationDismissed
     )
     var rulerPointA by remember { mutableStateOf<LatLon?>(null) }
     var rulerPointB by remember { mutableStateOf<LatLon?>(null) }
@@ -1875,7 +1874,7 @@ fun RadarScreen(
                     NewYearCountdownPill(
                         enabled = uiState.settings.newYearThemeEnabled,
                         isLightTheme = isLightTheme,
-                        onClick = { previewNewYear2027 = true },
+                        onClick = { showNewYearMenu = true },
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .padding(bottom = pillBottomOffset)
@@ -2212,17 +2211,18 @@ fun RadarScreen(
             }
         }
 
-        // Persistent New Year 2027 midnight celebration overlay (only closes on Skip tap)
+        // Persistent New Year 2027 midnight celebration overlay (strictly at/after 00:00, closes only on Skip)
         com.example.ui.components.NewYear2027CelebrationOverlay(
             visible = showNewYear2027Overlay,
-            onSkip = {
-                if (previewNewYear2027 && celebrationClockMs < com.example.ui.components.newYear2027MidnightMillis()) {
-                    previewNewYear2027 = false
-                } else {
-                    previewNewYear2027 = false
-                    onDismissNewYear2027Celebration()
-                }
-            }
+            onSkip = { onDismissNewYear2027Celebration() }
+        )
+    }
+
+    if (showNewYearMenu) {
+        com.example.ui.components.NewYearCountdownMenuDialog(
+            newYearThemeEnabled = uiState.settings.newYearThemeEnabled,
+            onToggleNewYearTheme = onToggleNewYearTheme,
+            onDismiss = { showNewYearMenu = false }
         )
     }
 

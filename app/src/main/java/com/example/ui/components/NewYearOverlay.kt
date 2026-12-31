@@ -35,9 +35,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -69,6 +73,7 @@ import com.example.data.geo.LatLon
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import kotlinx.coroutines.delay
 import java.util.Calendar
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -84,117 +89,12 @@ private data class SnowFlake(
     val phase: Float,
     val radiusDp: Float,
     val alpha: Float,
-    val depthLayer: Int, // 0 far soft bokeh, 1 mid star, 2 near detailed dendrite
-    val spinSpeedDeg: Float,
-    val warmTint: Boolean
+    val isIceCrystal: Boolean
 )
 
 /**
- * Draws a realistic 6-branched crystalline dendrite snowflake with ZERO shader/object allocations.
- * Uses layered translucent circles instead of per-frame RadialGradient shaders so HWUI/Skia stays
- * rock-solid and fast on every phone and emulator.
- */
-private fun DrawScope.drawDendriteSnowflake(
-    center: Offset,
-    radius: Float,
-    rotationDeg: Float,
-    color: Color,
-    detailed: Boolean
-) {
-    val safeR = radius.coerceAtLeast(1.0f)
-    // Soft frosty halo (two lightweight circles instead of a native RadialGradient shader)
-    drawCircle(
-        color = color.copy(alpha = (color.alpha * 0.14f).coerceIn(0f, 1f)),
-        radius = safeR * 1.62f,
-        center = center
-    )
-    drawCircle(
-        color = color.copy(alpha = (color.alpha * 0.24f).coerceIn(0f, 1f)),
-        radius = safeR * 0.92f,
-        center = center
-    )
-
-    val mainStroke = (safeR * if (detailed) 0.14f else 0.18f).coerceIn(0.9f, 2.4f)
-    val barbStroke = (mainStroke * 0.72f).coerceIn(0.7f, 1.7f)
-    val baseRad = rotationDeg * (PI / 180.0)
-    val stepAngle = PI / 3.0
-    val outerBarbOffset = PI / 3.15
-
-    for (i in 0 until 6) {
-        val angle = baseRad + i * stepAngle
-        val dx = cos(angle).toFloat()
-        val dy = sin(angle).toFloat()
-        val tipX = center.x + dx * safeR
-        val tipY = center.y + dy * safeR
-        drawLine(
-            color = color,
-            start = center,
-            end = Offset(tipX, tipY),
-            strokeWidth = mainStroke,
-            cap = StrokeCap.Round
-        )
-
-        if (safeR >= 4.2f) {
-            // Primary V-shaped dendrite side barbs at 60% along each spoke
-            val bx = center.x + dx * (safeR * 0.60f)
-            val by = center.y + dy * (safeR * 0.60f)
-            val bLen = safeR * (if (detailed) 0.39f else 0.33f)
-            val barbColor = color.copy(alpha = (color.alpha * 0.88f).coerceIn(0f, 1f))
-
-            val a1 = angle + outerBarbOffset
-            drawLine(
-                color = barbColor,
-                start = Offset(bx, by),
-                end = Offset(bx + cos(a1).toFloat() * bLen, by + sin(a1).toFloat() * bLen),
-                strokeWidth = barbStroke,
-                cap = StrokeCap.Round
-            )
-            val a2 = angle - outerBarbOffset
-            drawLine(
-                color = barbColor,
-                start = Offset(bx, by),
-                end = Offset(bx + cos(a2).toFloat() * bLen, by + sin(a2).toFloat() * bLen),
-                strokeWidth = barbStroke,
-                cap = StrokeCap.Round
-            )
-        }
-
-        if (detailed && safeR >= 8.0f) {
-            // Inner hexagonal fern barbs at 32% along each spoke
-            val ix = center.x + dx * (safeR * 0.32f)
-            val iy = center.y + dy * (safeR * 0.32f)
-            val innerLen = safeR * 0.24f
-            val innerColor = color.copy(alpha = (color.alpha * 0.74f).coerceIn(0f, 1f))
-
-            val ia1 = angle + stepAngle
-            drawLine(
-                color = innerColor,
-                start = Offset(ix, iy),
-                end = Offset(ix + cos(ia1).toFloat() * innerLen, iy + sin(ia1).toFloat() * innerLen),
-                strokeWidth = (barbStroke * 0.85f).coerceAtLeast(0.6f),
-                cap = StrokeCap.Round
-            )
-            val ia2 = angle - stepAngle
-            drawLine(
-                color = innerColor,
-                start = Offset(ix, iy),
-                end = Offset(ix + cos(ia2).toFloat() * innerLen, iy + sin(ia2).toFloat() * innerLen),
-                strokeWidth = (barbStroke * 0.85f).coerceAtLeast(0.6f),
-                cap = StrokeCap.Round
-            )
-        }
-    }
-
-    drawCircle(
-        color = color.copy(alpha = (color.alpha * 1.1f).coerceIn(0f, 0.95f)),
-        radius = (safeR * 0.16f).coerceIn(1.0f, 2.8f),
-        center = center
-    )
-}
-
-/**
- * Pure non-interactive realistic falling snow overlay with 3-depth parallax,
- * wind gusts, and zero-allocation 6-pointed crystalline dendrite snowflakes.
+ * Lightweight original snowfall overlay — soft tiny falling dots and simple 4-line ice crystals.
+ * Zero shader allocations, zero complex geometry, ultra-smooth on all phones and emulators.
  */
 @Composable
 fun NewYearSnowfallOverlay(
@@ -207,40 +107,17 @@ fun NewYearSnowfallOverlay(
 
     val flakes = remember {
         val rng = Random(2027)
-        List(32) { idx ->
-            val layer = when {
-                idx < 12 -> 0 // distant soft bokeh specks
-                idx < 23 -> 1 // mid-range crisp 6-point stars
-                else -> 2     // foreground detailed rotating dendrites
-            }
+        List(44) { idx ->
             SnowFlake(
                 startX = rng.nextFloat(),
                 startY = rng.nextFloat(),
-                speedY = when (layer) {
-                    0 -> 0.028f + rng.nextFloat() * 0.026f
-                    1 -> 0.050f + rng.nextFloat() * 0.038f
-                    else -> 0.072f + rng.nextFloat() * 0.048f
-                },
-                driftAmp = when (layer) {
-                    0 -> 0.006f + rng.nextFloat() * 0.008f
-                    1 -> 0.012f + rng.nextFloat() * 0.014f
-                    else -> 0.018f + rng.nextFloat() * 0.022f
-                },
-                driftFreq = 0.55f + rng.nextFloat() * 1.10f,
+                speedY = 0.045f + rng.nextFloat() * 0.095f,
+                driftAmp = 0.008f + rng.nextFloat() * 0.020f,
+                driftFreq = 0.6f + rng.nextFloat() * 1.4f,
                 phase = rng.nextFloat() * (2f * PI.toFloat()),
-                radiusDp = when (layer) {
-                    0 -> 2.0f + rng.nextFloat() * 1.6f
-                    1 -> 4.2f + rng.nextFloat() * 2.2f
-                    else -> 7.2f + rng.nextFloat() * 3.0f
-                },
-                alpha = when (layer) {
-                    0 -> 0.24f + rng.nextFloat() * 0.16f
-                    1 -> 0.44f + rng.nextFloat() * 0.22f
-                    else -> 0.62f + rng.nextFloat() * 0.22f
-                },
-                depthLayer = layer,
-                spinSpeedDeg = (rng.nextFloat() - 0.5f) * (if (layer == 2) 44f else 26f),
-                warmTint = idx % 10 == 0
+                radiusDp = 1.4f + rng.nextFloat() * 2.4f,
+                alpha = if (idx % 5 == 0) 0.58f else 0.24f + rng.nextFloat() * 0.30f,
+                isIceCrystal = idx % 7 == 0
             )
         }
     }
@@ -248,55 +125,44 @@ fun NewYearSnowfallOverlay(
     val transition = rememberInfiniteTransition(label = "ny_snow")
     val timeSec by transition.animateFloat(
         initialValue = 0f,
-        targetValue = 120f,
+        targetValue = 60f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 120_000, easing = LinearEasing),
+            animation = tween(durationMillis = 60_000, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "ny_snow_time"
     )
 
     val flakeTint = if (isLightTheme) Color(0xFF0284C7) else Color(0xFFE0F2FE)
-    val warmGold = if (isLightTheme) Color(0xFFB45309) else Color(0xFFFEF08A)
+    val goldTint = if (isLightTheme) Color(0xFFD97706) else Color(0xFFFDE68A)
 
     Canvas(modifier = modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
         if (w <= 1f || h <= 1f) return@Canvas
-        val globalWind = sin(timeSec * 0.26f) * 0.016f
         for (i in flakes.indices) {
             val f = flakes[i]
             val yFrac = (f.startY + timeSec * f.speedY) % 1f
-            val localSway = sin(timeSec * f.driftFreq + f.phase) * f.driftAmp
-            val windShift = globalWind * (0.5f + f.depthLayer * 0.5f) * (yFrac * 1.4f)
-            val xFrac = ((f.startX + localSway + windShift) % 1f + 1f) % 1f
+            val xFrac = ((f.startX + sin(timeSec * f.driftFreq + f.phase) * f.driftAmp) % 1f + 1f) % 1f
             val cx = xFrac * w
             val cy = yFrac * h
             val r = f.radiusDp.dp.toPx().coerceAtLeast(1.0f)
-            val twinkle = 0.78f + 0.22f * sin(timeSec * 1.9f + f.phase)
-            val baseColor = if (f.warmTint) warmGold else flakeTint
-            val color = baseColor.copy(alpha = (f.alpha * twinkle).coerceIn(0f, 1f))
-
-            if (f.depthLayer == 0) {
-                // Lightweight two-layer soft snow bokeh (no native RadialGradient shader)
-                drawCircle(
-                    color = color.copy(alpha = color.alpha * 0.30f),
-                    radius = r * 1.75f,
-                    center = Offset(cx, cy)
-                )
-                drawCircle(
-                    color = color,
-                    radius = r * 0.85f,
-                    center = Offset(cx, cy)
-                )
+            val twinkle = 0.72f + 0.28f * sin(timeSec * 2.2f + f.phase)
+            val color = if (f.isIceCrystal) {
+                goldTint.copy(alpha = (f.alpha * twinkle * 0.78f).coerceIn(0f, 1f))
             } else {
-                drawDendriteSnowflake(
-                    center = Offset(cx, cy),
-                    radius = r,
-                    rotationDeg = timeSec * f.spinSpeedDeg + f.phase * 57f,
-                    color = color,
-                    detailed = f.depthLayer == 2
-                )
+                flakeTint.copy(alpha = (f.alpha * twinkle).coerceIn(0f, 1f))
+            }
+
+            if (f.isIceCrystal) {
+                val arm = r * 1.7f
+                drawLine(color, Offset(cx - arm, cy), Offset(cx + arm, cy), strokeWidth = 1.2f, cap = StrokeCap.Round)
+                drawLine(color, Offset(cx, cy - arm), Offset(cx, cy + arm), strokeWidth = 1.2f, cap = StrokeCap.Round)
+                val d = arm * 0.7f
+                drawLine(color, Offset(cx - d, cy - d), Offset(cx + d, cy + d), strokeWidth = 0.9f, cap = StrokeCap.Round)
+                drawLine(color, Offset(cx - d, cy + d), Offset(cx + d, cy - d), strokeWidth = 0.9f, cap = StrokeCap.Round)
+            } else {
+                drawCircle(color = color, radius = r, center = Offset(cx, cy))
             }
         }
     }
@@ -486,10 +352,10 @@ fun NewYearCountdownPill(
     LaunchedEffect(Unit) {
         while (true) {
             nowMs = System.currentTimeMillis()
-            delay(30_000L)
+            delay(1_000L)
         }
     }
-    val label = remember(nowMs) { formatNewYearBadgeLabel(nowMs) }
+    val label = remember(nowMs / 10_000L) { formatNewYearBadgeLabel(nowMs) }
     val gold = Color(0xFFFCD34D)
     val ice = Color(0xFF7DD3FC)
     val bg = if (isLightTheme) Color(0xF50F172A) else Color(0xD90F172A)
@@ -510,7 +376,7 @@ fun NewYearCountdownPill(
         ) {
             Icon(
                 imageVector = Icons.Default.AcUnit,
-                contentDescription = "Новорічний режим",
+                contentDescription = "До 2027",
                 tint = ice,
                 modifier = Modifier.size(12.dp)
             )
@@ -527,6 +393,143 @@ fun NewYearCountdownPill(
             )
         }
     }
+}
+
+/**
+ * Clean, lightweight "До 2027" menu showing live second-by-second countdown before 00:00.
+ * The full 2026->2027 celebration animation does NOT play before 00:00.
+ */
+@Composable
+fun NewYearCountdownMenuDialog(
+    newYearThemeEnabled: Boolean,
+    onToggleNewYearTheme: (Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            nowMs = System.currentTimeMillis()
+            delay(1_000L)
+        }
+    }
+    val midnight = remember { newYear2027MidnightMillis() }
+    val diffMs = (midnight - nowMs).coerceAtLeast(0L)
+    val totalSec = diffMs / 1_000L
+    val days = totalSec / 86_400L
+    val hours = (totalSec % 86_400L) / 3_600L
+    val mins = (totalSec % 3_600L) / 60L
+    val secs = totalSec % 60L
+    val reached = diffMs == 0L
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xF50F172A),
+        titleContentColor = Color(0xFFFCD34D),
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.AcUnit,
+                    contentDescription = null,
+                    tint = Color(0xFF7DD3FC),
+                    modifier = Modifier.size(22.dp)
+                )
+                Text(
+                    text = if (reached) "З Новим 2027!" else "До 2027",
+                    fontWeight = FontWeight.ExtraBold
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (reached) {
+                    Text(
+                        text = "Новий 2027 рік вже настав!",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        textAlign = TextAlign.Center
+                    )
+                } else {
+                    Surface(
+                        color = Color(0xFF1E293B),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, Color(0x66FCD34D)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(vertical = 14.dp, horizontal = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = if (days > 0L) {
+                                    String.format(Locale.US, "%dд  %02d:%02d:%02d", days, hours, mins, secs)
+                                } else {
+                                    String.format(Locale.US, "%02d:%02d:%02d", hours, mins, secs)
+                                },
+                                style = MaterialTheme.typography.headlineMedium.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                fontWeight = FontWeight.Black,
+                                color = Color(0xFFFCD34D),
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                text = "Святкова анімація 2027 запуститься рівно о 00:00",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFCBD5E1),
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
+
+                NewYearGarlandStrip(
+                    enabled = true,
+                    economyModeEnabled = false,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Сніг та гірлянди",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White
+                    )
+                    Switch(
+                        checked = newYearThemeEnabled,
+                        onCheckedChange = onToggleNewYearTheme
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFFFCD34D),
+                    contentColor = Color(0xFF0F172A)
+                ),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("new_year_menu_close_button")
+            ) {
+                Text("Закрити", fontWeight = FontWeight.Bold)
+            }
+        }
+    )
 }
 
 internal fun formatNewYearBadgeLabel(nowMillis: Long): String {
@@ -580,16 +583,15 @@ internal fun newYear2027MidnightMillis(): Long {
 }
 
 /**
- * Shows the 2027 midnight celebration once local time hits 2027-01-01 00:00:00
+ * Shows the 2027 midnight celebration STRICTLY at/after 2027-01-01 00:00:00 local time
  * and keeps it visible until the user explicitly taps Skip (persisted).
+ * Never displays before 00:00!
  */
 internal fun shouldShowNewYear2027Celebration(
     nowMillis: Long,
     dismissed: Boolean,
-    previewRequested: Boolean,
     midnightMillis: Long = newYear2027MidnightMillis()
 ): Boolean {
-    if (previewRequested) return true
     if (dismissed) return false
     return nowMillis >= midnightMillis
 }
@@ -598,7 +600,7 @@ enum class NewYear2027Scene(val label: String, val subtitle: String, val accent:
     FIREWORKS("Салют", "Святковий феєрверк над опівнічним небом", Color(0xFFFCD34D)),
     AURORA("Сяйво", "Північне сяйво та зорепад бажань", Color(0xFF34D399)),
     GOLDEN_CASCADE("Золото", "Золотий зорепад і святкові ліхтарики", Color(0xFFFBBF24)),
-    SNOWSTORM("Хуртовина", "Кришталеві сніжинки та морозне сяйво", Color(0xFF7DD3FC))
+    SNOWSTORM("Хуртовина", "Зимова хуртовина та морозне сяйво", Color(0xFF7DD3FC))
 }
 
 private data class FireworkBurst(
@@ -636,7 +638,7 @@ private data class ConfettiSpec(
 
 /**
  * Full-screen festive New Year 2027 celebration overlay with 4 distinct auto-cycling animations.
- * Zero per-frame shader or Path allocations for rock-solid smooth performance on all devices.
+ * Unlocked strictly at 2027-01-01 00:00:00 and stays until the user taps Skip.
  */
 @Composable
 fun NewYear2027CelebrationOverlay(
@@ -706,19 +708,17 @@ fun NewYear2027CelebrationOverlay(
 
     val heroFlakes = remember {
         val rng = Random(202709)
-        List(24) { idx ->
+        List(44) { idx ->
             SnowFlake(
                 startX = rng.nextFloat(),
                 startY = rng.nextFloat(),
-                speedY = 0.042f + rng.nextFloat() * 0.070f,
-                driftAmp = 0.018f + rng.nextFloat() * 0.028f,
-                driftFreq = 0.6f + rng.nextFloat() * 1.3f,
+                speedY = 0.045f + rng.nextFloat() * 0.085f,
+                driftAmp = 0.012f + rng.nextFloat() * 0.024f,
+                driftFreq = 0.6f + rng.nextFloat() * 1.4f,
                 phase = rng.nextFloat() * (2f * PI.toFloat()),
-                radiusDp = if (idx % 3 == 0) 8.5f + rng.nextFloat() * 4.0f else 4.8f + rng.nextFloat() * 2.8f,
-                alpha = 0.55f + rng.nextFloat() * 0.32f,
-                depthLayer = if (idx % 3 == 0) 2 else 1,
-                spinSpeedDeg = (rng.nextFloat() - 0.5f) * 60f,
-                warmTint = idx % 5 == 0
+                radiusDp = 1.6f + rng.nextFloat() * 2.6f,
+                alpha = if (idx % 5 == 0) 0.72f else 0.34f + rng.nextFloat() * 0.32f,
+                isIceCrystal = idx % 6 == 0
             )
         }
     }
@@ -804,12 +804,10 @@ fun NewYear2027CelebrationOverlay(
                 if (w <= 1f || h <= 1f) return@Canvas
                 val minDim = minOf(w, h)
 
-                // Soft layered ambient glow (zero per-frame shader allocations)
                 val center = Offset(w * 0.5f, h * 0.45f)
                 drawCircle(scene.accent.copy(alpha = 0.08f), radius = minDim * 0.54f * glowPulse, center = center)
                 drawCircle(scene.accent.copy(alpha = 0.11f), radius = minDim * 0.34f * glowPulse, center = center)
 
-                // Twinkling stars
                 for (i in stars.indices) {
                     val s = stars[i]
                     val tw = 0.25f + 0.75f * (0.5f + 0.5f * sin(showTimeSec * s.twinkleSpeed + s.phase))
@@ -879,7 +877,7 @@ fun NewYear2027CelebrationOverlay(
                         for (i in confetti.indices) {
                             val c = confetti[i]
                             val yFrac = (c.startY + showTimeSec * c.speedY) % 1f
-                            val xFrac = (c.startX + sin(showTimeSec * c.driftFreq + c.phase) * c.driftAmp + 1f) % 1f
+                            val xFrac = ((c.startX + sin(showTimeSec * c.driftFreq + c.phase) * c.driftAmp) % 1f + 1f) % 1f
                             val px = xFrac * w
                             val py = yFrac * h
                             val cw = c.widthDp.dp.toPx()
@@ -959,7 +957,7 @@ fun NewYear2027CelebrationOverlay(
                         for (i in confetti.indices) {
                             val c = confetti[i]
                             val yFrac = (c.startY + showTimeSec * c.speedY * 1.25f) % 1f
-                            val xFrac = (c.startX + sin(showTimeSec * c.driftFreq + c.phase) * c.driftAmp * 0.6f + 1f) % 1f
+                            val xFrac = ((c.startX + sin(showTimeSec * c.driftFreq + c.phase) * c.driftAmp * 0.6f) % 1f + 1f) % 1f
                             val px = xFrac * w
                             val py = yFrac * h
                             val tw = 0.5f + 0.5f * sin(showTimeSec * 3.5f + c.phase)
@@ -992,16 +990,21 @@ fun NewYear2027CelebrationOverlay(
                         for (i in heroFlakes.indices) {
                             val f = heroFlakes[i]
                             val yFrac = (f.startY + showTimeSec * f.speedY) % 1f
-                            val swirl = sin(showTimeSec * f.driftFreq + f.phase) * f.driftAmp + sin(showTimeSec * 0.35f) * 0.04f
-                            val xFrac = ((f.startX + swirl) % 1f + 1f) % 1f
-                            val base = if (f.warmTint) Color(0xFFFEF08A) else Color(0xFFE0F2FE)
-                            drawDendriteSnowflake(
-                                center = Offset(xFrac * w, yFrac * h),
-                                radius = f.radiusDp.dp.toPx(),
-                                rotationDeg = showTimeSec * f.spinSpeedDeg + f.phase * 57f,
-                                color = base.copy(alpha = f.alpha),
-                                detailed = f.depthLayer == 2
-                            )
+                            val xFrac = ((f.startX + sin(showTimeSec * f.driftFreq + f.phase) * f.driftAmp) % 1f + 1f) % 1f
+                            val cx = xFrac * w
+                            val cy = yFrac * h
+                            val r = f.radiusDp.dp.toPx().coerceAtLeast(1.0f)
+                            val col = (if (f.isIceCrystal) Color(0xFFFEF08A) else Color(0xFFE0F2FE)).copy(alpha = f.alpha)
+                            if (f.isIceCrystal) {
+                                val arm = r * 1.8f
+                                drawLine(col, Offset(cx - arm, cy), Offset(cx + arm, cy), strokeWidth = 1.4f, cap = StrokeCap.Round)
+                                drawLine(col, Offset(cx, cy - arm), Offset(cx, cy + arm), strokeWidth = 1.4f, cap = StrokeCap.Round)
+                                val d = arm * 0.7f
+                                drawLine(col, Offset(cx - d, cy - d), Offset(cx + d, cy + d), strokeWidth = 1.0f, cap = StrokeCap.Round)
+                                drawLine(col, Offset(cx - d, cy + d), Offset(cx + d, cy - d), strokeWidth = 1.0f, cap = StrokeCap.Round)
+                            } else {
+                                drawCircle(color = col, radius = r, center = Offset(cx, cy))
+                            }
                         }
                     }
                 }
@@ -1155,7 +1158,6 @@ fun NewYear2027CelebrationOverlay(
             )
         }
 
-        // Bottom scene switcher pills (auto-cycles every 11s, or tap any animation to switch)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)

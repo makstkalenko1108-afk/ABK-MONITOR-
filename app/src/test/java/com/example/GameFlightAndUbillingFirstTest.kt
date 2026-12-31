@@ -233,20 +233,11 @@ class GameFlightAndUbillingFirstTest {
     fun newYear2027CelebrationTriggersAtMidnightAndPersistsUntilSkip() {
         val midnight = com.example.ui.components.newYear2027MidnightMillis()
 
-        // Before 00:00 — hidden unless preview requested
+        // Strictly hidden before 00:00
         assertFalse(
             com.example.ui.components.shouldShowNewYear2027Celebration(
                 nowMillis = midnight - 1_000L,
                 dismissed = false,
-                previewRequested = false,
-                midnightMillis = midnight
-            )
-        )
-        assertTrue(
-            com.example.ui.components.shouldShowNewYear2027Celebration(
-                nowMillis = midnight - 1_000L,
-                dismissed = false,
-                previewRequested = true,
                 midnightMillis = midnight
             )
         )
@@ -256,7 +247,6 @@ class GameFlightAndUbillingFirstTest {
             com.example.ui.components.shouldShowNewYear2027Celebration(
                 nowMillis = midnight,
                 dismissed = false,
-                previewRequested = false,
                 midnightMillis = midnight
             )
         )
@@ -264,7 +254,6 @@ class GameFlightAndUbillingFirstTest {
             com.example.ui.components.shouldShowNewYear2027Celebration(
                 nowMillis = midnight + 86_400_000L * 10L,
                 dismissed = false,
-                previewRequested = false,
                 midnightMillis = midnight
             )
         )
@@ -274,7 +263,6 @@ class GameFlightAndUbillingFirstTest {
             com.example.ui.components.shouldShowNewYear2027Celebration(
                 nowMillis = midnight + 60_000L,
                 dismissed = true,
-                previewRequested = false,
                 midnightMillis = midnight
             )
         )
