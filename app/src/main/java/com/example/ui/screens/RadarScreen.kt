@@ -51,7 +51,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -163,9 +162,6 @@ import com.example.ui.components.ActiveThreatsDrawerSheet
 import com.example.ui.components.CityDetailCard
 import com.example.ui.components.HomeLocationPickerSheet
 import com.example.ui.components.IconLegendDialog
-import com.example.ui.components.NewYearCountdownPill
-import com.example.ui.components.NewYearGarlandStrip
-import com.example.ui.components.NewYearSnowfallOverlay
 import com.example.ui.components.OblastDetailCard
 import com.example.ui.components.RadarMapCanvas
 import com.example.ui.components.RaionDetailCard
@@ -236,8 +232,6 @@ fun RadarScreen(
     onToggleWatchlist: (String, String, String) -> Unit,
     onUpdateLayers: ((MapLayersConfig) -> MapLayersConfig) -> Unit,
     onUpdateAnimateMotion: (Boolean) -> Unit,
-    onToggleNewYearTheme: (Boolean) -> Unit = {},
-    onDismissNewYear2027Celebration: () -> Unit = {},
     onToggleHudCollapsed: (Boolean) -> Unit = {},
     onToggleQuickMute: () -> Unit,
     onJumpToTarget: (RadarTarget) -> Unit,
@@ -316,24 +310,6 @@ fun RadarScreen(
     var dismissedUrgentKey by remember { mutableStateOf<String?>(null) }
     var isRulerActive by remember { mutableStateOf(false) }
     var mapControlsHidden by rememberSaveable { mutableStateOf(false) }
-    var showNewYearMenu by remember { mutableStateOf(false) }
-    var celebrationClockMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(uiState.settings.newYear2027CelebrationDismissed) {
-        if (!uiState.settings.newYear2027CelebrationDismissed) {
-            val midnight2027 = com.example.ui.components.newYear2027MidnightMillis()
-            while (celebrationClockMs < midnight2027) {
-                val now = System.currentTimeMillis()
-                celebrationClockMs = now
-                if (now >= midnight2027) break
-                val remaining = midnight2027 - now
-                delay(if (remaining > 60_000L) 15_000L else 1_000L)
-            }
-        }
-    }
-    val showNewYear2027Overlay = com.example.ui.components.shouldShowNewYear2027Celebration(
-        nowMillis = celebrationClockMs,
-        dismissed = uiState.settings.newYear2027CelebrationDismissed
-    )
     var rulerPointA by remember { mutableStateOf<LatLon?>(null) }
     var rulerPointB by remember { mutableStateOf<LatLon?>(null) }
     var mapTilerStatus by remember { mutableStateOf(MapTilerStatus.IDLE) }
@@ -466,15 +442,7 @@ fun RadarScreen(
             alertFillColorHex = airAlertConfig.fillColorHex,
             yellowAlertFillColorHex = airAlertConfig.yellowFillColorHex,
             alertFillOpacity = airAlertConfig.fillOpacity,
-            isAlertSourceStale = alertSyncHealth.isStale,
-            newYearThemeEnabled = uiState.settings.newYearThemeEnabled
-        )
-
-        // New Year festive snowfall overlay (touch-passthrough, paused behind 2027 full-screen show)
-        NewYearSnowfallOverlay(
-            enabled = uiState.settings.newYearThemeEnabled && !showNewYear2027Overlay,
-            isLightTheme = isLightTheme,
-            economyModeEnabled = uiState.settings.economyModeEnabled
+            isAlertSourceStale = alertSyncHealth.isStale
         )
 
         // Subtle loading indicator pill while initial sync completes (never blank screen)
@@ -893,11 +861,6 @@ fun RadarScreen(
                             }
                         }
                     }
-
-                    NewYearGarlandStrip(
-                        enabled = uiState.settings.newYearThemeEnabled,
-                        economyModeEnabled = uiState.settings.economyModeEnabled
-                    )
                 }
             }
 
@@ -1274,15 +1237,6 @@ fun RadarScreen(
                             onClick = onOpenAnalytics
                         )
 
-                        HudUtilityPill(
-                            label = if (uiState.settings.newYearThemeEnabled) "Сніг: ВКЛ" else "Новий рік",
-                            icon = Icons.Default.AcUnit,
-                            accent = Color(0xFFFCD34D),
-                            active = uiState.settings.newYearThemeEnabled,
-                            testTag = "new_year_mode_pill",
-                            onClick = { onToggleNewYearTheme(!uiState.settings.newYearThemeEnabled) }
-                        )
-
                         val currentTheme = uiState.settings.layers.themeMode
                         val nextTheme = MapThemeMode.entries[
                             (MapThemeMode.entries.indexOf(currentTheme) + 1) % MapThemeMode.entries.size
@@ -1523,8 +1477,8 @@ fun RadarScreen(
                 Box(modifier = Modifier.fillMaxWidth()) {
                     androidx.compose.animation.AnimatedVisibility(
                         visible = !mapControlsHidden,
-                        enter = slideInHorizontally(animationSpec = spring(dampingRatio = 0.85f)) { -it } + fadeIn(),
-                        exit = slideOutHorizontally(animationSpec = spring(dampingRatio = 0.9f)) { -it } + fadeOut()
+                        enter = slideInHorizontally(animationSpec = tween(durationMillis = 220)) { -it } + fadeIn(tween(180)),
+                        exit = slideOutHorizontally(animationSpec = tween(durationMillis = 200)) { -it } + fadeOut(tween(150))
                     ) {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
@@ -1808,8 +1762,8 @@ fun RadarScreen(
                     // Compact left-edge handle tab when buttons are tucked away ("шторка")
                     androidx.compose.animation.AnimatedVisibility(
                         visible = mapControlsHidden,
-                        enter = slideInHorizontally(animationSpec = spring(dampingRatio = 0.85f)) { -it } + fadeIn(),
-                        exit = slideOutHorizontally(animationSpec = spring(dampingRatio = 0.9f)) { -it } + fadeOut(),
+                        enter = slideInHorizontally(animationSpec = tween(durationMillis = 220)) { -it } + fadeIn(tween(180)),
+                        exit = slideOutHorizontally(animationSpec = tween(durationMillis = 200)) { -it } + fadeOut(tween(150)),
                         modifier = Modifier.align(Alignment.BottomStart)
                     ) {
                         TacticalGlassPillSurface(
@@ -1859,26 +1813,6 @@ fun RadarScreen(
                             }
                         }
                     }
-
-                    // Always-visible New Year countdown/greeting pill — never hidden when buttons collapse left!
-                    val hasAttribRow = layersNow.showSatelliteBase || layersNow.showOsmBaseMap
-                    val pillBottomOffset by androidx.compose.animation.core.animateDpAsState(
-                        targetValue = when {
-                            mapControlsHidden -> 0.dp
-                            hasAttribRow -> 136.dp
-                            else -> 112.dp
-                        },
-                        animationSpec = spring(dampingRatio = 0.85f),
-                        label = "ny_pill_offset"
-                    )
-                    NewYearCountdownPill(
-                        enabled = uiState.settings.newYearThemeEnabled,
-                        isLightTheme = isLightTheme,
-                        onClick = { showNewYearMenu = true },
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(bottom = pillBottomOffset)
-                    )
                 }
             }
 
@@ -2210,20 +2144,6 @@ fun RadarScreen(
                 }
             }
         }
-
-        // Persistent New Year 2027 midnight celebration overlay (strictly at/after 00:00, closes only on Skip)
-        com.example.ui.components.NewYear2027CelebrationOverlay(
-            visible = showNewYear2027Overlay,
-            onSkip = { onDismissNewYear2027Celebration() }
-        )
-    }
-
-    if (showNewYearMenu) {
-        com.example.ui.components.NewYearCountdownMenuDialog(
-            newYearThemeEnabled = uiState.settings.newYearThemeEnabled,
-            onToggleNewYearTheme = onToggleNewYearTheme,
-            onDismiss = { showNewYearMenu = false }
-        )
     }
 
     if (showHomePicker) {
@@ -2306,9 +2226,6 @@ fun RadarScreen(
                 }
                 LayerSwitchRow("Живий рух цілей на мапі", uiState.settings.animateTargetMotion) { checked ->
                     onUpdateAnimateMotion(checked)
-                }
-                LayerSwitchRow("Новорічний режим (сніг і гірлянда)", uiState.settings.newYearThemeEnabled) { checked ->
-                    onToggleNewYearTheme(checked)
                 }
                 LayerSwitchRow("Конус напрямку та невизначеності", layers.showPredictionCones) { checked ->
                     onUpdateLayers { it.copy(showPredictionCones = checked) }

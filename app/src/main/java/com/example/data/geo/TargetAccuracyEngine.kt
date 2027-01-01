@@ -152,37 +152,69 @@ object TargetAccuracyEngine {
         rawPoints: List<LatLon>,
         timestampsMillis: List<Long>,
         alpha: Double = 0.62,
-        beta: Double = 0.28
+        beta: Double = 0.28,
+        maxPlausibleSpeedKmh: Double = 5600.0
     ): List<SmoothedPoint> {
         if (rawPoints.isEmpty()) return emptyList()
-        if (rawPoints.size == 1) {
-            return listOf(SmoothedPoint(rawPoints[0], timestampsMillis.getOrElse(0) { 0L }, 0.0, null))
-        }
-        var estLat = rawPoints[0].lat
-        var estLon = rawPoints[0].lon
+        val firstValidIdx = rawPoints.indexOfFirst { it.lat.isFinite() && it.lon.isFinite() }
+        if (firstValidIdx < 0) return emptyList()
+
+        val firstPt = rawPoints[firstValidIdx]
+        val firstTs = timestampsMillis.getOrElse(firstValidIdx) { 0L }
+        val out = ArrayList<SmoothedPoint>(rawPoints.size)
+        out.add(SmoothedPoint(firstPt, firstTs, 0.0, null))
+        if (firstValidIdx == rawPoints.lastIndex) return out
+
+        var estLat = firstPt.lat
+        var estLon = firstPt.lon
         var velLatPerSec = 0.0
         var velLonPerSec = 0.0
-        val out = ArrayList<SmoothedPoint>(rawPoints.size)
-        out.add(SmoothedPoint(rawPoints[0], timestampsMillis.getOrElse(0) { 0L }, 0.0, null))
+        var velocityInitialized = false
 
-        for (i in 1 until rawPoints.size) {
-            val prevT = timestampsMillis.getOrElse(i - 1) { (i - 1) * 60_000L }
+        for (i in (firstValidIdx + 1) until rawPoints.size) {
+            val raw = rawPoints[i]
+            if (!raw.lat.isFinite() || !raw.lon.isFinite()) continue
+            val prevOut = out.last()
+            val prevT = prevOut.timestampMillis
             val currT = timestampsMillis.getOrElse(i) { prevT + 60_000L }
             val dtSec = ((currT - prevT).coerceAtLeast(1_000L)) / 1000.0
+
+            // Reject physically impossible single-report spikes (typo/misparse)
+            val rawStepKm = TargetFlightPhysics.greatCircleDistanceKm(prevOut.coord, raw)
+            val rawSpeedKmh = rawStepKm / (dtSec / 3600.0)
+            if (rawSpeedKmh > maxPlausibleSpeedKmh && rawStepKm > 45.0) {
+                continue
+            }
+
+            if (!velocityInitialized && dtSec >= 1.0) {
+                velLatPerSec = (raw.lat - estLat) / dtSec
+                velLonPerSec = (raw.lon - estLon) / dtSec
+                velocityInitialized = true
+                val hdg = if (rawStepKm > 0.05) TargetFlightPhysics.initialBearingDegrees(prevOut.coord, raw) else null
+                estLat = raw.lat
+                estLon = raw.lon
+                out.add(SmoothedPoint(raw, currT, rawSpeedKmh.coerceIn(0.0, maxPlausibleSpeedKmh), hdg))
+                continue
+            }
+
             val predLat = estLat + velLatPerSec * dtSec
             val predLon = estLon + velLonPerSec * dtSec
-            val resLat = rawPoints[i].lat - predLat
-            val resLon = rawPoints[i].lon - predLon
-            estLat = predLat + alpha * resLat
-            estLon = predLon + alpha * resLon
+            val resLat = raw.lat - predLat
+            val resLon = raw.lon - predLon
+            val nextLat = predLat + alpha * resLat
+            val nextLon = predLon + alpha * resLon
+            if (!nextLat.isFinite() || !nextLon.isFinite()) continue
+
+            estLat = nextLat
+            estLon = nextLon
             velLatPerSec += (beta / dtSec) * resLat
             velLonPerSec += (beta / dtSec) * resLon
 
-            val prevCoord = out.last().coord
+            val prevCoord = prevOut.coord
             val currCoord = LatLon(estLat, estLon)
             val distKm = TargetFlightPhysics.greatCircleDistanceKm(prevCoord, currCoord)
-            val speedKmh = (distKm / (dtSec / 3600.0)).coerceIn(0.0, 5600.0)
-            val hdg = if (distKm > 0.05) TargetFlightPhysics.initialBearingDegrees(prevCoord, currCoord) else out.last().headingDeg
+            val speedKmh = (distKm / (dtSec / 3600.0)).coerceIn(0.0, maxPlausibleSpeedKmh)
+            val hdg = if (distKm > 0.05) TargetFlightPhysics.initialBearingDegrees(prevCoord, currCoord) else prevOut.headingDeg
             out.add(SmoothedPoint(currCoord, currT, speedKmh, hdg))
         }
         return out
@@ -222,9 +254,13 @@ object TargetAccuracyEngine {
     }
 
     // --- #3 Location precision level from wording ---
+    private val explicitDistanceRegex = Regex("""(?<!\d)(\d{1,3})\s*км(?![а-яіїєґёa-z0-9])""")
+
     fun parseLocationPrecision(lowerText: String, hasCityMatch: Boolean, hasOblastOnly: Boolean): LocationPrecisionLevel {
         val t = " $lowerText "
         return when {
+            explicitDistanceRegex.containsMatchIn(t) && hasCityMatch ->
+                LocationPrecisionLevel.NEARBY
             Regex("""[\s,.;:()\-](над|прямо\s+над|в\s+центрі|центр)\s+[а-яіїєґ]""").containsMatchIn(t) ->
                 LocationPrecisionLevel.DIRECT_OVER
             Regex("""[\s,.;:()\-](біля|поблизу|возле|около|рядом\s+с|неподалік|під)\s+[а-яіїєґ]""").containsMatchIn(t) ->
@@ -238,11 +274,16 @@ object TargetAccuracyEngine {
         }
     }
 
-    // --- #4 Relative spatial offset from cardinal/intercardinal modifiers ---
+    // --- #4 Relative spatial offset from cardinal/intercardinal modifiers + explicit km distances ---
     data class RelativeOffset(val bearingDeg: Float, val distanceKm: Double)
 
     fun parseRelativeOffset(lowerText: String, isOblastLevel: Boolean = false): RelativeOffset? {
-        val baseKm = if (isOblastLevel) 42.0 else 12.0
+        val explicitKm = explicitDistanceRegex.find(lowerText)
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.toDoubleOrNull()
+            ?.takeIf { it in 2.0..180.0 }
+        val baseKm = explicitKm ?: if (isOblastLevel) 42.0 else 12.0
         return when {
             lowerText.contains("північно-схід") || lowerText.contains("північний схід") || lowerText.contains("північного сходу") ||
                 lowerText.contains("северо-восток") || lowerText.contains("на північному сході") ->
@@ -340,7 +381,13 @@ object TargetAccuracyEngine {
             .groupBy { it.threatType.name }
             .mapValues { (_, list) ->
                 val sorted = list.map { it.speedKmh }.sorted()
-                sorted[sorted.size / 2]
+                val trimmed = if (sorted.size >= 8) {
+                    val drop = (sorted.size * 0.1).toInt().coerceAtLeast(1)
+                    sorted.subList(drop, sorted.size - drop)
+                } else {
+                    sorted
+                }
+                trimmed[trimmed.size / 2]
             }
     }
 

@@ -78,14 +78,20 @@ object GameFlightSteering {
         nowMillis: Long,
         speedOverrides: Map<String, Int> = emptyMap()
     ): TrackFlightState {
+        val safeCoord = if (trackCoord.lat.isFinite() && trackCoord.lon.isFinite()) {
+            trackCoord
+        } else {
+            existing?.currentCoord ?: LatLon(48.62, 31.35)
+        }
+        val safeHeading = headingDeg?.takeIf { it.isFinite() }?.let { TargetFlightPhysics.normalizeDegrees(it) }
         if (existing == null) {
-            val initHdg = headingDeg ?: 0f
+            val initHdg = safeHeading ?: 0f
             return TrackFlightState(
-                currentCoord = trackCoord,
+                currentCoord = safeCoord,
                 currentHeadingDeg = TargetFlightPhysics.normalizeDegrees(initHdg),
-                goalCoord = trackCoord,
-                baseReportedCoord = trackCoord,
-                reportedHeadingDeg = headingDeg,
+                goalCoord = safeCoord,
+                baseReportedCoord = safeCoord,
+                reportedHeadingDeg = safeHeading,
                 speedKmh = speedKmh,
                 threatType = threatType,
                 isReactive = isReactive,
@@ -101,10 +107,10 @@ object GameFlightSteering {
         existing.isStationary = isStationary
 
         if (isStationary) {
-            existing.currentCoord = trackCoord
-            existing.goalCoord = trackCoord
-            existing.baseReportedCoord = trackCoord
-            existing.reportedHeadingDeg = headingDeg
+            existing.currentCoord = safeCoord
+            existing.goalCoord = safeCoord
+            existing.baseReportedCoord = safeCoord
+            existing.reportedHeadingDeg = safeHeading
             existing.currentBankDeg = 0f
             existing.isTurning = false
             existing.turnDirection = 0
@@ -113,14 +119,14 @@ object GameFlightSteering {
             return existing
         }
 
-        val jumpFromCurrentKm = GeoMath.distanceKm(existing.currentCoord, trackCoord)
-        val reportMovedKm = GeoMath.distanceKm(existing.baseReportedCoord, trackCoord)
+        val jumpFromCurrentKm = GeoMath.distanceKm(existing.currentCoord, safeCoord)
+        val reportMovedKm = GeoMath.distanceKm(existing.baseReportedCoord, safeCoord)
 
         // Snap only if the target jumped unrealistically far (e.g. completely different oblast / reassignment)
         val elapsedMs = (lastReportMillis - existing.lastReportMillis).coerceIn(15_000L, 600_000L)
         val maxPlausibleJump = !TargetFlightPhysics.isPlausibleStep(
             from = existing.currentCoord,
-            to = trackCoord,
+            to = safeCoord,
             elapsedMillis = maxOf(elapsedMs, (nowMillis - existing.lastReportMillis).coerceAtLeast(30_000L)),
             threatType = threatType,
             isReactiveFlag = isReactive,
@@ -129,32 +135,32 @@ object GameFlightSteering {
         ) && jumpFromCurrentKm > 120.0
 
         if (maxPlausibleJump) {
-            existing.currentCoord = trackCoord
-            existing.goalCoord = trackCoord
-            existing.baseReportedCoord = trackCoord
-            existing.reportedHeadingDeg = headingDeg
-            existing.currentHeadingDeg = TargetFlightPhysics.normalizeDegrees(headingDeg ?: existing.currentHeadingDeg)
+            existing.currentCoord = safeCoord
+            existing.goalCoord = safeCoord
+            existing.baseReportedCoord = safeCoord
+            existing.reportedHeadingDeg = safeHeading
+            existing.currentHeadingDeg = TargetFlightPhysics.normalizeDegrees(safeHeading ?: existing.currentHeadingDeg)
             existing.currentBankDeg = 0f
             existing.isTurning = false
             existing.turnDirection = 0
             existing.hasAlignedWithGoal = true
             existing.wakeTrail.clear()
-            existing.wakeTrail.addLast(trackCoord)
+            existing.wakeTrail.addLast(safeCoord)
             existing.lastReportMillis = lastReportMillis
             return existing
         }
 
         if (reportMovedKm > 0.35 || lastReportMillis > existing.lastReportMillis) {
-            existing.baseReportedCoord = trackCoord
-            existing.goalCoord = trackCoord
-            existing.reportedHeadingDeg = headingDeg
+            existing.baseReportedCoord = safeCoord
+            existing.goalCoord = safeCoord
+            existing.reportedHeadingDeg = safeHeading ?: existing.reportedHeadingDeg
             existing.lastReportMillis = lastReportMillis
             if (jumpFromCurrentKm > GOAL_ARRIVAL_RADIUS_KM) {
                 // New city reported! Enter smooth turn-and-intercept mode toward that city.
                 existing.hasAlignedWithGoal = false
             }
-        } else if (headingDeg != null) {
-            existing.reportedHeadingDeg = headingDeg
+        } else if (safeHeading != null) {
+            existing.reportedHeadingDeg = safeHeading
         }
 
         return existing
@@ -237,10 +243,11 @@ object GameFlightSteering {
             if (GeoMath.distanceKm(state.currentCoord, state.goalCoord) <= GOAL_ARRIVAL_RADIUS_KM) {
                 state.hasAlignedWithGoal = true
                 // Keep the arrival heading toward the city unless an explicit new course was given
-                if (state.reportedHeadingDeg != null) {
-                    val repDelta = abs(TargetFlightPhysics.shortestAngleDelta(state.currentHeadingDeg, state.reportedHeadingDeg!!))
+                val repHdg = state.reportedHeadingDeg
+                if (repHdg != null && repHdg.isFinite()) {
+                    val repDelta = abs(TargetFlightPhysics.shortestAngleDelta(state.currentHeadingDeg, repHdg))
                     if (repDelta < 25f) {
-                        state.currentHeadingDeg = state.reportedHeadingDeg!!
+                        state.currentHeadingDeg = repHdg
                     }
                 }
             }

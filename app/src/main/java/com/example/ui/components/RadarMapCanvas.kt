@@ -350,7 +350,6 @@ fun RadarMapCanvas(
     yellowAlertFillColorHex: String = "#F59E0B",
     alertFillOpacity: Float = 0.24f,
     isAlertSourceStale: Boolean = false,
-    newYearThemeEnabled: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -1043,7 +1042,6 @@ fun RadarMapCanvas(
     }
 
     // Smooth ~30fps arcade/tactical flight steering loop (halves GPU/CPU pressure, zero recompositions!)
-    val reusableBridgePath = remember { Path() }
     LaunchedEffect(animateTargetMotion, animationQuality, economyModeEnabled, preparedTargets.isNotEmpty(), targetSpeedsByType) {
         if (!animateTargetMotion || animationQuality == AnimationQuality.OFF || economyModeEnabled || preparedTargets.isEmpty()) {
             return@LaunchedEffect
@@ -1064,7 +1062,8 @@ fun RadarMapCanvas(
                 val nowMs = System.currentTimeMillis()
                 var anyActive = false
                 for (st in flightStatesByTrack.values) {
-                    if (GameFlightSteering.step(st, (dtSec * stride).coerceAtMost(0.10f), nowMs, targetSpeedsByType)) {
+                    val stepped = GameFlightSteering.step(st, (dtSec * stride).coerceAtMost(0.10f), nowMs, targetSpeedsByType)
+                    if (stepped && st.currentCoord.lat.isFinite() && st.currentCoord.lon.isFinite()) {
                         anyActive = true
                     }
                 }
@@ -1208,15 +1207,6 @@ fun RadarMapCanvas(
             repeatMode = RepeatMode.Restart
         ),
         label = "motion_phase"
-    )
-    val santaPhaseState: State<Float> = infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 58_000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "santa_flight_phase"
     )
 
     // Keep latest callbacks/data in State holders so pointerInput(Unit) NEVER restarts mid-gesture
@@ -2383,16 +2373,6 @@ fun RadarMapCanvas(
                             rotate(degrees = bearing, pivot = Offset(cx, cy))
                         }
                     }) {
-                        if (newYearThemeEnabled) {
-                            drawKyivBridgeGarlands(
-                                screenOf = ::screenOfDouble,
-                                zoom = z,
-                                animPhase = pulse,
-                                isLightTheme = isLightTheme,
-                                economyModeEnabled = economyModeEnabled,
-                                reusablePath = reusableBridgePath
-                            )
-                        }
 
                     // PVO Azimuthal Range Rings & Degree Grid (static, no spinning sweep)
                     val geoNow = staticGeo
@@ -2607,8 +2587,11 @@ fun RadarMapCanvas(
                         val motionState = motionStates[idx]
                         val rawPos = Offset(clusterScreenX[c], clusterScreenY[c])
                         val origPos = Offset(origClusterX[c], origClusterY[c])
+                        if (!rawPos.x.isFinite() || !rawPos.y.isFinite() || !origPos.x.isFinite() || !origPos.y.isFinite()) {
+                            continue
+                        }
                         val nudgeDist = hypot(rawPos.x - origPos.x, rawPos.y - origPos.y)
-                        if (nudgeDist > 6f) {
+                        if (nudgeDist > 6f && nudgeDist.isFinite()) {
                             drawLine(
                                 color = Color.White.copy(alpha = 0.42f),
                                 start = origPos,
@@ -2675,14 +2658,17 @@ fun RadarMapCanvas(
                         // Uncertainty ring driven by BOTH wording precision radius (#3: над/біля/в районі/на області)
                         // AND extrapolation growth while awaiting fresh confirmation.
                         val uncertaintyKm = maxOf(motionState?.uncertaintyRadiusKm ?: 0.0, target.precisionRadiusKm)
-                        if (uncertaintyKm > 1.5 && radarPxPerKm > 0.05f && !target.isDowned && (isSelected || uncertaintyKm >= 8.0)) {
-                            drawUncertaintyCircle(
-                                center = pos,
-                                radiusPx = (uncertaintyKm.toFloat() * radarPxPerKm).coerceAtMost(260f),
-                                color = accentRingColor,
-                                dashEffect = dashUnconfirmed,
-                                alpha = if (isSelected) 0.86f else 0.30f
-                            )
+                        if (uncertaintyKm.isFinite() && uncertaintyKm > 1.5 && radarPxPerKm.isFinite() && radarPxPerKm > 0.05f && !target.isDowned && (isSelected || uncertaintyKm >= 8.0)) {
+                            val uRadiusPx = (uncertaintyKm.toFloat() * radarPxPerKm).coerceIn(4f, 260f)
+                            if (uRadiusPx.isFinite()) {
+                                drawUncertaintyCircle(
+                                    center = pos,
+                                    radiusPx = uRadiusPx,
+                                    color = accentRingColor,
+                                    dashEffect = dashUnconfirmed,
+                                    alpha = if (isSelected) 0.86f else 0.30f
+                                )
+                            }
                         }
 
                         // Time-gradient trail (white/light gradient in REALISTIC_WHITE; REACTIVE_UAV longer & thinner!)
@@ -2719,6 +2705,37 @@ fun RadarMapCanvas(
                                 color = trailBaseColor,
                                 alpha = if (isSelected) 0.96f else 0.68f
                             )
+                        }
+
+                        // Tactical forward 1-minute / 2-minute lead vector for moving threats when zoomed in
+                        val activeHeading = motionState?.headingDeg ?: target.headingDegrees
+                        val effSpeedKmh = target.calculatedSpeedKmh.takeIf { it in 60..6000 } ?: targetTuning.speedKmh
+                        if (activeHeading != null && activeHeading.isFinite() && !target.isDowned && !isFalling &&
+                            radarPxPerKm.isFinite() && radarPxPerKm > 0.08f && effSpeedKmh >= 120 &&
+                            (isSelected || z >= 1.6f)
+                        ) {
+                            val leadMinutes = if (target.threatType == com.example.data.model.ThreatType.BALLISTIC) 0.75 else 2.0
+                            val leadKm = (effSpeedKmh * (leadMinutes / 60.0)).coerceIn(3.0, 95.0)
+                            val leadPx = (leadKm.toFloat() * radarPxPerKm).coerceIn(14f, 110f)
+                            val hRad = Math.toRadians((activeHeading - 90f).toDouble())
+                            val lx = pos.x + (cos(hRad) * leadPx).toFloat()
+                            val ly = pos.y + (sin(hRad) * leadPx).toFloat()
+                            if (lx.isFinite() && ly.isFinite()) {
+                                val vecAlpha = if (isSelected) 0.90f else 0.48f
+                                drawLine(
+                                    color = threatColor.copy(alpha = vecAlpha),
+                                    start = pos,
+                                    end = Offset(lx, ly),
+                                    strokeWidth = if (isSelected) 2.1f else 1.35f,
+                                    pathEffect = dashUnconfirmed,
+                                    cap = StrokeCap.Round
+                                )
+                                drawCircle(
+                                    color = threatColor.copy(alpha = vecAlpha),
+                                    radius = if (isSelected) 3.0f else 2.0f,
+                                    center = Offset(lx, ly)
+                                )
+                            }
                         }
 
                         // Destination dot pop reveal after flight when MotionCue.NEXT_CITY_FLY_FIRST
@@ -3064,17 +3081,6 @@ fun RadarMapCanvas(
                             pointA = screenA,
                             pointB = screenB,
                             labelLayout = rulerLabelLayout
-                        )
-                    }
-
-                    // Festive Santa Claus sleigh & reindeer flying over Ukraine
-                    if (newYearThemeEnabled && !economyModeEnabled && animationQuality != AnimationQuality.OFF) {
-                        drawSantaSleighOnMap(
-                            screenOf = ::screenOfDouble,
-                            flightProgress = santaPhaseState.value,
-                            zoom = z,
-                            isLightTheme = isLightTheme,
-                            reusablePath = reusableBridgePath
                         )
                     }
                     } // end Layer 2 rotation transform

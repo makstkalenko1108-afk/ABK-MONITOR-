@@ -7,13 +7,13 @@ import com.example.data.geo.LatLon
 import com.example.data.model.ActiveRegionAlertRecord
 import com.example.data.model.AlertRegionKind
 import com.example.data.model.ThreatType
+import com.example.data.geo.TargetAccuracyEngine
 import com.example.data.telegram.LiveAlertsFetcher
-import com.example.ui.components.formatNewYearBadgeLabel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.util.Calendar
 import kotlin.math.abs
 
 class GameFlightAndUbillingFirstTest {
@@ -214,70 +214,49 @@ class GameFlightAndUbillingFirstTest {
     }
 
     @Test
-    fun newYearBadgeLabelShowsCountdownInDecemberAndGreetingInJanuary() {
-        val dec30 = Calendar.getInstance().apply {
-            set(2026, Calendar.DECEMBER, 30, 12, 0, 0)
-            set(Calendar.MILLISECOND, 0)
-        }.timeInMillis
-        val decLabel = formatNewYearBadgeLabel(dec30)
-        assertTrue("Expected countdown to 2027, got: $decLabel", decLabel.startsWith("До 2027:"))
+    fun relativeOffsetParsesExplicitKilometerDistances() {
+        val offset = TargetAccuracyEngine.parseRelativeOffset("бпла за 25 км на північ від києва")
+        assertNotNull(offset)
+        assertEquals(0f, offset!!.bearingDeg, 0.1f)
+        assertEquals(25.0, offset.distanceKm, 0.1)
 
-        val jan1 = Calendar.getInstance().apply {
-            set(2027, Calendar.JANUARY, 1, 10, 0, 0)
-            set(Calendar.MILLISECOND, 0)
-        }.timeInMillis
-        assertEquals("З Новим 2027!", formatNewYearBadgeLabel(jan1))
+        val seOffset = TargetAccuracyEngine.parseRelativeOffset("шахед 14 км на південний схід від дніпра")
+        assertNotNull(seOffset)
+        assertEquals(135f, seOffset!!.bearingDeg, 0.1f)
+        assertEquals(14.0, seOffset.distanceKm, 0.1)
     }
 
     @Test
-    fun newYear2027CelebrationTriggersAtMidnightAndPersistsUntilSkip() {
-        val midnight = com.example.ui.components.newYear2027MidnightMillis()
-
-        // Strictly hidden before 00:00
-        assertFalse(
-            com.example.ui.components.shouldShowNewYear2027Celebration(
-                nowMillis = midnight - 1_000L,
-                dismissed = false,
-                midnightMillis = midnight
-            )
+    fun smoothTrackPointsRejectsNanAndImpossibleOutliers() {
+        val pts = listOf(
+            LatLon(50.0, 30.0),
+            LatLon(Double.NaN, 30.5),
+            LatLon(50.0, 30.15),
+            LatLon(45.0, 39.0), // impossible teleport spike
+            LatLon(50.0, 30.30)
         )
-
-        // Exactly at 00:00 and long after — stays visible until Skip is tapped
-        assertTrue(
-            com.example.ui.components.shouldShowNewYear2027Celebration(
-                nowMillis = midnight,
-                dismissed = false,
-                midnightMillis = midnight
-            )
-        )
-        assertTrue(
-            com.example.ui.components.shouldShowNewYear2027Celebration(
-                nowMillis = midnight + 86_400_000L * 10L,
-                dismissed = false,
-                midnightMillis = midnight
-            )
-        )
-
-        // After Skip is tapped — dismissed persistently
-        assertFalse(
-            com.example.ui.components.shouldShowNewYear2027Celebration(
-                nowMillis = midnight + 60_000L,
-                dismissed = true,
-                midnightMillis = midnight
-            )
-        )
+        val ts = listOf(0L, 60_000L, 120_000L, 150_000L, 240_000L)
+        val smoothed = TargetAccuracyEngine.smoothTrackPoints(pts, ts)
+        assertEquals(3, smoothed.size)
+        assertTrue(smoothed.all { it.coord.lat.isFinite() && it.coord.lon.isFinite() })
+        assertTrue("Expected eastward heading after init, got: ${smoothed[1].headingDeg}", (smoothed[1].headingDeg ?: 0f) in 80f..100f)
     }
 
     @Test
-    fun kyivBridgeGarlandsAndNewYearScenesAreConfigured() {
-        assertEquals(4, com.example.ui.components.NewYear2027Scene.entries.size)
-        val bridges = com.example.ui.components.KYIV_BRIDGES_FOR_GARLANDS
-        assertTrue("Expected at least 7 Kyiv bridges with garlands", bridges.size >= 7)
-        bridges.forEach { bridge ->
-            assertTrue("Bridge ${bridge.name} start lat should be in Kyiv", bridge.start.lat in 50.35..50.55)
-            assertTrue("Bridge ${bridge.name} start lon should be in Kyiv", bridge.start.lon in 30.48..30.65)
-            assertTrue("Bridge ${bridge.name} end lat should be in Kyiv", bridge.end.lat in 50.35..50.55)
-            assertTrue("Bridge ${bridge.name} end lon should be in Kyiv", bridge.end.lon in 30.48..30.65)
-        }
+    fun gameFlightSteeringGuardsAgainstNonFiniteCoordinates() {
+        val safe = GameFlightSteering.applyTargetReport(
+            existing = null,
+            trackCoord = LatLon(Double.NaN, Double.POSITIVE_INFINITY),
+            headingDeg = Float.NaN,
+            speedKmh = 180,
+            threatType = ThreatType.UAV,
+            isReactive = false,
+            isStationary = false,
+            lastReportMillis = 10_000L,
+            nowMillis = 10_000L
+        )
+        assertTrue(safe.currentCoord.lat.isFinite())
+        assertTrue(safe.currentCoord.lon.isFinite())
+        assertTrue(safe.currentHeadingDeg.isFinite())
     }
 }
