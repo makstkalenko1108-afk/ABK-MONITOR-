@@ -61,6 +61,14 @@ class RtmpTlsClient(
     private var totalBytesRead = 0L
     private var lastAckSent = 0L
     private var messageStreamId = 1
+    private var readerThread: Thread? = null
+
+    @Volatile
+    var lastFatalError: String? = null
+        private set
+
+    @Volatile
+    private var readerClosed = false
 
     private class ChunkState {
         var timestamp: Int = 0
@@ -78,7 +86,8 @@ class RtmpTlsClient(
         get() = bytesSentCounter.get()
 
     val isConnected: Boolean
-        get() = !closed.get() && socket?.isConnected == true && socket?.isClosed == false
+        get() = !closed.get() && !readerClosed && lastFatalError == null &&
+            socket?.isConnected == true && socket?.isClosed == false
 
     fun connectAndPublish(
         width: Int,
@@ -146,22 +155,64 @@ class RtmpTlsClient(
             videoBitrateKbps = videoBitrateKbps,
             includeAudio = includeAudio
         )
+
+        // 6. Start dedicated reader thread so TLS keepalives (PingRequest/Ack) are always answered.
+        // Never rely on SSLSocket/BufferedInputStream.available(), which returns 0 for unread TLS records.
+        startKeepaliveReader()
+    }
+
+    private fun startKeepaliveReader() {
+        val inp = input ?: return
+        val t = Thread({
+            while (!closed.get()) {
+                try {
+                    val msg = readMessage(inp)
+                    if (msg == null) {
+                        if (!closed.get()) {
+                            lastFatalError = "Сервер Telegram закрив з'єднання"
+                            readerClosed = true
+                        }
+                        break
+                    }
+                    if (!handleProtocolControlIfNeeded(msg) && msg.msgTypeId == MSG_COMMAND_AMF0) {
+                        val values = runCatching { Amf0Codec.decodeAll(msg.payload) }.getOrDefault(emptyList())
+                        val cmdName = (values.getOrNull(0) as? Amf0Codec.AmfValue.StringVal)?.value.orEmpty()
+                        if (cmdName == "onStatus" || cmdName == "_error") {
+                            val info = values.getOrNull(3) as? Amf0Codec.AmfValue.ObjectVal
+                            val level = (info?.properties?.get("level") as? Amf0Codec.AmfValue.StringVal)?.value.orEmpty()
+                            if (cmdName == "_error" || level.equals("error", ignoreCase = true)) {
+                                val desc = extractStatusDescription(info) ?: "Сервер зупинив трансляцію"
+                                lastFatalError = desc
+                                readerClosed = true
+                                break
+                            }
+                        }
+                    }
+                } catch (_: java.net.SocketTimeoutException) {
+                    // Normal idle timeout while server has nothing to send; stay alive.
+                    continue
+                } catch (e: IOException) {
+                    if (!closed.get()) {
+                        lastFatalError = e.message?.takeIf { it.isNotBlank() } ?: "Розрив з'єднання з сервером"
+                        readerClosed = true
+                    }
+                    break
+                } catch (_: Throwable) {
+                    break
+                }
+            }
+        }, "abk_rtmp_reader").apply {
+            isDaemon = true
+            start()
+        }
+        readerThread = t
     }
 
     /**
-     * Polls any incoming server keepalive messages (like PingRequest) without blocking long.
+     * Kept as a no-op since the dedicated reader thread continuously handles TLS keepalives.
      */
     fun drainIncomingKeepalives() {
-        val inp = input ?: return
-        if (closed.get()) return
-        try {
-            while (inp.available() > 0) {
-                val msg = readMessage(inp) ?: break
-                handleProtocolControlIfNeeded(msg)
-            }
-        } catch (_: IOException) {
-            // Will surface on next write.
-        }
+        // Handled asynchronously by abk_rtmp_reader thread.
     }
 
     fun sendVideoPacket(payload: ByteArray, timestampMs: Long) {
@@ -194,9 +245,12 @@ class RtmpTlsClient(
                 }
             }
         } finally {
+            readerClosed = true
             runCatching { output?.close() }
             runCatching { input?.close() }
             runCatching { socket?.close() }
+            runCatching { readerThread?.interrupt() }
+            readerThread = null
             output = null
             input = null
             socket = null
@@ -345,7 +399,7 @@ class RtmpTlsClient(
             meta["audiocodecid"] = 10.0
             meta["audiosamplerate"] = 44100.0
             meta["audiosamplesize"] = 16.0
-            meta["audiodatarate"] = 64.0
+            meta["audiodatarate"] = 128.0
             meta["stereo"] = true
         }
         Amf0Codec.writeEcmaArray(amf, meta)
@@ -368,8 +422,9 @@ class RtmpTlsClient(
         val out = output ?: throw IOException("Output stream closed")
         if (closed.get()) throw IOException("RTMP client closed")
 
-        val ts = (timestampMs and 0xFFFFFFFFL).toInt()
-        val useExtTs = ts >= 0x00FFFFFF
+        val tsLong = timestampMs.coerceAtLeast(0L)
+        val ts = (tsLong and 0xFFFFFFFFL).toInt()
+        val useExtTs = tsLong >= 0x00FFFFFFL
         val headerTs = if (useExtTs) 0x00FFFFFF else ts
         val len = payload.size
 

@@ -307,6 +307,14 @@ fun TelegramStreamDialog(
                                         color = secondaryText
                                     )
                                 }
+                                Text(
+                                    text = "Кадри V:${streamState.videoFramesSent} · IDR:${streamState.keyframesSent} · A:${streamState.audioFramesSent}",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = JetBrainsMonoFontFamily
+                                    ),
+                                    color = if (streamState.keyframesSent > 0L) RadarGreen else secondaryText,
+                                    modifier = Modifier.testTag("tg_stream_frame_counters")
+                                )
                             }
                         }
                     }

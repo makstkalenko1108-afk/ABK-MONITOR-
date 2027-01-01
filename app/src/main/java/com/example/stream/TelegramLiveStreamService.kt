@@ -208,9 +208,9 @@ class TelegramLiveStreamService : Service() {
         }
         virtualDisplay = vd
 
-        // 4. Optional silent AAC encoder (zero microphone permission!)
+        // 4. Optional silent AAC encoder at Telegram-recommended 128 kbps (zero microphone permission!)
         if (config.includeSilentAudio) {
-            val aac = SilentAacEncoder(sampleRate = 44_100, channelCount = 2, bitrateBps = 64_000)
+            val aac = SilentAacEncoder(sampleRate = 44_100, channelCount = 2, bitrateBps = 128_000)
             if (aac.start()) {
                 silentAacEncoder = aac
             }
@@ -251,14 +251,19 @@ class TelegramLiveStreamService : Service() {
                     )
 
                     val liveStartWallMillis = System.currentTimeMillis()
-                    val sessionStartElapsed = SystemClock.elapsedRealtime()
-                    var baseVideoPtsUs = -1L
+                    var sessionOriginElapsed = 0L
                     var avcSeqSent = false
                     var aacSeqSent = false
-                    var lastAudioTickElapsed = 0L
-                    var lastKeepaliveElapsed = 0L
-                    var lastTelemetryElapsed = sessionStartElapsed
+                    var firstKeyframeSent = false
+                    var lastVideoTsMs = 0L
+                    var lastAudioTsMs = 0L
+                    var audioSamplesSent = 0L
+                    var lastKeyFrameRequestElapsed = SystemClock.elapsedRealtime()
+                    var lastTelemetryElapsed = SystemClock.elapsedRealtime()
                     var lastTelemetryBytes = client.totalBytesSent
+                    var videoFramesSent = 0L
+                    var keyframesSent = 0L
+                    var audioFramesSent = 0L
 
                     // Request an immediate keyframe so Telegram previews the radar instantly
                     requestKeyFrame(encoder)
@@ -268,14 +273,17 @@ class TelegramLiveStreamService : Service() {
                             status = TelegramStreamStatus.LIVE,
                             errorMessage = null,
                             startedAtMillis = liveStartWallMillis,
+                            videoFramesSent = 0L,
+                            keyframesSent = 0L,
+                            audioFramesSent = 0L,
                             reconnectAttempt = 0,
-                            statusDetail = "В ефірі • ${width}×${height} • натисніть «Почати» у Telegram"
+                            statusDetail = "З'єднано • відправка першого кадру…"
                         )
                     }
-                    updateNotification("LIVE • ${width}×${height} • ABK_MONITOR")
+                    updateNotification("LIVE • ${width}×${height} • відправка кадрів…")
                     attempt = 0
 
-                    // If we already cached SPS/PPS from an earlier connection, push headers immediately.
+                    // Push cached SPS/PPS immediately on reconnect so Telegram recovers fast.
                     val existingAvcSeq = cachedAvcSequenceHeader
                     if (existingAvcSeq != null) {
                         client.sendVideoPacket(existingAvcSeq, 0L)
@@ -290,37 +298,16 @@ class TelegramLiveStreamService : Service() {
                     while (isActive && !stopping.get() && client.isConnected) {
                         val nowElapsed = SystemClock.elapsedRealtime()
 
-                        // Drain server PingRequest messages periodically
-                        if (nowElapsed - lastKeepaliveElapsed >= 400L) {
-                            lastKeepaliveElapsed = nowElapsed
-                            client.drainIncomingKeepalives()
+                        // Guarantee a keyframe every ~2 seconds even if a device ignores KEY_I_FRAME_INTERVAL
+                        if (!firstKeyframeSent && nowElapsed - lastKeyFrameRequestElapsed >= 500L) {
+                            lastKeyFrameRequestElapsed = nowElapsed
+                            requestKeyFrame(encoder)
+                        } else if (firstKeyframeSent && nowElapsed - lastKeyFrameRequestElapsed >= 2_000L) {
+                            lastKeyFrameRequestElapsed = nowElapsed
+                            requestKeyFrame(encoder)
                         }
 
-                        // Feed silent AAC every ~23ms when enabled
-                        if (config.includeSilentAudio && nowElapsed - lastAudioTickElapsed >= 22L) {
-                            lastAudioTickElapsed = nowElapsed
-                            val aac = silentAacEncoder
-                            if (aac != null) {
-                                aac.produceSilentFrames(
-                                    onAscReady = { asc ->
-                                        val hdr = FlvVideoCodecHelpers.buildAacSequenceHeader(asc)
-                                        cachedAacSequenceHeader = hdr
-                                        runCatching { client.sendAudioPacket(hdr, 0L) }
-                                        aacSeqSent = true
-                                    },
-                                    onFrameReady = { frameBytes, _ ->
-                                        if (!aacSeqSent) {
-                                            client.sendAudioPacket(cachedAacSequenceHeader, 0L)
-                                            aacSeqSent = true
-                                        }
-                                        val audioTsMs = (SystemClock.elapsedRealtime() - sessionStartElapsed).coerceAtLeast(0L)
-                                        client.sendAudioPacket(FlvVideoCodecHelpers.buildAacRawPacket(frameBytes), audioTsMs)
-                                    }
-                                )
-                            }
-                        }
-
-                        // Drain encoded H.264 frames from MediaCodec
+                        // Drain encoded H.264 frames from MediaCodec first so video drives the clock
                         val outIdx = encoder.dequeueOutputBuffer(bufferInfo, 10_000L)
                         when {
                             outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
@@ -332,11 +319,12 @@ class TelegramLiveStreamService : Service() {
                                 if (pps != null) cachedPps = pps
                                 val finalSps = cachedSps
                                 val finalPps = cachedPps
-                                if (finalSps != null && finalPps != null) {
+                                if (finalSps != null && finalPps != null && !avcSeqSent) {
                                     val seq = FlvVideoCodecHelpers.buildAvcSequenceHeader(finalSps, finalPps)
                                     cachedAvcSequenceHeader = seq
                                     client.sendVideoPacket(seq, 0L)
                                     avcSeqSent = true
+                                    requestKeyFrame(encoder)
                                 }
                             }
                             outIdx >= 0 -> {
@@ -365,11 +353,6 @@ class TelegramLiveStreamService : Service() {
                                     }
 
                                     if (!isConfig && avcSeqSent) {
-                                        if (baseVideoPtsUs < 0L) {
-                                            baseVideoPtsUs = bufferInfo.presentationTimeUs
-                                        }
-                                        val tsMs = ((bufferInfo.presentationTimeUs - baseVideoPtsUs) / 1000L)
-                                            .coerceAtLeast(0L)
                                         val avcPacket = FlvVideoCodecHelpers.buildAvcVideoPacket(
                                             annexBFrame = raw,
                                             offset = 0,
@@ -377,7 +360,26 @@ class TelegramLiveStreamService : Service() {
                                             forceKeyFrame = isKey
                                         )
                                         if (avcPacket != null) {
-                                            client.sendVideoPacket(avcPacket, tsMs)
+                                            val packetIsKey = (avcPacket[0].toInt() and 0xF0) == 0x10
+                                            if (firstKeyframeSent || packetIsKey) {
+                                                if (!firstKeyframeSent) {
+                                                    firstKeyframeSent = true
+                                                    sessionOriginElapsed = SystemClock.elapsedRealtime()
+                                                    lastVideoTsMs = 0L
+                                                    lastAudioTsMs = 0L
+                                                    audioSamplesSent = 0L
+                                                    if (config.includeSilentAudio && !aacSeqSent) {
+                                                        client.sendAudioPacket(cachedAacSequenceHeader, 0L)
+                                                        aacSeqSent = true
+                                                    }
+                                                }
+                                                val rawTsMs = (SystemClock.elapsedRealtime() - sessionOriginElapsed).coerceAtLeast(0L)
+                                                val tsMs = if (videoFramesSent == 0L) 0L else maxOf(lastVideoTsMs + 1L, rawTsMs)
+                                                lastVideoTsMs = tsMs
+                                                client.sendVideoPacket(avcPacket, tsMs)
+                                                videoFramesSent++
+                                                if (packetIsKey) keyframesSent++
+                                            }
                                         }
                                     }
                                 }
@@ -385,7 +387,42 @@ class TelegramLiveStreamService : Service() {
                             }
                         }
 
-                        // Update live bitrate / sent bytes every 1 second
+                        // Feed silent AAC-LC 128 kbps frames ONLY after the first IDR keyframe,
+                        // keeping audio & video timestamps strictly synchronized from t = 0.
+                        if (config.includeSilentAudio && firstKeyframeSent) {
+                            val aac = silentAacEncoder
+                            if (aac != null) {
+                                val targetAudioMs = (SystemClock.elapsedRealtime() - sessionOriginElapsed).coerceAtLeast(0L)
+                                var producedThisTick = 0
+                                while ((audioSamplesSent * 1000L) / 44_100L <= targetAudioMs && producedThisTick < 4) {
+                                    producedThisTick++
+                                    aac.produceSilentFrames(
+                                        onAscReady = { asc ->
+                                            val hdr = FlvVideoCodecHelpers.buildAacSequenceHeader(asc)
+                                            cachedAacSequenceHeader = hdr
+                                            if (!aacSeqSent) {
+                                                runCatching { client.sendAudioPacket(hdr, 0L) }
+                                                aacSeqSent = true
+                                            }
+                                        },
+                                        onFrameReady = { frameBytes, _ ->
+                                            if (!aacSeqSent) {
+                                                client.sendAudioPacket(cachedAacSequenceHeader, 0L)
+                                                aacSeqSent = true
+                                            }
+                                            val sampleTsMs = (audioSamplesSent * 1000L) / 44_100L
+                                            val audioTsMs = if (audioFramesSent == 0L) 0L else maxOf(lastAudioTsMs + 1L, sampleTsMs)
+                                            lastAudioTsMs = audioTsMs
+                                            audioSamplesSent += 1024L
+                                            client.sendAudioPacket(FlvVideoCodecHelpers.buildAacRawPacket(frameBytes), audioTsMs)
+                                            audioFramesSent++
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        // Update live bitrate / frame counters every 1 second
                         val telemetryNow = SystemClock.elapsedRealtime()
                         val deltaMs = telemetryNow - lastTelemetryElapsed
                         if (deltaMs >= 1_000L) {
@@ -394,14 +431,29 @@ class TelegramLiveStreamService : Service() {
                             val kbps = ((deltaBytes * 8L) / deltaMs).toInt()
                             lastTelemetryElapsed = telemetryNow
                             lastTelemetryBytes = totalBytes
+                            val detail = if (firstKeyframeSent) {
+                                "В ефірі • ${kbps} кбіт/с • ${width}×${height}"
+                            } else {
+                                "Очікування першого кадру екрана… (${kbps} кбіт/с)"
+                            }
                             TelegramLiveStreamManager.updateState {
                                 it.copy(
                                     sentBytes = totalBytes,
-                                    bitrateKbps = kbps
+                                    bitrateKbps = kbps,
+                                    videoFramesSent = videoFramesSent,
+                                    keyframesSent = keyframesSent,
+                                    audioFramesSent = audioFramesSent,
+                                    statusDetail = detail
                                 )
                             }
-                            updateNotification("LIVE • ${kbps} кбіт/с • ${width}×${height}")
+                            updateNotification("LIVE • ${kbps} кбіт/с • V:$videoFramesSent • A:$audioFramesSent")
                         }
+                    }
+
+                    // If loop exited because the background reader caught a server drop/error, trigger reconnect/error
+                    val readerError = client.lastFatalError
+                    if (!stopping.get() && isActive && readerError != null) {
+                        throw IOException(readerError)
                     }
                 } catch (e: IOException) {
                     if (stopping.get()) break
@@ -423,11 +475,14 @@ class TelegramLiveStreamService : Service() {
     }
 
     private fun createVideoEncoder(width: Int, height: Int, fps: Int, bitrateBps: Int): MediaCodec? {
-        val tryFormats = listOf(
-            MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR,
-            MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR
+        // Avoid forcing Baseline/Level3.1 (breaks 1080p & fails on some hardware encoders).
+        // Prefer Main profile CBR -> Auto profile CBR -> Auto profile VBR.
+        val attempts = listOf(
+            Triple(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR, MediaCodecInfo.CodecProfileLevel.AVCProfileMain, true),
+            Triple(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR, null, false),
+            Triple(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR, null, false)
         )
-        for (bitrateMode in tryFormats) {
+        for ((bitrateMode, profile, useProfile) in attempts) {
             val created = runCatching {
                 val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
                     setInteger(
@@ -440,9 +495,8 @@ class TelegramLiveStreamService : Service() {
                     setInteger(MediaFormat.KEY_BITRATE_MODE, bitrateMode)
                     // Keep emitting frames even when the radar map is temporarily static.
                     setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000L)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                        setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
-                        setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel31)
+                    if (useProfile && profile != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        setInteger(MediaFormat.KEY_PROFILE, profile)
                     }
                 }
                 val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)

@@ -12,7 +12,7 @@ import java.nio.ByteBuffer
 class SilentAacEncoder(
     private val sampleRate: Int = 44_100,
     private val channelCount: Int = 2,
-    private val bitrateBps: Int = 64_000
+    private val bitrateBps: Int = 128_000
 ) {
     private var codec: MediaCodec? = null
     private var inputBufferInfo = MediaCodec.BufferInfo()
