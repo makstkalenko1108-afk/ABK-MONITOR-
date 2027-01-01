@@ -100,7 +100,9 @@ object Amf0Codec {
     }
 
     fun decodeAll(data: ByteArray, offset: Int = 0, length: Int = data.size - offset): List<AmfValue> {
-        val cursor = Cursor(data, offset, offset + length)
+        val safeOffset = offset.coerceIn(0, data.size)
+        val safeLimit = (safeOffset + length.coerceAtLeast(0)).coerceAtMost(data.size)
+        val cursor = Cursor(data, safeOffset, safeLimit)
         val result = ArrayList<AmfValue>(4)
         while (cursor.remaining() > 0) {
             val value = readValue(cursor) ?: break

@@ -86,7 +86,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material.icons.filled.Summarize
-import androidx.compose.material.icons.filled.Undo
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -1487,9 +1487,13 @@ fun RadarScreen(
                 streamState = streamState,
                 onStartStreamRequest = {
                     val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
-                    if (mpm != null) {
+                    if (mpm == null) {
+                        TelegramLiveStreamManager.appendDiagnostic("ERR: Сервіс захоплення екрана недоступний")
+                    } else {
                         runCatching {
                             screenCaptureLauncher.launch(mpm.createScreenCaptureIntent())
+                        }.onFailure { err ->
+                            TelegramLiveStreamManager.appendDiagnostic("ERR: ${err.message ?: "Не вдалося відкрити запит захоплення"}")
                         }
                     }
                 },
@@ -2033,7 +2037,7 @@ fun RadarScreen(
                                 onClick = onUndoSoftDelete,
                                 modifier = Modifier.testTag("undo_soft_delete_button")
                             ) {
-                                Icon(Icons.Default.Undo, contentDescription = null, tint = RadarAmber, modifier = Modifier.size(16.dp))
+                                Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = null, tint = RadarAmber, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text("Скасувати", color = RadarAmber, fontWeight = FontWeight.Bold)
                             }

@@ -4,6 +4,7 @@ import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import java.net.URI
 
 enum class StreamQualityPreset(
@@ -102,13 +103,10 @@ sealed class EndpointParseResult {
 
 fun parseRtmpEndpoint(rawServerUrl: String, rawStreamKey: String): EndpointParseResult {
     val cleanUrl = rawServerUrl.trim().replace("\n", "").replace("\r", "").replace(" ", "")
-    val cleanKey = rawStreamKey.trim().replace("\n", "").replace("\r", "").replace(" ", "")
+    var cleanKey = rawStreamKey.trim().replace("\n", "").replace("\r", "").replace(" ", "")
 
     if (cleanUrl.isEmpty()) {
         return EndpointParseResult.Invalid("Вкажіть URL сервера (наприклад, rtmps://dc4-1.rtmp.t.me/s/)")
-    }
-    if (cleanKey.isEmpty()) {
-        return EndpointParseResult.Invalid("Вкажіть ключ трансляції з Telegram-каналу")
     }
 
     val uri = runCatching { URI(cleanUrl) }.getOrNull()
@@ -131,7 +129,18 @@ fun parseRtmpEndpoint(rawServerUrl: String, rawStreamKey: String): EndpointParse
         .split('/')
         .filter { it.isNotBlank() }
 
-    val app = if (pathSegments.isEmpty()) "s" else pathSegments.joinToString("/")
+    val app: String
+    if (cleanKey.isEmpty() && pathSegments.size >= 2) {
+        // User pasted the full combined URL (e.g., rtmps://dc4-1.rtmp.t.me/s/<key>) into Server URL field.
+        cleanKey = pathSegments.last()
+        app = pathSegments.dropLast(1).joinToString("/")
+    } else {
+        app = if (pathSegments.isEmpty()) "s" else pathSegments.joinToString("/")
+    }
+
+    if (cleanKey.isEmpty()) {
+        return EndpointParseResult.Invalid("Вкажіть ключ трансляції з Telegram-каналу")
+    }
 
     return EndpointParseResult.Valid(
         RtmpEndpoint(
@@ -166,7 +175,8 @@ data class TelegramStreamState(
     val resolutionLabel: String = "",
     val reconnectAttempt: Int = 0,
     val cleanRadarModeActive: Boolean = false,
-    val statusDetail: String = "Офлайн"
+    val statusDetail: String = "Офлайн",
+    val diagnosticLines: List<String> = emptyList()
 ) {
     val isActive: Boolean
         get() = status == TelegramStreamStatus.CONNECTING ||
@@ -179,15 +189,29 @@ object TelegramLiveStreamManager {
     val state: StateFlow<TelegramStreamState> = _state.asStateFlow()
 
     internal fun updateState(transform: (TelegramStreamState) -> TelegramStreamState) {
-        _state.value = transform(_state.value)
+        _state.update(transform)
+    }
+
+    fun appendDiagnostic(line: String) {
+        _state.update { cur ->
+            cur.copy(diagnosticLines = (cur.diagnosticLines + line).takeLast(14))
+        }
     }
 
     internal fun reset(errorMessage: String? = null) {
-        _state.value = TelegramStreamState(
-            status = if (errorMessage != null) TelegramStreamStatus.ERROR else TelegramStreamStatus.IDLE,
-            errorMessage = errorMessage,
-            statusDetail = errorMessage ?: "Офлайн"
-        )
+        _state.update { cur ->
+            val keptLogs = if (errorMessage != null) {
+                (cur.diagnosticLines + "ERR: $errorMessage").takeLast(14)
+            } else {
+                cur.diagnosticLines
+            }
+            TelegramStreamState(
+                status = if (errorMessage != null) TelegramStreamStatus.ERROR else TelegramStreamStatus.IDLE,
+                errorMessage = errorMessage,
+                statusDetail = errorMessage ?: "Офлайн",
+                diagnosticLines = keptLogs
+            )
+        }
     }
 }
 

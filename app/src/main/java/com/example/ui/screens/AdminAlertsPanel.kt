@@ -26,7 +26,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Undo
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -665,7 +665,7 @@ fun AdminAlertsPanel(
                                     .minimumInteractiveComponentSize()
                                     .testTag("admin_alerts_rollback_${entry.version}")
                             ) {
-                                Icon(Icons.Default.Undo, contentDescription = null, modifier = Modifier.size(14.dp), tint = RadarAmber)
+                                Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = null, modifier = Modifier.size(14.dp), tint = RadarAmber)
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text("Відкат", color = RadarAmber, style = MaterialTheme.typography.labelSmall)
                             }

@@ -25,8 +25,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Visibility
@@ -52,6 +54,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,6 +63,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -68,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.stream.EndpointParseResult
+import com.example.stream.RtmpTlsClient
 import com.example.stream.StreamOrientation
 import com.example.stream.StreamQualityPreset
 import com.example.stream.TelegramStreamConfig
@@ -83,7 +88,10 @@ import com.example.ui.theme.RadarCyan
 import com.example.ui.theme.RadarGreen
 import com.example.ui.theme.ThreatBallisticRed
 import com.example.ui.util.formatDurationClock
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -109,6 +117,10 @@ fun TelegramStreamDialog(
     var orientation by remember { mutableStateOf(initialConfig.orientation) }
     var cleanRadarMode by remember { mutableStateOf(initialConfig.cleanRadarMode) }
     var validationError by remember { mutableStateOf<String?>(null) }
+    val coroutineScope = rememberCoroutineScope()
+    var isProbing by remember { mutableStateOf(false) }
+    var probeOk by remember { mutableStateOf<Boolean?>(null) }
+    var probeLogs by remember { mutableStateOf<List<String>>(emptyList()) }
 
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(streamState.status, streamState.startedAtMillis) {
@@ -326,6 +338,8 @@ fun TelegramStreamDialog(
                     onValueChange = {
                         serverUrl = it
                         validationError = null
+                        probeOk = null
+                        probeLogs = emptyList()
                     },
                     enabled = !streamState.isActive,
                     singleLine = true,
@@ -339,6 +353,8 @@ fun TelegramStreamDialog(
                                 if (text.isNotEmpty()) {
                                     serverUrl = text
                                     validationError = null
+                                    probeOk = null
+                                    probeLogs = emptyList()
                                 }
                             },
                             modifier = Modifier.minimumInteractiveComponentSize()
@@ -360,6 +376,8 @@ fun TelegramStreamDialog(
                     onValueChange = {
                         streamKey = it
                         validationError = null
+                        probeOk = null
+                        probeLogs = emptyList()
                     },
                     enabled = !streamState.isActive,
                     singleLine = true,
@@ -384,6 +402,8 @@ fun TelegramStreamDialog(
                                     if (text.isNotEmpty()) {
                                         streamKey = text
                                         validationError = null
+                                        probeOk = null
+                                        probeLogs = emptyList()
                                     }
                                 },
                                 modifier = Modifier.minimumInteractiveComponentSize()
@@ -588,6 +608,8 @@ fun TelegramStreamDialog(
                                     )
                                     TelegramStreamPreferences.save(context, config)
                                     validationError = null
+                                    probeOk = null
+                                    probeLogs = emptyList()
                                     onStartStreamRequest(config)
                                 }
                             }
@@ -604,6 +626,108 @@ fun TelegramStreamDialog(
                         Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Почати трансляцію", fontWeight = FontWeight.Bold)
+                    }
+
+                    OutlinedButton(
+                        enabled = !isProbing,
+                        onClick = {
+                            when (val parsed = parseRtmpEndpoint(serverUrl, streamKey)) {
+                                is EndpointParseResult.Invalid -> {
+                                    validationError = parsed.reason
+                                }
+                                is EndpointParseResult.Valid -> {
+                                    validationError = null
+                                    isProbing = true
+                                    probeOk = null
+                                    probeLogs = listOf("Перевірка ${parsed.endpoint.tcUrl}…")
+                                    coroutineScope.launch {
+                                        val (ok, logs) = withContext(Dispatchers.IO) {
+                                            RtmpTlsClient.probePublish(parsed.endpoint)
+                                        }
+                                        probeOk = ok
+                                        probeLogs = logs
+                                        isProbing = false
+                                    }
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("tg_stream_probe_button")
+                    ) {
+                        if (isProbing) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Default.NetworkCheck, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(if (isProbing) "Перевірка сервера…" else "Перевірити URL і ключ")
+                    }
+                }
+
+                // Masked Diagnostic Log Panel (shows exact TLS/RTMP step or server error)
+                val shownLogs = if (streamState.diagnosticLines.isNotEmpty() && (streamState.isActive || probeLogs.isEmpty())) {
+                    streamState.diagnosticLines
+                } else {
+                    probeLogs
+                }
+                if (shownLogs.isNotEmpty()) {
+                    val diagAccent = when {
+                        probeOk == true && !streamState.isActive -> RadarGreen
+                        probeOk == false && !streamState.isActive -> ThreatBallisticRed
+                        streamState.status == TelegramStreamStatus.ERROR -> ThreatBallisticRed
+                        else -> RadarCyan
+                    }
+                    Surface(
+                        color = diagAccent.copy(alpha = 0.08f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(0.9.dp, diagAccent.copy(alpha = 0.4f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("tg_stream_diagnostics_box")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Діагностика RTMPS",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = diagAccent
+                                )
+                                IconButton(
+                                    onClick = {
+                                        clipboard.setText(AnnotatedString(shownLogs.joinToString("\n")))
+                                    },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.ContentCopy,
+                                        contentDescription = "Копіювати діагностику",
+                                        tint = diagAccent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                            shownLogs.forEach { line ->
+                                Text(
+                                    text = line,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = JetBrainsMonoFontFamily
+                                    ),
+                                    color = primaryText
+                                )
+                            }
+                        }
                     }
                 }
             }

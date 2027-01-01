@@ -22,7 +22,8 @@ import javax.net.ssl.SSLSocketFactory
 class RtmpTlsClient(
     private val endpoint: RtmpEndpoint,
     private val connectTimeoutMs: Int = 12_000,
-    private val readTimeoutMs: Int = 12_000
+    private val readTimeoutMs: Int = 12_000,
+    private val onLog: (String) -> Unit = {}
 ) {
     companion object {
         private const val RTMP_VERSION = 0x03
@@ -46,6 +47,40 @@ class RtmpTlsClient(
 
         private const val OUT_CHUNK_SIZE = 4096
         private const val DEFAULT_CHUNK_SIZE = 128
+
+        /**
+         * Performs a fast RTMPS connect + publish probe without capturing the screen.
+         * Returns Pair(success, maskedDiagnosticLines). Never logs the secret stream key.
+         */
+        fun probePublish(endpoint: RtmpEndpoint): Pair<Boolean, List<String>> {
+            val logs = ArrayList<String>(10)
+            val keyHint = if (endpoint.streamKey.length > 6) {
+                "${endpoint.streamKey.take(4)}*** (${endpoint.streamKey.length} симв.)"
+            } else {
+                "*** (${endpoint.streamKey.length} симв.)"
+            }
+            logs.add("URL: ${endpoint.tcUrl} | ключ: $keyHint")
+            var client: RtmpTlsClient? = null
+            return try {
+                client = RtmpTlsClient(endpoint, connectTimeoutMs = 10_000, readTimeoutMs = 10_000) {
+                    logs.add(it)
+                }
+                client.connectAndPublish(
+                    width = 720,
+                    height = 1280,
+                    fps = 30,
+                    videoBitrateKbps = 2200,
+                    includeAudio = true
+                )
+                logs.add("УСПІХ: сервер Telegram прийняв підключення!")
+                true to logs
+            } catch (e: Throwable) {
+                logs.add("ПОМИЛКА: ${e.javaClass.simpleName}: ${e.message ?: "невідома помилка"}")
+                false to logs
+            } finally {
+                runCatching { client?.close() }
+            }
+        }
     }
 
     private var socket: Socket? = null
@@ -96,27 +131,30 @@ class RtmpTlsClient(
         videoBitrateKbps: Int,
         includeAudio: Boolean
     ) {
+        onLog("TLS → ${endpoint.host}:${endpoint.port} (${if (endpoint.isTls) "RTMPS" else "RTMP"})")
         val rawSocket = openSocket()
         socket = rawSocket
         input = BufferedInputStream(rawSocket.getInputStream(), 16 * 1024)
         output = BufferedOutputStream(rawSocket.getOutputStream(), 32 * 1024)
+        onLog("TLS OK")
 
         performHandshake()
+        onLog("Handshake OK")
         sendSetChunkSize(OUT_CHUNK_SIZE)
 
-        // 1. connect
+        // 1. connect (FFmpeg/OBS-compatible fields)
         sendCommand(
             name = "connect",
             txnId = 1.0,
             commandObj = linkedMapOf(
                 "app" to endpoint.app,
                 "type" to "nonprivate",
-                "flashVer" to "FMLE/3.0 (compatible; ABK_MONITOR/1.0)",
+                "flashVer" to "FMLE/3.0 (compatible; FMSc/1.0)",
                 "tcUrl" to endpoint.tcUrl,
                 "fpad" to false,
                 "capabilities" to 15.0,
-                "audioCodecs" to 0x0400.toDouble(),
-                "videoCodecs" to 0x0080.toDouble(),
+                "audioCodecs" to 3191.0,
+                "videoCodecs" to 252.0,
                 "videoFunction" to 1.0,
                 "objectEncoding" to 0.0
             ),
@@ -124,6 +162,7 @@ class RtmpTlsClient(
             streamId = 0
         )
         awaitCommandResult(expectedTxnId = 1.0, stepName = "connect")
+        onLog("connect OK (app=${endpoint.app})")
 
         // 2. releaseStream / FCPublish (best-effort compatibility with FMLE/OBS servers)
         sendCommand("releaseStream", 2.0, null, listOf(endpoint.streamKey), streamId = 0)
@@ -136,6 +175,7 @@ class RtmpTlsClient(
         if (streamIdDouble != null && streamIdDouble.isFinite() && streamIdDouble >= 1.0) {
             messageStreamId = streamIdDouble.toInt()
         }
+        onLog("createStream OK (id=$messageStreamId)")
 
         // 4. publish
         sendCommand(
@@ -146,6 +186,7 @@ class RtmpTlsClient(
             streamId = messageStreamId
         )
         awaitPublishStart()
+        onLog("publish OK (NetStream.Publish.Start)")
 
         // 5. @setDataFrame / onMetaData
         sendOnMetaData(
@@ -235,10 +276,10 @@ class RtmpTlsClient(
         )
     }
 
-    fun close() {
+    fun close(sendUnpublish: Boolean = true) {
         if (!closed.compareAndSet(false, true)) return
         try {
-            if (socket?.isClosed == false) {
+            if (sendUnpublish && socket?.isClosed == false) {
                 runCatching {
                     sendCommand("FCUnpublish", 6.0, null, listOf(endpoint.streamKey), streamId = 0)
                     sendCommand("deleteStream", 7.0, null, listOf(messageStreamId.toDouble()), streamId = 0)
@@ -520,6 +561,7 @@ class RtmpTlsClient(
                 val code = (info?.properties?.get("code") as? Amf0Codec.AmfValue.StringVal)?.value.orEmpty()
                 val level = (info?.properties?.get("level") as? Amf0Codec.AmfValue.StringVal)?.value.orEmpty()
                 val desc = (info?.properties?.get("description") as? Amf0Codec.AmfValue.StringVal)?.value
+                onLog("onStatus: $level $code${desc?.let { " ($it)" } ?: ""}")
                 if (code.contains("Publish.Start", ignoreCase = true) || code == "NetStream.Publish.Start") {
                     return
                 }
@@ -528,7 +570,10 @@ class RtmpTlsClient(
                 }
             } else if (cmdName == "_error") {
                 val desc = extractStatusDescription(values.getOrNull(3)) ?: "Сервер відхилив трансляцію"
+                onLog("_error: $desc")
                 throw IOException(desc)
+            } else if (cmdName.isNotEmpty()) {
+                onLog("srv cmd: $cmdName")
             }
         }
         throw IOException("Сервер не підтвердив старт трансляції")
@@ -549,7 +594,17 @@ class RtmpTlsClient(
                         ((msg.payload[1].toInt() and 0xFF) shl 16) or
                         ((msg.payload[2].toInt() and 0xFF) shl 8) or
                         (msg.payload[3].toInt() and 0xFF)
-                    if (next in 1..65536) inChunkSize = next
+                    if (next in 1..16_777_216) inChunkSize = next
+                }
+                return true
+            }
+            MSG_ABORT -> {
+                if (msg.payload.size >= 4) {
+                    val abortedCsid = ((msg.payload[0].toInt() and 0xFF) shl 24) or
+                        ((msg.payload[1].toInt() and 0xFF) shl 16) or
+                        ((msg.payload[2].toInt() and 0xFF) shl 8) or
+                        (msg.payload[3].toInt() and 0xFF)
+                    chunkStates[abortedCsid]?.buffer?.reset()
                 }
                 return true
             }
@@ -562,7 +617,7 @@ class RtmpTlsClient(
                 }
                 return true
             }
-            MSG_SET_PEER_BANDWIDTH, MSG_ACK, MSG_ABORT -> return true
+            MSG_SET_PEER_BANDWIDTH, MSG_ACK -> return true
             MSG_USER_CONTROL -> {
                 if (msg.payload.size >= 6) {
                     val eventType = ((msg.payload[0].toInt() and 0xFF) shl 8) or

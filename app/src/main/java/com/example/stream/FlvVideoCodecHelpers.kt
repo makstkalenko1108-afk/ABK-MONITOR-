@@ -23,8 +23,7 @@ object FlvVideoCodecHelpers {
             val startCodeLen = annexBStartCodeLength(data, i, end)
             if (startCodeLen > 0) {
                 if (nalStart >= 0 && i > nalStart) {
-                    val trimmed = trimTrailingZeros(data, nalStart, i)
-                    if (trimmed.isNotEmpty()) result.add(trimmed)
+                    result.add(data.copyOfRange(nalStart, i))
                 }
                 i += startCodeLen
                 nalStart = i
@@ -33,12 +32,11 @@ object FlvVideoCodecHelpers {
             }
         }
         if (nalStart >= 0 && end > nalStart) {
-            val trimmed = trimTrailingZeros(data, nalStart, end)
-            if (trimmed.isNotEmpty()) result.add(trimmed)
+            // Preserve exact trailing bytes (H.264 SPS/PPS/slices may legitimately end with 0x00).
+            result.add(data.copyOfRange(nalStart, end))
         } else if (nalStart < 0 && end > offset) {
             // Already raw NAL unit without start code
-            val raw = data.copyOfRange(offset, end)
-            if (raw.isNotEmpty()) result.add(raw)
+            result.add(data.copyOfRange(offset, end))
         }
         return result
     }
@@ -49,14 +47,6 @@ object FlvVideoCodecHelpers {
             if (index + 4 <= end && data[index + 2].toInt() == 0 && data[index + 3].toInt() == 1) return 4
         }
         return 0
-    }
-
-    private fun trimTrailingZeros(data: ByteArray, start: Int, end: Int): ByteArray {
-        var e = end
-        while (e > start && data[e - 1].toInt() == 0) {
-            e--
-        }
-        return if (e > start) data.copyOfRange(start, e) else ByteArray(0)
     }
 
     /**

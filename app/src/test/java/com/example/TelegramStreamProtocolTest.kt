@@ -111,4 +111,253 @@ class TelegramStreamProtocolTest {
         val raw = FlvVideoCodecHelpers.buildAacRawPacket(byteArrayOf(0x21, 0x10, 0x04))
         assertArrayEquals(byteArrayOf(0xAF.toByte(), 0x01, 0x21, 0x10, 0x04), raw)
     }
+
+    @Test
+    fun parseRtmpEndpointSplitsCombinedUrlWhenKeyFieldIsEmpty() {
+        val result = parseRtmpEndpoint("rtmps://dc4-1.rtmp.t.me/s/123456:fake_key_xyz", "")
+        assertTrue(result is EndpointParseResult.Valid)
+        val ep = (result as EndpointParseResult.Valid).endpoint
+        assertEquals("s", ep.app)
+        assertEquals("123456:fake_key_xyz", ep.streamKey)
+        assertEquals("rtmps://dc4-1.rtmp.t.me/s", ep.tcUrl)
+    }
+
+    @Test
+    fun splitAnnexBPreservesLegitimateTrailingZeroBytesInNalUnits() {
+        val spsEndingZero = byteArrayOf(0x67, 0x42, 0xC0.toByte(), 0x1F, 0x00)
+        val ppsEndingZero = byteArrayOf(0x68, 0xCE.toByte(), 0x3C, 0x00)
+        val annexB = byteArrayOf(0, 0, 0, 1) + spsEndingZero + byteArrayOf(0, 0, 0, 1) + ppsEndingZero
+        val nals = FlvVideoCodecHelpers.splitAnnexBNalUnits(annexB)
+        assertEquals(2, nals.size)
+        assertArrayEquals(spsEndingZero, nals[0])
+        assertArrayEquals(ppsEndingZero, nals[1])
+    }
+
+    @Test
+    fun rtmpClientCompletesHandshakeConnectCreateStreamPublishAgainstMockServer() {
+        val server = java.net.ServerSocket(0)
+        val port = server.localPort
+        val receivedCommands = mutableListOf<String>()
+        var gotVideoHeader = false
+        var gotAudioHeader = false
+
+        val serverThread = Thread {
+            server.use { ss ->
+                ss.accept().use { sock ->
+                    val inp = java.io.BufferedInputStream(sock.getInputStream())
+                    val out = java.io.BufferedOutputStream(sock.getOutputStream())
+                    // C0 + C1
+                    val c0 = inp.read()
+                    assertEquals(3, c0)
+                    val c1 = ByteArray(1536)
+                    var read = 0
+                    while (read < 1536) read += inp.read(c1, read, 1536 - read)
+                    // Send S0 + S1 + S2
+                    out.write(3)
+                    out.write(c1)
+                    out.write(c1)
+                    out.flush()
+                    // Read C2
+                    read = 0
+                    val c2 = ByteArray(1536)
+                    while (read < 1536) read += inp.read(c2, read, 1536 - read)
+
+                    // Minimal chunk reader for test (client sets chunk size 4096)
+                    var chunkSize = 128
+                    fun readChunkMsg(): Pair<Int, ByteArray>? {
+                        val b0 = inp.read()
+                        if (b0 < 0) return null
+                        val fmt = (b0 shr 6) and 0x03
+                        if (fmt != 0) return -1 to ByteArray(0)
+                        val hdr = ByteArray(11)
+                        var hr = 0
+                        while (hr < 11) hr += inp.read(hdr, hr, 11 - hr)
+                        val len = ((hdr[3].toInt() and 0xFF) shl 16) or
+                            ((hdr[4].toInt() and 0xFF) shl 8) or (hdr[5].toInt() and 0xFF)
+                        val typeId = hdr[6].toInt() and 0xFF
+                        val payload = ByteArray(len)
+                        var pr = 0
+                        while (pr < len) {
+                            if (pr > 0) inp.read() // fmt=3 continuation byte
+                            val n = minOf(chunkSize, len - pr)
+                            var cr = 0
+                            while (cr < n) cr += inp.read(payload, pr + cr, n - cr)
+                            pr += n
+                        }
+                        return typeId to payload
+                    }
+
+                    fun sendCmd(vararg values: Any?) {
+                        val amf = ByteArrayOutputStream()
+                        for (v in values) Amf0Codec.writeAny(amf, v)
+                        val p = amf.toByteArray()
+                        out.write(0x03) // csid=3 fmt=0
+                        out.write(byteArrayOf(0, 0, 0))
+                        out.write(byteArrayOf(((p.size shr 16) and 0xFF).toByte(), ((p.size shr 8) and 0xFF).toByte(), (p.size and 0xFF).toByte()))
+                        out.write(20) // AMF0 command
+                        out.write(byteArrayOf(0, 0, 0, 0))
+                        out.write(p)
+                        out.flush()
+                    }
+
+                    while (true) {
+                        val pair = readChunkMsg() ?: break
+                        val (typeId, payload) = pair
+                        if (typeId == 1 && payload.size >= 4) {
+                            chunkSize = ((payload[0].toInt() and 0x7F) shl 24) or
+                                ((payload[1].toInt() and 0xFF) shl 16) or
+                                ((payload[2].toInt() and 0xFF) shl 8) or
+                                (payload[3].toInt() and 0xFF)
+                        } else if (typeId == 20) {
+                            val vals = Amf0Codec.decodeAll(payload)
+                            val cmd = (vals.getOrNull(0) as? Amf0Codec.AmfValue.StringVal)?.value.orEmpty()
+                            receivedCommands.add(cmd)
+                            when (cmd) {
+                                "connect" -> sendCmd("_result", 1.0, mapOf("fmsVer" to "FMS/3,0,1,123"), mapOf("code" to "NetConnection.Connect.Success"))
+                                "createStream" -> sendCmd("_result", 4.0, null, 1.0)
+                                "publish" -> sendCmd("onStatus", 0.0, null, mapOf("level" to "status", "code" to "NetStream.Publish.Start"))
+                            }
+                        } else if (typeId == 9 && payload.size >= 2 && payload[0].toInt() == 0x17 && payload[1].toInt() == 0x00) {
+                            gotVideoHeader = true
+                        } else if (typeId == 8 && payload.size >= 2 && (payload[0].toInt() and 0xFF) == 0xAF && payload[1].toInt() == 0x00) {
+                            gotAudioHeader = true
+                            break
+                        }
+                    }
+                }
+            }
+        }.apply { start() }
+
+        val ep = (parseRtmpEndpoint("rtmp://127.0.0.1:$port/s/", "123456:test_key") as EndpointParseResult.Valid).endpoint
+        val client = com.example.stream.RtmpTlsClient(ep, connectTimeoutMs = 3_000, readTimeoutMs = 3_000)
+        client.connectAndPublish(720, 1280, 30, 2200, true)
+        client.sendVideoPacket(
+            FlvVideoCodecHelpers.buildAvcSequenceHeader(
+                byteArrayOf(0x67, 0x42, 0xC0.toByte(), 0x1F, 0x00),
+                byteArrayOf(0x68, 0xCE.toByte(), 0x3C, 0x00)
+            ),
+            0L
+        )
+        client.sendAudioPacket(FlvVideoCodecHelpers.buildAacSequenceHeader(), 0L)
+        serverThread.join(4_000L)
+        client.close()
+
+        assertTrue(receivedCommands.containsAll(listOf("connect", "createStream", "publish")))
+        assertTrue("Expected AVC sequence header", gotVideoHeader)
+        assertTrue("Expected AAC sequence header", gotAudioHeader)
+    }
+
+    @Test
+    fun amf0DecodeAllSafelyHandlesOutOfBoundsLength() {
+        val out = ByteArrayOutputStream()
+        Amf0Codec.writeString(out, "ok")
+        val bytes = out.toByteArray()
+        val decoded = Amf0Codec.decodeAll(bytes, offset = 0, length = bytes.size + 100)
+        assertEquals(listOf(Amf0Codec.AmfValue.StringVal("ok")), decoded)
+        assertTrue(Amf0Codec.decodeAll(bytes, offset = bytes.size + 10, length = 5).isEmpty())
+    }
+
+    @Test
+    fun rtmpClientHandlesServerSetChunkSizeAbove65536() {
+        val server = java.net.ServerSocket(0)
+        val port = server.localPort
+        val serverThread = Thread {
+            server.use { ss ->
+                ss.accept().use { sock ->
+                    val inp = java.io.BufferedInputStream(sock.getInputStream())
+                    val out = java.io.BufferedOutputStream(sock.getOutputStream())
+                    // C0 + C1
+                    inp.read()
+                    val c1 = ByteArray(1536)
+                    var read = 0
+                    while (read < 1536) read += inp.read(c1, read, 1536 - read)
+                    out.write(3)
+                    out.write(c1)
+                    out.write(c1)
+                    out.flush()
+                    // C2
+                    read = 0
+                    val c2 = ByteArray(1536)
+                    while (read < 1536) read += inp.read(c2, read, 1536 - read)
+
+                    var chunkSize = 128
+                    fun readMsg(): Pair<Int, ByteArray>? {
+                        val b0 = inp.read()
+                        if (b0 < 0) return null
+                        val hdr = ByteArray(11)
+                        var hr = 0
+                        while (hr < 11) hr += inp.read(hdr, hr, 11 - hr)
+                        val len = ((hdr[3].toInt() and 0xFF) shl 16) or
+                            ((hdr[4].toInt() and 0xFF) shl 8) or (hdr[5].toInt() and 0xFF)
+                        val typeId = hdr[6].toInt() and 0xFF
+                        val payload = ByteArray(len)
+                        var pr = 0
+                        while (pr < len) {
+                            if (pr > 0) inp.read()
+                            val n = minOf(chunkSize, len - pr)
+                            var cr = 0
+                            while (cr < n) cr += inp.read(payload, pr + cr, n - cr)
+                            pr += n
+                        }
+                        return typeId to payload
+                    }
+
+                    fun sendRaw(csid: Int, typeId: Int, p: ByteArray) {
+                        out.write(csid and 0x3F)
+                        out.write(byteArrayOf(0, 0, 0))
+                        out.write(byteArrayOf(((p.size shr 16) and 0xFF).toByte(), ((p.size shr 8) and 0xFF).toByte(), (p.size and 0xFF).toByte()))
+                        out.write(typeId)
+                        out.write(byteArrayOf(0, 0, 0, 0))
+                        out.write(p)
+                        out.flush()
+                    }
+
+                    fun sendCmd(vararg values: Any?) {
+                        val amf = ByteArrayOutputStream()
+                        for (v in values) Amf0Codec.writeAny(amf, v)
+                        sendRaw(3, 20, amf.toByteArray())
+                    }
+
+                    while (true) {
+                        val (typeId, payload) = readMsg() ?: break
+                        if (typeId == 1 && payload.size >= 4) {
+                            chunkSize = ((payload[0].toInt() and 0x7F) shl 24) or
+                                ((payload[1].toInt() and 0xFF) shl 16) or
+                                ((payload[2].toInt() and 0xFF) shl 8) or
+                                (payload[3].toInt() and 0xFF)
+                        } else if (typeId == 20) {
+                            val cmd = (Amf0Codec.decodeAll(payload).getOrNull(0) as? Amf0Codec.AmfValue.StringVal)?.value.orEmpty()
+                            when (cmd) {
+                                "connect" -> {
+                                    // Server switches chunk size to 131072 (> 65536) and sends a >128-byte _result in a single chunk
+                                    sendRaw(2, 1, byteArrayOf(0x00, 0x02, 0x00, 0x00))
+                                    sendCmd(
+                                        "_result",
+                                        1.0,
+                                        mapOf("fmsVer" to "FMS/3,0,1,123", "capabilities" to 31.0),
+                                        mapOf("level" to "status", "code" to "NetConnection.Connect.Success", "description" to "x".repeat(200))
+                                    )
+                                }
+                                "createStream" -> sendCmd("_result", 4.0, null, 1.0)
+                                "publish" -> {
+                                    sendCmd("onStatus", 0.0, null, mapOf("level" to "status", "code" to "NetStream.Publish.Start"))
+                                    break
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }.apply { start() }
+
+        val ep = (parseRtmpEndpoint("rtmp://127.0.0.1:$port/s/", "123456:test_key") as EndpointParseResult.Valid).endpoint
+        val client = com.example.stream.RtmpTlsClient(ep, connectTimeoutMs = 3_000, readTimeoutMs = 3_000)
+        try {
+            client.connectAndPublish(720, 1280, 30, 2200, true)
+            assertTrue(client.isConnected)
+        } finally {
+            client.close(sendUnpublish = false)
+            serverThread.join(4_000L)
+        }
+    }
 }

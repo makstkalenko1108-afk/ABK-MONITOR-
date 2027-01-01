@@ -21,6 +21,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
+import android.os.Looper
 import android.os.SystemClock
 import android.view.Surface
 import androidx.core.app.NotificationCompat
@@ -142,6 +143,13 @@ class TelegramLiveStreamService : Service() {
         resultCode: Int,
         resultData: Intent
     ) {
+        // Ensure no stale projection/codec/header state survives rapid restarts or resolution switches.
+        cleanupResources()
+        cachedAvcSequenceHeader = null
+        cachedSps = null
+        cachedPps = null
+        cachedAacSequenceHeader = FlvVideoCodecHelpers.buildAacSequenceHeader()
+
         val (rawWidth, rawHeight) = config.preset.dimensionsFor(config.orientation)
         val width = (rawWidth / 16) * 16
         val height = (rawHeight / 16) * 16
@@ -155,7 +163,8 @@ class TelegramLiveStreamService : Service() {
                 resolutionLabel = "${width}×${height}",
                 fps = fps,
                 cleanRadarModeActive = config.cleanRadarMode,
-                statusDetail = "Підключення до ${endpoint.host}…"
+                statusDetail = "Підключення до ${endpoint.host}…",
+                diagnosticLines = listOf("URL: ${endpoint.tcUrl}")
             )
         }
 
@@ -185,9 +194,15 @@ class TelegramLiveStreamService : Service() {
             return
         }
         videoEncoder = encoder
-        val surface = encoder.createInputSurface()
+        val surface = runCatching {
+            val s = encoder.createInputSurface()
+            encoder.start()
+            s
+        }.getOrElse {
+            stopStreamAndSelf("Не вдалося запустити відеокодек H.264")
+            return
+        }
         encoderInputSurface = surface
-        encoder.start()
 
         // 3. Create VirtualDisplay bound to encoder Surface
         val vd = runCatching {
@@ -221,6 +236,7 @@ class TelegramLiveStreamService : Service() {
         streamJob = scope.launch {
             val maxReconnectAttempts = 5
             var attempt = 0
+            var lastReconnectReason: String? = null
             val bufferInfo = MediaCodec.BufferInfo()
 
             while (isActive && !stopping.get()) {
@@ -228,11 +244,14 @@ class TelegramLiveStreamService : Service() {
                 try {
                     if (attempt > 0) {
                         val waitMs = (attempt * 2_000L).coerceAtMost(8_000L)
+                        val detail = lastReconnectReason?.let {
+                            "Повтор $attempt/$maxReconnectAttempts: $it"
+                        } ?: "Повторне підключення ($attempt/$maxReconnectAttempts)…"
                         TelegramLiveStreamManager.updateState {
                             it.copy(
                                 status = TelegramStreamStatus.RECONNECTING,
                                 reconnectAttempt = attempt,
-                                statusDetail = "Повторне підключення ($attempt/$maxReconnectAttempts)…"
+                                statusDetail = detail
                             )
                         }
                         updateNotification("Перепідключення ($attempt/$maxReconnectAttempts)…")
@@ -240,7 +259,9 @@ class TelegramLiveStreamService : Service() {
                         if (stopping.get() || !isActive) break
                     }
 
-                    client = RtmpTlsClient(endpoint)
+                    client = RtmpTlsClient(endpoint) { line ->
+                        TelegramLiveStreamManager.appendDiagnostic(line)
+                    }
                     rtmpClient = client
                     client.connectAndPublish(
                         width = width,
@@ -282,6 +303,7 @@ class TelegramLiveStreamService : Service() {
                     }
                     updateNotification("LIVE • ${width}×${height} • відправка кадрів…")
                     attempt = 0
+                    lastReconnectReason = null
 
                     // Push cached SPS/PPS immediately on reconnect so Telegram recovers fast.
                     val existingAvcSeq = cachedAvcSequenceHeader
@@ -457,10 +479,20 @@ class TelegramLiveStreamService : Service() {
                     }
                 } catch (e: IOException) {
                     if (stopping.get()) break
+                    val errText = e.message?.takeIf { it.isNotBlank() } ?: "Втрачено з'єднання з сервером Telegram"
+                    lastReconnectReason = errText
+                    TelegramLiveStreamManager.appendDiagnostic("Повтор: $errText")
                     attempt++
                     if (attempt > maxReconnectAttempts) {
-                        stopStreamAndSelf(e.message?.takeIf { it.isNotBlank() } ?: "Втрачено з'єднання з сервером Telegram")
+                        stopStreamAndSelf(errText)
                         return@launch
+                    }
+                    TelegramLiveStreamManager.updateState {
+                        it.copy(
+                            status = TelegramStreamStatus.RECONNECTING,
+                            reconnectAttempt = attempt,
+                            statusDetail = "Повтор $attempt/$maxReconnectAttempts: $errText"
+                        )
                     }
                 } catch (e: Throwable) {
                     if (stopping.get()) break
@@ -483,6 +515,7 @@ class TelegramLiveStreamService : Service() {
             Triple(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR, null, false)
         )
         for ((bitrateMode, profile, useProfile) in attempts) {
+            var codec: MediaCodec? = null
             val created = runCatching {
                 val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
                     setInteger(
@@ -499,10 +532,14 @@ class TelegramLiveStreamService : Service() {
                         setInteger(MediaFormat.KEY_PROFILE, profile)
                     }
                 }
-                val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-                codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-                codec
-            }.getOrNull()
+                val instance = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+                codec = instance
+                instance.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                instance
+            }.getOrElse {
+                runCatching { codec?.release() }
+                null
+            }
             if (created != null) return created
         }
         return null
@@ -534,8 +571,20 @@ class TelegramLiveStreamService : Service() {
         streamJob?.cancel()
         streamJob = null
 
-        runCatching { rtmpClient?.close() }
+        val clientToClose = rtmpClient
         rtmpClient = null
+        if (clientToClose != null) {
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                Thread({
+                    runCatching { clientToClose.close(sendUnpublish = true) }
+                }, "abk_rtmp_close").apply {
+                    isDaemon = true
+                    start()
+                }
+            } else {
+                runCatching { clientToClose.close(sendUnpublish = true) }
+            }
+        }
 
         runCatching { virtualDisplay?.release() }
         virtualDisplay = null
