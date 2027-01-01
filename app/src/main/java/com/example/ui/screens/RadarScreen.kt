@@ -1254,6 +1254,15 @@ fun RadarScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         HudUtilityPill(
+                            label = if (streamState.isActive) "LIVE ТГ" else "Ефір ТГ",
+                            icon = Icons.Default.LiveTv,
+                            accent = if (streamState.isActive) ThreatBallisticRed else RadarCyan,
+                            active = streamState.isActive,
+                            testTag = "telegram_stream_pill",
+                            onClick = { showTelegramStreamDialog = true }
+                        )
+
+                        HudUtilityPill(
                             label = "Аналітика",
                             icon = Icons.Default.Analytics,
                             accent = RadarCyan,
@@ -1344,15 +1353,6 @@ fun RadarScreen(
                                     activeTargetCount = uiState.totalTargetUnits
                                 )
                             }
-                        )
-
-                        HudUtilityPill(
-                            label = if (streamState.isActive) "LIVE ТГ" else "Ефір ТГ",
-                            icon = Icons.Default.LiveTv,
-                            accent = if (streamState.isActive) ThreatBallisticRed else RadarCyan,
-                            active = streamState.isActive,
-                            testTag = "telegram_stream_pill",
-                            onClick = { showTelegramStreamDialog = true }
                         )
 
                         HudUtilityPill(
@@ -1679,8 +1679,41 @@ fun RadarScreen(
 
                                 Column(
                                     horizontalAlignment = Alignment.End,
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
+                                    TacticalGlassPillSurface(
+                                        accent = if (streamState.isActive) ThreatBallisticRed else RadarCyan,
+                                        active = streamState.isActive,
+                                        glow = streamState.isActive,
+                                        cornerRadius = 18.dp,
+                                        onClick = { showTelegramStreamDialog = true },
+                                        testTag = "telegram_stream_fab"
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.LiveTv,
+                                                contentDescription = "Трансляція карти в Telegram-канал",
+                                                tint = if (streamState.isActive) ThreatBallisticRed else RadarCyan,
+                                                modifier = Modifier.size(19.dp)
+                                            )
+                                            Text(
+                                                text = if (streamState.isActive) "LIVE" else "Ефір ТГ",
+                                                style = MaterialTheme.typography.labelMedium.copy(
+                                                    fontFamily = JetBrainsMonoFontFamily
+                                                ),
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (streamState.isActive) ThreatBallisticRed else RadarCyan,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+
                                     TacticalGlassPillSurface(
                                         accent = threatsDrawerAccent,
                                         active = uiState.totalTargetUnits > 0,
