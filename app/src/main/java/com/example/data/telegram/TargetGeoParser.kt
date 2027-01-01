@@ -681,13 +681,13 @@ object TargetGeoParser {
             if (latM < 60.0 && latS < 60.0 && lonM < 60.0 && lonS < 60.0) {
                 val lat = latD + latM / 60.0 + latS / 3600.0
                 val lon = lonD + lonM / 60.0 + lonS / 3600.0
-                if (lat in 44.0..52.8 && lon in 21.5..40.6) return LatLon(lat, lon)
+                if (lat.isFinite() && lon.isFinite() && lat in 44.0..52.8 && lon in 21.5..40.6) return LatLon(lat, lon)
             }
         }
         decimalCoordRegex.find(rawText)?.let { m ->
             val lat = "${m.groupValues[1]}.${m.groupValues[2]}".toDoubleOrNull() ?: return@let
             val lon = "${m.groupValues[3]}.${m.groupValues[4]}".toDoubleOrNull() ?: return@let
-            if (lat in 44.0..52.8 && lon in 21.5..40.6) return LatLon(lat, lon)
+            if (lat.isFinite() && lon.isFinite() && lat in 44.0..52.8 && lon in 21.5..40.6) return LatLon(lat, lon)
         }
         return null
     }
@@ -1131,7 +1131,7 @@ object TargetGeoParser {
             isOblastLevel = hasOblastOnly
         )
         val adjustedCoord = coordinate?.let { base ->
-            if (relativeOffset != null && targetCity == null) {
+            if (relativeOffset != null) {
                 com.example.data.geo.TargetAccuracyEngine.applyRelativeOffset(base, relativeOffset)
             } else base
         }
@@ -1199,7 +1199,11 @@ object TargetGeoParser {
             sourceKind = TargetSourceKind.AUTO_ROBOT,
             motionCue = motionCue,
             precisionLevel = precisionLevel,
-            precisionRadiusKm = precisionLevel.defaultRadiusKm,
+            precisionRadiusKm = com.example.data.geo.TargetAccuracyEngine.computeRefinedPrecisionRadiusKm(
+                precisionLevel = precisionLevel,
+                relativeOffset = relativeOffset,
+                hasExplicitCoord = explicitCoord != null
+            ),
             isCircling = isCircling,
             isSameTargetRef = isSameTargetRef,
             isLaunchOrTakeoffNotice = isLaunchOrTakeoffNotice,
@@ -2308,59 +2312,60 @@ object TargetGeoParser {
                 else -> return defaultSpeed
             }
 
-            // Collect up to the last 4 physically plausible segments (skipping jitter & coarse oblast jumps)
-            val segmentSpeeds = mutableListOf<Double>()
+            // Collect up to the last 6 physically plausible segments with leg distance & recency weights
+            data class SpeedSample(val speedKmh: Double, val distKm: Double, val weight: Double)
+            val samples = mutableListOf<SpeedSample>()
             for (i in (observations.size - 1) downTo 1) {
-                if (segmentSpeeds.size >= 4) break
+                if (samples.size >= 6) break
                 val prev = observations[i - 1]
                 val curr = observations[i]
                 if (prev.precisionRadiusKm >= 25.0 || curr.precisionRadiusKm >= 25.0) continue
                 val dtMillis = curr.timestampMillis - prev.timestampMillis
-                if (dtMillis < 10_000L) continue
+                if (dtMillis < 12_000L) continue
                 val prevPt = prev.routePoints.lastOrNull() ?: prev.coordinate ?: continue
                 val currPt = curr.coordinate ?: curr.routePoints.firstOrNull() ?: continue
                 val distKm = GeoMath.distanceKm(prevPt, currPt)
-                if (distKm < 1.5) continue
+                if (!distKm.isFinite() || distKm < 2.0) continue
                 val rawSpeedKmh = distKm / (dtMillis / 3_600_000.0)
-                if (rawSpeedKmh in (minBound * 0.65)..(maxBound * 1.08)) {
-                    segmentSpeeds.add(rawSpeedKmh.coerceIn(minBound.toDouble(), maxBound.toDouble()))
+                if (rawSpeedKmh.isFinite() && rawSpeedKmh in (minBound * 0.65)..(maxBound * 1.08)) {
+                    val clamped = rawSpeedKmh.coerceIn(minBound.toDouble(), maxBound.toDouble())
+                    // Longer legs carry far less city-center rounding error; newer legs reflect current speed
+                    val distWeight = (distKm / 12.0).coerceIn(0.45, 2.8)
+                    val recencyWeight = 1.0 / (1.0 + samples.size * 0.25)
+                    samples.add(SpeedSample(clamped, distKm, distWeight * recencyWeight))
                 }
             }
-            if (segmentSpeeds.isEmpty()) {
+            if (samples.isEmpty()) {
                 val reported = observations.lastOrNull { obs ->
                     obs.reportedSpeedKmh != null &&
-                        (nowMillis - obs.timestampMillis) <= 6 * 60_000L
+                        (nowMillis - obs.timestampMillis) in -60_000L..(6 * 60_000L)
                 }?.reportedSpeedKmh
                 return reported?.coerceIn(minBound, maxBound) ?: defaultSpeed
             }
             // Trim single-segment timing outliers when >= 3 segments exist
-            val initialSorted = segmentSpeeds.sorted()
+            val initialSorted = samples.map { it.speedKmh }.sorted()
             val rawMedian = if (initialSorted.size % 2 == 1) {
                 initialSorted[initialSorted.size / 2]
             } else {
                 (initialSorted[initialSorted.size / 2 - 1] + initialSorted[initialSorted.size / 2]) / 2.0
             }
-            val cleanedSpeeds = if (segmentSpeeds.size >= 3) {
-                segmentSpeeds.filter { s ->
-                    kotlin.math.abs(s - rawMedian) / rawMedian.coerceAtLeast(1.0) <= 0.60
-                }.ifEmpty { segmentSpeeds }
+            val cleaned = if (samples.size >= 3) {
+                samples.filter { s ->
+                    kotlin.math.abs(s.speedKmh - rawMedian) / rawMedian.coerceAtLeast(1.0) <= 0.55
+                }.ifEmpty { samples }
             } else {
-                segmentSpeeds
+                samples
             }
-            val sorted = cleanedSpeeds.sorted()
-            val median = if (sorted.size % 2 == 1) {
-                sorted[sorted.size / 2]
-            } else {
-                (sorted[sorted.size / 2 - 1] + sorted[sorted.size / 2]) / 2.0
-            }
+            val weightSum = cleaned.sumOf { it.weight }.coerceAtLeast(0.001)
+            val weightedSpeed = cleaned.sumOf { it.speedKmh * it.weight } / weightSum
             val latestReported = observations.lastOrNull { obs ->
                 obs.reportedSpeedKmh != null &&
-                    (observations.last().timestampMillis - obs.timestampMillis) <= 6 * 60_000L
+                    (observations.last().timestampMillis - obs.timestampMillis) in -60_000L..(6 * 60_000L)
             }?.reportedSpeedKmh?.coerceIn(minBound, maxBound)?.toDouble()
             val blended = if (latestReported != null) {
-                0.45 * median + 0.25 * cleanedSpeeds.first() + 0.30 * latestReported
+                0.70 * weightedSpeed + 0.30 * latestReported
             } else {
-                0.65 * median + 0.35 * cleanedSpeeds.first()
+                weightedSpeed
             }
             return blended.roundToInt().coerceIn(minBound, maxBound)
         }
@@ -2527,11 +2532,23 @@ object TargetGeoParser {
             val explicitHeadingStale = latestExplicitHeadingObs != null &&
                 (newest.timestampMillis - latestExplicitHeadingObs.timestampMillis) > 5 * 60_000L
             val computedHeadingDeg = when {
-                explicitHeadingDeg != null && observedBearingDeg != null && (
-                    (observedSpanKm >= 8.0 && GeoMath.angularDifferenceDegrees(explicitHeadingDeg, observedBearingDeg) > 55f) ||
-                        (explicitHeadingStale && observedSpanKm >= 5.0) ||
-                        (observedSpanKm >= 5.0 && GeoMath.angularDifferenceDegrees(explicitHeadingDeg, observedBearingDeg) > 85f)
-                    ) -> observedBearingDeg
+                explicitHeadingDeg != null && observedBearingDeg != null -> {
+                    val headingDiff = GeoMath.angularDifferenceDegrees(explicitHeadingDeg, observedBearingDeg)
+                    when {
+                        (observedSpanKm >= 8.0 && headingDiff > 55f) ||
+                            (explicitHeadingStale && observedSpanKm >= 5.0) ||
+                            (observedSpanKm >= 5.0 && headingDiff > 85f) -> observedBearingDeg
+                        observedSpanKm >= 4.0 && headingDiff <= 65f -> {
+                            val obsWeight = if (observedSpanKm >= 15.0) 0.72f else 0.56f
+                            com.example.data.geo.TargetAccuracyEngine.blendHeadingsDeg(
+                                observedDeg = observedBearingDeg,
+                                explicitDeg = explicitHeadingDeg,
+                                observedWeight = obsWeight
+                            )
+                        }
+                        else -> explicitHeadingDeg
+                    }
+                }
                 explicitHeadingDeg != null -> explicitHeadingDeg
                 observedBearingDeg != null -> observedBearingDeg
                 waypoints.size >= 2 -> com.example.data.geo.TargetFlightPhysics.initialBearingDegrees(waypoints[waypoints.size - 2], waypoints.last())
@@ -3091,20 +3108,23 @@ object TargetGeoParser {
         if (!explicitDest.isNullOrBlank()) {
             out.add(explicitDest)
         }
-        if (headingDeg != null) {
+        if (headingDeg != null && headingDeg.isFinite()) {
             val maxRange = if (speedKmh >= 700) 260.0 else 135.0
+            val coneHalfAngle = if (speedKmh >= 700) 20f else 24f
             CityGazetteerData.cities
                 .asSequence()
                 .filter { it.id != currentCityId }
                 .mapNotNull { city ->
                     val dist = GeoMath.distanceKm(coord, city.center)
-                    if (dist !in 6.0..maxRange) return@mapNotNull null
+                    if (!dist.isFinite() || dist !in 6.0..maxRange) return@mapNotNull null
                     val brng = GeoMath.bearingDegrees(coord, city.center)
                     val diff = GeoMath.angularDifferenceDegrees(headingDeg, brng)
-                    if (diff > 24f) return@mapNotNull null
-                    Triple(city.nameUk, dist, city.tier.ordinal)
+                    if (diff > coneHalfAngle) return@mapNotNull null
+                    // Cross-track alignment score: cities dead-ahead & closer rank above off-axis distant cities
+                    val crossTrackScore = (diff / coneHalfAngle) * 1.15 + (dist / maxRange) * 0.65 + city.tier.ordinal * 0.14
+                    city.nameUk to crossTrackScore
                 }
-                .sortedWith(compareBy<Triple<String, Double, Int>> { it.third }.thenBy { it.second })
+                .sortedBy { it.second }
                 .take(3)
                 .forEach { out.add(it.first) }
         }
@@ -3166,34 +3186,51 @@ object TargetGeoParser {
 
         val heading = target.headingDegrees
         val speed = target.calculatedSpeedKmh
-        if (homeCoord != null && heading != null && speed > 0) {
+        if (homeCoord != null && heading != null && heading.isFinite() && speed > 0) {
             val distKm = GeoMath.distanceKm(target.coordinate, homeCoord)
             val maxRangeKm = if (speed >= 700) 420.0 else 210.0
-            if (distKm <= maxRangeKm) {
+            if (distKm.isFinite() && distKm <= maxRangeKm) {
                 val bearing = GeoMath.bearingDegrees(target.coordinate, homeCoord)
                 val diff = GeoMath.angularDifferenceDegrees(heading, bearing)
                 if (diff <= 28f) {
-                    val eta = ((distKm / speed) * 60.0).roundToInt().coerceAtLeast(1)
-                    return com.example.data.model.HomeRelevance(
-                        isRelevant = true,
-                        isDirectHit = false,
-                        etaMinutes = eta,
-                        reasonRu = "Вектор на ваш сектор (~$eta хв)"
+                    val eta = com.example.data.geo.TargetAccuracyEngine.computeClosingEtaMinutes(
+                        distanceKm = distKm,
+                        bearingFromTargetToHomeDeg = bearing,
+                        targetHeadingDeg = heading,
+                        speedKmh = speed,
+                        threatType = target.threatType
                     )
+                    if (eta != null) {
+                        return com.example.data.model.HomeRelevance(
+                            isRelevant = true,
+                            isDirectHit = false,
+                            etaMinutes = eta,
+                            reasonRu = "Вектор на ваш сектор (~$eta хв)"
+                        )
+                    }
                 }
             }
         }
 
-        if (homeCoord != null && GeoMath.distanceKm(target.coordinate, homeCoord) <= customRadiusKm.toDouble()) {
-            val spd = target.calculatedSpeedKmh.coerceAtLeast(120)
+        if (homeCoord != null) {
             val distKm = GeoMath.distanceKm(target.coordinate, homeCoord)
-            val eta = ((distKm / spd) * 60.0).roundToInt().coerceAtLeast(1)
-            return com.example.data.model.HomeRelevance(
-                isRelevant = true,
-                isDirectHit = false,
-                etaMinutes = eta,
-                reasonRu = "В радіусі $customRadiusKm км (${distKm.roundToInt()} км)"
-            )
+            if (distKm.isFinite() && distKm <= customRadiusKm.toDouble()) {
+                val bearingToHome = GeoMath.bearingDegrees(target.coordinate, homeCoord)
+                val eta = com.example.data.geo.TargetAccuracyEngine.computeClosingEtaMinutes(
+                    distanceKm = distKm,
+                    bearingFromTargetToHomeDeg = bearingToHome,
+                    targetHeadingDeg = target.headingDegrees,
+                    speedKmh = target.calculatedSpeedKmh,
+                    threatType = target.threatType
+                )
+                val suffix = if (eta != null) " · ~$eta хв" else ""
+                return com.example.data.model.HomeRelevance(
+                    isRelevant = true,
+                    isDirectHit = false,
+                    etaMinutes = eta,
+                    reasonRu = "В радіусі $customRadiusKm км (${distKm.roundToInt()} км$suffix)"
+                )
+            }
         }
 
         return com.example.data.model.HomeRelevance(

@@ -105,6 +105,57 @@ object TargetAccuracyEngine {
         val isUrgent: Boolean
     )
 
+    /**
+     * Closing-speed aware ETA: returns null when the target is clearly flying away (> 100° off bearing to home)
+     * and scales ETA by radial closing velocity when approaching at an oblique angle.
+     */
+    fun computeClosingEtaMinutes(
+        distanceKm: Double,
+        bearingFromTargetToHomeDeg: Float,
+        targetHeadingDeg: Float?,
+        speedKmh: Int,
+        threatType: ThreatType? = null
+    ): Int? {
+        if (!distanceKm.isFinite() || distanceKm < 0.0) return null
+        if (distanceKm < 0.5) return 0
+        if (targetHeadingDeg == null || !targetHeadingDeg.isFinite()) {
+            return estimateEtaMinutes(distanceKm, speedKmh, threatType)
+        }
+        val offAngleDeg = abs(TargetFlightPhysics.shortestAngleDelta(targetHeadingDeg, bearingFromTargetToHomeDeg))
+        if (offAngleDeg >= 100f) return null
+        val closingFactor = cos(Math.toRadians(offAngleDeg.toDouble())).coerceAtLeast(0.32)
+        val baseEta = estimateEtaMinutes(distanceKm, speedKmh, threatType) ?: return null
+        return kotlin.math.round(baseEta / closingFactor).toInt().coerceAtLeast(1)
+    }
+
+    /**
+     * Circular weighted blend of measured ground-track bearing and explicitly stated cardinal heading.
+     */
+    fun blendHeadingsDeg(
+        observedDeg: Float?,
+        explicitDeg: Float?,
+        observedWeight: Float = 0.65f
+    ): Float? {
+        val obs = observedDeg?.takeIf { it.isFinite() }
+        val exp = explicitDeg?.takeIf { it.isFinite() }
+        if (obs == null) return exp?.let { TargetFlightPhysics.normalizeDegrees(it) }
+        if (exp == null) return TargetFlightPhysics.normalizeDegrees(obs)
+
+        val wObs = observedWeight.coerceIn(0f, 1f).toDouble()
+        val wExp = 1.0 - wObs
+        val obsRad = Math.toRadians(obs.toDouble())
+        val expRad = Math.toRadians(exp.toDouble())
+        val sinSum = sin(obsRad) * wObs + sin(expRad) * wExp
+        val cosSum = cos(obsRad) * wObs + cos(expRad) * wExp
+        if (sinSum * sinSum + cosSum * cosSum < 1e-8) {
+            return TargetFlightPhysics.normalizeDegrees(obs)
+        }
+        return TargetFlightPhysics.normalizeDegrees(Math.toDegrees(atan2(sinSum, cosSum)).toFloat())
+    }
+
+    fun computeMidpoint(a: LatLon, b: LatLon): LatLon =
+        TargetFlightPhysics.greatCircleInterpolate(a, b, 0.5)
+
     fun findClosestThreat(
         targets: List<RadarTarget>,
         homeCoord: LatLon?
@@ -126,15 +177,15 @@ object TargetAccuracyEngine {
             }
         }
         val winner = bestTarget ?: return null
-        val bearing = TargetFlightPhysics.initialBearingDegrees(homeCoord, winner.coordinate)
+        val bearingFromHome = TargetFlightPhysics.initialBearingDegrees(homeCoord, winner.coordinate)
         val eta = estimateEtaMinutes(bestDistKm, winner.calculatedSpeedKmh, winner.threatType)
         val urgent = bestDistKm <= 65.0 || (eta != null && eta <= 15) ||
             winner.threatType == ThreatType.BALLISTIC || winner.threatType == ThreatType.CRUISE_MISSILE
         return ClosestThreatInfo(
             target = winner,
             distanceKm = kotlin.math.round(bestDistKm).toInt(),
-            bearingFromHomeDeg = bearing,
-            bearingLabel = formatTacticalHeading(bearing),
+            bearingFromHomeDeg = bearingFromHome,
+            bearingLabel = formatTacticalHeading(bearingFromHome),
             etaMinutes = eta,
             isUrgent = urgent
         )
@@ -254,16 +305,22 @@ object TargetAccuracyEngine {
     }
 
     // --- #3 Location precision level from wording ---
-    private val explicitDistanceRegex = Regex("""(?<!\d)(\d{1,3})\s*км(?![а-яіїєґёa-z0-9])""")
+    private val explicitDistanceRegex = Regex("""(?<!\d)(\d{1,3}(?:[.,]\d)?)\s*км(?![а-яіїєґёa-z0-9])""")
+    private val courseClauseSplitRegex = Regex("""(?:,\s*|\s+)(курс(?:ом)?\s+|в\s+напрямку\s+|напрям(?:ок|ом)?\s+|летит[ьи]?\s+на\s+|рухає?ться\s+на\s+|вектор\s+|->|→)""")
+
+    fun extractLocationClauseBeforeCourse(lowerText: String): String {
+        val match = courseClauseSplitRegex.find(lowerText) ?: return lowerText
+        return lowerText.substring(0, match.range.first).trim().ifEmpty { lowerText }
+    }
 
     fun parseLocationPrecision(lowerText: String, hasCityMatch: Boolean, hasOblastOnly: Boolean): LocationPrecisionLevel {
         val t = " $lowerText "
         return when {
             explicitDistanceRegex.containsMatchIn(t) && hasCityMatch ->
                 LocationPrecisionLevel.NEARBY
-            Regex("""[\s,.;:()\-](над|прямо\s+над|в\s+центрі|центр)\s+[а-яіїєґ]""").containsMatchIn(t) ->
+            Regex("""[\s,.;:()\-](над|прямо\s+над|над\s+самим|в\s+центрі|в\s+межах\s+міста|центр)\s*[а-яіїєґ]""").containsMatchIn(t) ->
                 LocationPrecisionLevel.DIRECT_OVER
-            Regex("""[\s,.;:()\-](біля|поблизу|возле|около|рядом\s+с|неподалік|під)\s+[а-яіїєґ]""").containsMatchIn(t) ->
+            Regex("""[\s,.;:()\-](біля|поблизу|возле|около|рядом\s+с|неподалік|під|в\s+околицях|на\s+околиці|околиці)\s*[а-яіїєґ]""").containsMatchIn(t) ->
                 LocationPrecisionLevel.NEARBY
             Regex("""[\s,.;:()\-](в\s+районі|в\s+районе|р-н|району|районі)[\s,.;:()\-]""").containsMatchIn(t) ->
                 LocationPrecisionLevel.IN_RAION
@@ -274,41 +331,72 @@ object TargetAccuracyEngine {
         }
     }
 
+    /**
+     * Computes a refined uncertainty radius (km) combining explicit coordinates, explicit km offsets,
+     * and wording precision so map uncertainty circles faithfully reflect real report accuracy.
+     */
+    fun computeRefinedPrecisionRadiusKm(
+        precisionLevel: LocationPrecisionLevel,
+        relativeOffset: RelativeOffset?,
+        hasExplicitCoord: Boolean
+    ): Double = when {
+        hasExplicitCoord -> 0.5
+        relativeOffset != null && relativeOffset.isExplicitDistance ->
+            (relativeOffset.distanceKm * 0.25).coerceIn(2.5, 8.0)
+        relativeOffset != null -> minOf(precisionLevel.defaultRadiusKm, 10.0)
+        else -> precisionLevel.defaultRadiusKm
+    }
+
     // --- #4 Relative spatial offset from cardinal/intercardinal modifiers + explicit km distances ---
-    data class RelativeOffset(val bearingDeg: Float, val distanceKm: Double)
+    data class RelativeOffset(
+        val bearingDeg: Float,
+        val distanceKm: Double,
+        val isExplicitDistance: Boolean = false
+    )
 
     fun parseRelativeOffset(lowerText: String, isOblastLevel: Boolean = false): RelativeOffset? {
-        val explicitKm = explicitDistanceRegex.find(lowerText)
+        val clause = extractLocationClauseBeforeCourse(lowerText)
+        val explicitKm = explicitDistanceRegex.find(clause)
             ?.groupValues
             ?.getOrNull(1)
+            ?.replace(',', '.')
             ?.toDoubleOrNull()
-            ?.takeIf { it in 2.0..180.0 }
+            ?.takeIf { it in 1.0..180.0 }
         val baseKm = explicitKm ?: if (isOblastLevel) 42.0 else 12.0
+        val hasExplicit = explicitKm != null
         return when {
-            lowerText.contains("північно-схід") || lowerText.contains("північний схід") || lowerText.contains("північного сходу") ||
-                lowerText.contains("северо-восток") || lowerText.contains("на північному сході") ->
-                RelativeOffset(45f, baseKm)
-            lowerText.contains("південно-схід") || lowerText.contains("південний схід") || lowerText.contains("південного сходу") ||
-                lowerText.contains("юго-восток") || lowerText.contains("на південному сході") ->
-                RelativeOffset(135f, baseKm)
-            lowerText.contains("південно-захід") || lowerText.contains("південний захід") || lowerText.contains("південного заходу") ||
-                lowerText.contains("юго-запад") || lowerText.contains("на південному заході") ->
-                RelativeOffset(225f, baseKm)
-            lowerText.contains("північно-захід") || lowerText.contains("північний захід") || lowerText.contains("північного заходу") ||
-                lowerText.contains("северо-запад") || lowerText.contains("на північному заході") ->
-                RelativeOffset(315f, baseKm)
-            lowerText.contains("північніше") || lowerText.contains("на північ від") || lowerText.contains("севернее") ||
-                lowerText.contains("на півночі") || lowerText.contains("на севере") ->
-                RelativeOffset(0f, baseKm)
-            lowerText.contains("східніше") || lowerText.contains("на схід від") || lowerText.contains("восточнее") ||
-                lowerText.contains("на сході") || lowerText.contains("на востоке") ->
-                RelativeOffset(90f, baseKm)
-            lowerText.contains("південніше") || lowerText.contains("на південь від") || lowerText.contains("южнее") ||
-                lowerText.contains("на півдні") || lowerText.contains("на юге") ->
-                RelativeOffset(180f, baseKm)
-            lowerText.contains("західніше") || lowerText.contains("на захід від") || lowerText.contains("западнее") ||
-                lowerText.contains("на заході") || lowerText.contains("на западе") ->
-                RelativeOffset(270f, baseKm)
+            clause.contains("північно-схід") || clause.contains("північний схід") || clause.contains("північного сходу") ||
+                clause.contains("северо-восток") || clause.contains("на північному сході") ||
+                clause.contains("пн-сх") || clause.contains("пн.-сх.") || clause.contains("св від") ->
+                RelativeOffset(45f, baseKm, hasExplicit)
+            clause.contains("південно-схід") || clause.contains("південний схід") || clause.contains("південного сходу") ||
+                clause.contains("юго-восток") || clause.contains("на південному сході") ||
+                clause.contains("пд-сх") || clause.contains("пд.-сх.") || clause.contains("юв від") ->
+                RelativeOffset(135f, baseKm, hasExplicit)
+            clause.contains("південно-захід") || clause.contains("південний захід") || clause.contains("південного заходу") ||
+                clause.contains("юго-запад") || clause.contains("на південному заході") ||
+                clause.contains("пд-зх") || clause.contains("пд.-зх.") || clause.contains("юз від") ->
+                RelativeOffset(225f, baseKm, hasExplicit)
+            clause.contains("північно-захід") || clause.contains("північний захід") || clause.contains("північного заходу") ||
+                clause.contains("северо-запад") || clause.contains("на північному заході") ||
+                clause.contains("пн-зх") || clause.contains("пн.-зх.") || clause.contains("сз від") ->
+                RelativeOffset(315f, baseKm, hasExplicit)
+            clause.contains("північніше") || clause.contains("на північ від") || clause.contains("до півночі від") ||
+                clause.contains("севернее") || clause.contains("северней") || clause.contains("к северу от") ||
+                clause.contains("на півночі") || clause.contains("на севере") ->
+                RelativeOffset(0f, baseKm, hasExplicit)
+            clause.contains("східніше") || clause.contains("на схід від") || clause.contains("восточнее") ||
+                clause.contains("восточней") || clause.contains("к востоку от") ||
+                clause.contains("на сході") || clause.contains("на востоке") ->
+                RelativeOffset(90f, baseKm, hasExplicit)
+            clause.contains("південніше") || clause.contains("на південь від") || clause.contains("южнее") ||
+                clause.contains("южней") || clause.contains("к югу от") ||
+                clause.contains("на півдні") || clause.contains("на юге") ->
+                RelativeOffset(180f, baseKm, hasExplicit)
+            clause.contains("західніше") || clause.contains("на захід від") || clause.contains("западнее") ||
+                clause.contains("западней") || clause.contains("к западу от") ||
+                clause.contains("на заході") || clause.contains("на западе") ->
+                RelativeOffset(270f, baseKm, hasExplicit)
             else -> null
         }
     }

@@ -2,12 +2,15 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.LocationManager
+import android.media.projection.MediaProjectionManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
@@ -70,6 +73,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Pause
@@ -167,7 +171,11 @@ import com.example.ui.components.RadarMapCanvas
 import com.example.ui.components.RaionDetailCard
 import com.example.ui.components.ShelterDetailCard
 import com.example.ui.components.SummaryDialog
+import com.example.stream.TelegramLiveStreamManager
+import com.example.stream.TelegramLiveStreamService
+import com.example.stream.TelegramStreamStatus
 import com.example.ui.components.TargetDetailCard
+import com.example.ui.components.TelegramStreamDialog
 import com.example.ui.components.resolveThreatColor
 import com.example.ui.components.shareMapSnapshotWithWatermark
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -305,6 +313,7 @@ fun RadarScreen(
     var showThreatsSheet by remember { mutableStateOf(false) }
     var showChangelogDialog by remember { mutableStateOf(false) }
     var showSheltersSheet by remember { mutableStateOf(false) }
+    var showTelegramStreamDialog by remember { mutableStateOf(false) }
     var mapReportTarget by remember { mutableStateOf<RadarTarget?>(null) }
     var showMapErrorDialog by remember { mutableStateOf(false) }
     var dismissedUrgentKey by remember { mutableStateOf<String?>(null) }
@@ -312,10 +321,26 @@ fun RadarScreen(
     var mapControlsHidden by rememberSaveable { mutableStateOf(false) }
     var rulerPointA by remember { mutableStateOf<LatLon?>(null) }
     var rulerPointB by remember { mutableStateOf<LatLon?>(null) }
+    val streamState by TelegramLiveStreamManager.state.collectAsStateWithLifecycle()
     var mapTilerStatus by remember { mutableStateOf(MapTilerStatus.IDLE) }
     val context = LocalContext.current
     val rootView = LocalView.current
     val clipboard = LocalClipboardManager.current
+
+    val screenCaptureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
+            TelegramLiveStreamService.start(context, result.resultCode, data)
+        }
+    }
+
+    LaunchedEffect(streamState.status, streamState.cleanRadarModeActive) {
+        if (streamState.isActive && streamState.cleanRadarModeActive) {
+            mapControlsHidden = true
+        }
+    }
 
     @SuppressLint("MissingPermission")
     fun readLastKnownGpsAndFocus() {
@@ -1322,6 +1347,15 @@ fun RadarScreen(
                         )
 
                         HudUtilityPill(
+                            label = if (streamState.isActive) "LIVE ТГ" else "Ефір ТГ",
+                            icon = Icons.Default.LiveTv,
+                            accent = if (streamState.isActive) ThreatBallisticRed else RadarCyan,
+                            active = streamState.isActive,
+                            testTag = "telegram_stream_pill",
+                            onClick = { showTelegramStreamDialog = true }
+                        )
+
+                        HudUtilityPill(
                             label = "Помилка",
                             icon = Icons.Default.Flag,
                             accent = ThreatUavAmber,
@@ -1445,6 +1479,81 @@ fun RadarScreen(
                 onJumpToTarget = onJumpToTarget,
                 onDismiss = { showSummaryDialog = false }
             )
+        }
+
+        // Telegram Channel RTMPS Live Broadcast Dialog
+        if (showTelegramStreamDialog) {
+            TelegramStreamDialog(
+                streamState = streamState,
+                onStartStreamRequest = {
+                    val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+                    if (mpm != null) {
+                        runCatching {
+                            screenCaptureLauncher.launch(mpm.createScreenCaptureIntent())
+                        }
+                    }
+                },
+                onStopStream = {
+                    TelegramLiveStreamService.stop(context)
+                },
+                onDismiss = { showTelegramStreamDialog = false }
+            )
+        }
+
+        // Compact LIVE broadcast bug indicator (visible while streaming to Telegram)
+        if (streamState.isActive) {
+            var liveNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+            LaunchedEffect(streamState.status, streamState.startedAtMillis) {
+                while (streamState.status == TelegramStreamStatus.LIVE && streamState.startedAtMillis > 0L) {
+                    liveNowMs = System.currentTimeMillis()
+                    delay(1_000L)
+                }
+            }
+            val liveTimer = if (streamState.status == TelegramStreamStatus.LIVE && streamState.startedAtMillis > 0L) {
+                formatDurationClock(((liveNowMs - streamState.startedAtMillis) / 1000L).coerceAtLeast(0L))
+            } else {
+                "…"
+            }
+            Surface(
+                color = ThreatBallisticRed.copy(alpha = 0.90f),
+                shape = RoundedCornerShape(999.dp),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.45f)),
+                tonalElevation = 6.dp,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(top = 68.dp, end = 12.dp)
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable { showTelegramStreamDialog = true }
+                    .testTag("telegram_live_badge")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(Color.White)
+                    )
+                    Text(
+                        text = if (streamState.status == TelegramStreamStatus.LIVE) {
+                            "LIVE $liveTimer"
+                        } else {
+                            "ТГ ПІДКЛ…"
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = Color.White,
+                        maxLines = 1
+                    )
+                }
+            }
         }
 
         // 3. Bottom Stack: Compact Non-Overlapping Map Controls + Bottom Dock Card

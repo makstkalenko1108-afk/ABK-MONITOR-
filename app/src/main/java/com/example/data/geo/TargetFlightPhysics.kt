@@ -454,44 +454,56 @@ object TargetFlightPhysics {
     }
 
     /**
-     * Helper returning the great-circle distance in km (consistent with GeoMath).
+     * Helper returning the great-circle distance in km using the numerically stable Haversine formula
+     * (accurate down to sub-meter village-to-village spacing without acos rounding loss near 0 km).
      */
     fun greatCircleDistanceKm(a: LatLon, b: LatLon): Double {
+        if (!a.lat.isFinite() || !a.lon.isFinite() || !b.lat.isFinite() || !b.lon.isFinite()) return 0.0
         val lat1 = Math.toRadians(a.lat)
         val lat2 = Math.toRadians(b.lat)
-        val cosD = (sin(lat1) * sin(lat2) + cos(lat1) * cos(lat2) * cos(Math.toRadians(b.lon - a.lon)))
-            .coerceIn(-1.0, 1.0)
-        return acos(cosD) * EARTH_RADIUS_KM
+        val dLat = lat2 - lat1
+        val dLon = Math.toRadians(b.lon - a.lon)
+        val sinDLat = sin(dLat * 0.5)
+        val sinDLon = sin(dLon * 0.5)
+        val h = (sinDLat * sinDLat + cos(lat1) * cos(lat2) * sinDLon * sinDLon).coerceIn(0.0, 1.0)
+        return 2.0 * EARTH_RADIUS_KM * atan2(sqrt(h), sqrt((1.0 - h).coerceAtLeast(0.0)))
     }
 
     /**
      * Forward initial bearing in degrees [0, 360) from [from] to [to].
      */
     fun initialBearingDegrees(from: LatLon, to: LatLon): Float {
+        if (!from.lat.isFinite() || !from.lon.isFinite() || !to.lat.isFinite() || !to.lon.isFinite()) return 0f
         val lat1 = Math.toRadians(from.lat)
         val lat2 = Math.toRadians(to.lat)
         val dLon = Math.toRadians(to.lon - from.lon)
         val y = sin(dLon) * cos(lat2)
         val x = cos(lat1) * sin(lat2) - sin(lat1) * cos(lat2) * cos(dLon)
-        return normalizeDegrees(Math.toDegrees(atan2(y, x)).toFloat())
+        val deg = Math.toDegrees(atan2(y, x)).toFloat()
+        return if (deg.isFinite()) normalizeDegrees(deg) else 0f
     }
 
     /**
      * Projects a coordinate forward along [bearingDeg] by [distanceKm] on the sphere.
      */
     fun destinationPoint(from: LatLon, bearingDeg: Float, distanceKm: Double): LatLon {
-        if (distanceKm <= 0.0) return from
+        if (!from.lat.isFinite() || !from.lon.isFinite() || !bearingDeg.isFinite() || !distanceKm.isFinite() || distanceKm <= 0.0) {
+            return from
+        }
         val angDist = distanceKm / EARTH_RADIUS_KM
         val brng = Math.toRadians(bearingDeg.toDouble())
         val lat1 = Math.toRadians(from.lat)
         val lon1 = Math.toRadians(from.lon)
 
-        val lat2 = asin(sin(lat1) * cos(angDist) + cos(lat1) * sin(angDist) * cos(brng))
+        val sinLat2 = (sin(lat1) * cos(angDist) + cos(lat1) * sin(angDist) * cos(brng)).coerceIn(-1.0, 1.0)
+        val lat2 = asin(sinLat2)
         val lon2 = lon1 + atan2(
             sin(brng) * sin(angDist) * cos(lat1),
             cos(angDist) - sin(lat1) * sin(lat2)
         )
-        return LatLon(Math.toDegrees(lat2), Math.toDegrees(lon2))
+        val resLat = Math.toDegrees(lat2)
+        val resLon = Math.toDegrees(lon2)
+        return if (resLat.isFinite() && resLon.isFinite()) LatLon(resLat, resLon) else from
     }
 
     @Suppress("UNUSED_VARIABLE")

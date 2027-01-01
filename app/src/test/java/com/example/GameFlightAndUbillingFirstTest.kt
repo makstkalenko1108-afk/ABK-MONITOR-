@@ -259,4 +259,59 @@ class GameFlightAndUbillingFirstTest {
         assertTrue(safe.currentCoord.lon.isFinite())
         assertTrue(safe.currentHeadingDeg.isFinite())
     }
+
+    @Test
+    fun relativeOffsetIgnoresCourseClauseAndSupportsDecimalKmAndShorthands() {
+        val offset = TargetAccuracyEngine.parseRelativeOffset("бпла 12,5 км пн-сх від броварів, курс на захід")
+        assertNotNull(offset)
+        assertEquals(45f, offset!!.bearingDeg, 0.1f)
+        assertEquals(12.5, offset.distanceKm, 0.05)
+        assertTrue(offset.isExplicitDistance)
+
+        val radiusKm = TargetAccuracyEngine.computeRefinedPrecisionRadiusKm(
+            precisionLevel = com.example.data.model.LocationPrecisionLevel.NEARBY,
+            relativeOffset = offset,
+            hasExplicitCoord = false
+        )
+        assertTrue("Expected tight refined radius for explicit 12.5 km offset, got: $radiusKm", radiusKm in 2.5..4.0)
+
+        val explicitRadius = TargetAccuracyEngine.computeRefinedPrecisionRadiusKm(
+            precisionLevel = com.example.data.model.LocationPrecisionLevel.IN_OBLAST,
+            relativeOffset = offset,
+            hasExplicitCoord = true
+        )
+        assertEquals(0.5, explicitRadius, 0.01)
+    }
+
+    @Test
+    fun circularHeadingBlendAndClosingEtaBehaveAccurately() {
+        // Blend across 360° wraparound (350° and 10° -> ~0°)
+        val wrapped = TargetAccuracyEngine.blendHeadingsDeg(350f, 10f, observedWeight = 0.5f)
+        assertNotNull(wrapped)
+        assertTrue("Expected wraparound blend near 0°, got: $wrapped", wrapped!! < 5f || wrapped > 355f)
+
+        // Target flying directly toward home gives finite ETA; flying away returns null
+        val towardEta = TargetAccuracyEngine.computeClosingEtaMinutes(
+            distanceKm = 60.0,
+            bearingFromTargetToHomeDeg = 270f,
+            targetHeadingDeg = 270f,
+            speedKmh = 180
+        )
+        assertEquals(20, towardEta)
+
+        val awayEta = TargetAccuracyEngine.computeClosingEtaMinutes(
+            distanceKm = 60.0,
+            bearingFromTargetToHomeDeg = 270f,
+            targetHeadingDeg = 90f,
+            speedKmh = 180
+        )
+        assertEquals(null, awayEta)
+
+        // Haversine short-distance precision check (~1.11 km per 0.01° latitude)
+        val shortKm = com.example.data.geo.TargetFlightPhysics.greatCircleDistanceKm(
+            LatLon(50.4500, 30.5200),
+            LatLon(50.4600, 30.5200)
+        )
+        assertTrue("Expected ~1.11 km, got: $shortKm", shortKm in 1.09..1.13)
+    }
 }
